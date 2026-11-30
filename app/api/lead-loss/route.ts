@@ -1165,15 +1165,6 @@ async function fetchCrrRepushSheetRows(): Promise<CrrRepushSheetLead[]> {
     }
 
     crrRepushSheetCache = { fetchedAt: Date.now(), rows: parsedRows };
-    console.log("[lead-loss] CRR repush sheet loaded:", JSON.stringify({
-      rawRows: rawRows.length,
-      headerIdx,
-      headers,
-      cols: { dateColIdx, idColIdx, mobileColIdx, nameColIdx, emailColIdx },
-      parsedRows: parsedRows.length,
-      lastRaw5: rawRows.slice(-5).map((r) => ({ dt: r[dateColIdx], id: r[idColIdx], mob: r[mobileColIdx] })),
-      lastParsed5: parsedRows.slice(-5).map((r) => ({ dt: r.dt, id: r.leadId, raw: r.rawDateTime })),
-    }));
     return parsedRows;
   } catch (err) {
     console.error("[lead-loss] Failed to fetch CRR repush Google Sheet:", err);
@@ -1282,13 +1273,15 @@ async function queryDirectTable(
       const now = new Date();
       const minDate = toIST(new Date(now.getTime() - days * 86400000));
       const maxDate = toIST(new Date(now.getTime() + 86400000));
-      const seenIds = new Set<string>();
+      const seenDateIds = new Map<string, Set<string>>();
       const seenDateMobiles = new Map<string, Set<string>>();
       for (const [dt, entry] of Object.entries(byDate)) {
+        const idSet = new Set<string>();
         for (const id of entry.leadIds) {
           const clean = String(id || "").trim().toLowerCase();
-          if (clean) seenIds.add(clean);
+          if (clean) idSet.add(clean);
         }
+        seenDateIds.set(dt, idSet);
         const mSet = new Set<string>();
         for (const mob of entry.mobiles) {
           if (mob) mSet.add(mob);
@@ -1300,10 +1293,11 @@ async function queryDirectTable(
         const cleanLid = sRow.leadId.trim().toLowerCase();
         const mob = normMobile(sRow.mobile);
         const isSyntheticId = sRow.leadId.startsWith("sheet_crr_");
-        if (!isSyntheticId && cleanLid && seenIds.has(cleanLid)) continue;
-        if (isSyntheticId && mob && seenDateMobiles.get(sRow.dt)?.has(mob)) continue;
-        if (cleanLid) seenIds.add(cleanLid);
+        if (!seenDateIds.has(sRow.dt)) seenDateIds.set(sRow.dt, new Set());
         if (!seenDateMobiles.has(sRow.dt)) seenDateMobiles.set(sRow.dt, new Set());
+        if (!isSyntheticId && cleanLid && seenDateIds.get(sRow.dt)!.has(cleanLid)) continue;
+        if (isSyntheticId && mob && seenDateMobiles.get(sRow.dt)!.has(mob)) continue;
+        if (cleanLid) seenDateIds.get(sRow.dt)!.add(cleanLid);
         if (mob) seenDateMobiles.get(sRow.dt)!.add(mob);
 
         if (!byDate[sRow.dt]) {
