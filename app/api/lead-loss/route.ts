@@ -942,6 +942,178 @@ interface DirectEntry {
   ivrExemptLeadIds?: Set<string>;
 }
 
+const CRR_REPUSH_SHEET_ID = "18qrI25zC1e3H4bOM9lU90O-wH3ETB9XbfdaGcpr9Qag";
+
+interface CrrRepushSheetLead {
+  dt: string;
+  arrivalTimeMs: number;
+  rawDateTime: string;
+  leadId: string;
+  mobile: string;
+  name: string;
+  email: string;
+}
+
+let crrRepushSheetCache: { fetchedAt: number; rows: CrrRepushSheetLead[] } | null = null;
+const CRR_REPUSH_CACHE_TTL_MS = 2 * 60 * 1000;
+
+function parseSheetDateToYMD(val: string): { dt: string; ms: number } | null {
+  const str = String(val || "").trim();
+  if (!str) return null;
+  // 1. YYYY-MM-DD or YYYY/MM/DD with optional time & AM/PM
+  const mYMD = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ,]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*(AM|PM))?)?/i);
+  if (mYMD) {
+    let hr = Number(mYMD[4] ?? 0);
+    const ap = (mYMD[7] || "").toUpperCase();
+    if (ap === "PM" && hr < 12) hr += 12;
+    if (ap === "AM" && hr === 12) hr = 0;
+    const y = Number(mYMD[1]), mo = Number(mYMD[2]), d = Number(mYMD[3]);
+    const dt = `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const ms = new Date(y, mo - 1, d, hr, Number(mYMD[5] ?? 0), Number(mYMD[6] ?? 0)).getTime();
+    return { dt, ms };
+  }
+  // 2. DD/MM/YYYY or DD-MM-YYYY with optional time & AM/PM
+  const mDMY = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[T ,]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*(AM|PM))?)?/i);
+  if (mDMY) {
+    const a = Number(mDMY[1]), b = Number(mDMY[2]), y = Number(mDMY[3]);
+    let d = a, mo = b;
+    if (mo > 12 && d <= 12) { d = b; mo = a; }
+    let hr = Number(mDMY[4] ?? 0);
+    const ap = (mDMY[7] || "").toUpperCase();
+    if (ap === "PM" && hr < 12) hr += 12;
+    if (ap === "AM" && hr === 12) hr = 0;
+    const dt = `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const ms = new Date(y, mo - 1, d, hr, Number(mDMY[5] ?? 0), Number(mDMY[6] ?? 0)).getTime();
+    return { dt, ms };
+  }
+  // 3. DD-MMM-YYYY or DD MMM YYYY
+  const mDMonY = str.match(/^(\d{1,2})[-\s]+([A-Za-z]{3,9})[-\s,]+(\d{4})(?:[T ,]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*(AM|PM))?)?/i);
+  if (mDMonY) {
+    const parsed = new Date(`${mDMonY[2]} ${mDMonY[1]}, ${mDMonY[3]}`);
+    if (!isNaN(parsed.getTime())) {
+      let hr = Number(mDMonY[4] ?? 0);
+      const ap = (mDMonY[7] || "").toUpperCase();
+      if (ap === "PM" && hr < 12) hr += 12;
+      if (ap === "AM" && hr === 12) hr = 0;
+      const y = parsed.getFullYear(), mo = parsed.getMonth() + 1, d = parsed.getDate();
+      const dt = `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const ms = new Date(y, mo - 1, d, hr, Number(mDMonY[5] ?? 0), Number(mDMonY[6] ?? 0)).getTime();
+      return { dt, ms };
+    }
+  }
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return { dt: toIST(parsed), ms: parsed.getTime() };
+  }
+  return null;
+}
+
+async function fetchCrrRepushSheetRows(): Promise<CrrRepushSheetLead[]> {
+  if (crrRepushSheetCache && Date.now() - crrRepushSheetCache.fetchedAt < CRR_REPUSH_CACHE_TTL_MS) {
+    return crrRepushSheetCache.rows;
+  }
+  if (!process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
+    return [];
+  }
+  try {
+    const { google } = await import("googleapis");
+    const { getGoogleAuth } = await import("@/lib/google-client-sync");
+    const auth = getGoogleAuth();
+    const sheets = google.sheets({ version: "v4", auth });
+
+    const meta = await sheets.spreadsheets.get({
+      spreadsheetId: CRR_REPUSH_SHEET_ID,
+      fields: "sheets.properties(sheetId,title)",
+    });
+    const sheet0 = meta.data.sheets?.find((s) => s.properties?.sheetId === 0) || meta.data.sheets?.[0];
+    const title = sheet0?.properties?.title || "Sheet1";
+
+    const res = await sheets.spreadsheets.values.get({
+      spreadsheetId: CRR_REPUSH_SHEET_ID,
+      range: `'${title.replace(/'/g, "''")}'!A1:Z`,
+      valueRenderOption: "FORMATTED_VALUE",
+    });
+    const rawRows = res.data.values || [];
+    if (rawRows.length < 2) return [];
+
+    let headerIdx = 0;
+    for (let i = 0; i < Math.min(5, rawRows.length); i++) {
+      const lower = rawRows[i].map((c: any) => String(c || "").trim().toLowerCase());
+      if (lower.some((h: string) => h.includes("date & time") || h.includes("date and time") || h === "date_time" || h === "mobile")) {
+        headerIdx = i;
+        break;
+      }
+    }
+
+    const headers = rawRows[headerIdx].map((c: any) => String(c || "").trim().toLowerCase());
+    const findCol = (predicates: Array<(h: string) => boolean>): number => {
+      for (const pred of predicates) {
+        const idx = headers.findIndex(pred);
+        if (idx >= 0) return idx;
+      }
+      return -1;
+    };
+
+    const dateColIdx = findCol([
+      (h) => h === "date & time" || h === "date and time" || h === "date_time",
+      (h) => h.includes("date") && h.includes("time") && !h.includes("timestamp"),
+      (h) => h === "date",
+    ]);
+    const idColIdx = findCol([
+      (h) => h === "id value" || h === "id_value" || h === "id",
+      (h) => h === "lead id" || h === "lead_id" || h === "uid",
+      (h) => h.includes("id") && !h.includes("email"),
+    ]);
+    const mobileColIdx = findCol([
+      (h) => h === "mobile" || h === "phone" || h === "mobile number" || h === "phone number",
+      (h) => h.includes("mobile") || h.includes("phone") || h.includes("contact"),
+    ]);
+    const nameColIdx = findCol([
+      (h) => h === "name of client" || h === "name_of_client" || h === "client name" || h === "name",
+      (h) => h.includes("client") && h.includes("name"),
+    ]);
+    const emailColIdx = findCol([
+      (h) => h === "email id" || h === "email_id" || h === "email",
+      (h) => h.includes("email"),
+    ]);
+
+    if (dateColIdx < 0) {
+      console.warn("[lead-loss] CRR repush sheet missing 'Date & Time' column. Headers:", headers);
+      return [];
+    }
+
+    const parsedRows: CrrRepushSheetLead[] = [];
+    for (let i = headerIdx + 1; i < rawRows.length; i++) {
+      const row = rawRows[i];
+      if (!row || row.length === 0) continue;
+      const rawDt = String(row[dateColIdx] ?? "").trim();
+      if (!rawDt) continue;
+      const parsed = parseSheetDateToYMD(rawDt);
+      if (!parsed) continue;
+      const leadId = idColIdx >= 0 ? String(row[idColIdx] ?? "").trim() : "";
+      const mobile = mobileColIdx >= 0 ? String(row[mobileColIdx] ?? "").trim() : "";
+      const name = nameColIdx >= 0 ? String(row[nameColIdx] ?? "").trim() : "";
+      const email = emailColIdx >= 0 ? String(row[emailColIdx] ?? "").trim() : "";
+      if (!leadId && !mobile) continue;
+      parsedRows.push({
+        dt: parsed.dt,
+        arrivalTimeMs: parsed.ms,
+        rawDateTime: rawDt,
+        leadId: leadId || `sheet_crr_${parsed.dt}_${i}`,
+        mobile,
+        name,
+        email,
+      });
+    }
+
+    crrRepushSheetCache = { fetchedAt: Date.now(), rows: parsedRows };
+    return parsedRows;
+  } catch (err) {
+    console.error("[lead-loss] Failed to fetch CRR repush Google Sheet:", err);
+    return [];
+  }
+}
+
 async function queryDirectTable(
   pool: any,
   cfg: SourceConfig,
@@ -1035,6 +1207,57 @@ async function queryDirectTable(
       }
     }
   }
+
+  // Issue 4: Merge extra leads from Google Sheet for data_repush_to_calling_sheet_mr_app_tp_CallingSheetPush
+  if (cfg.table === "data_repush_to_calling_sheet_mr_app_tp_CallingSheetPush") {
+    const sheetRows = await fetchCrrRepushSheetRows();
+    if (sheetRows.length > 0) {
+      const now = new Date();
+      const minDate = toIST(new Date(now.getTime() - days * 86400000));
+      const maxDate = toIST(new Date(now.getTime() + 86400000));
+      const seenIds = new Set<string>();
+      const seenDateMobiles = new Map<string, Set<string>>();
+      for (const [dt, entry] of Object.entries(byDate)) {
+        for (const id of entry.leadIds) {
+          const clean = String(id || "").trim().toLowerCase();
+          if (clean) seenIds.add(clean);
+        }
+        const mSet = new Set<string>();
+        for (const mob of entry.mobiles) {
+          if (mob) mSet.add(mob);
+        }
+        seenDateMobiles.set(dt, mSet);
+      }
+      for (const sRow of sheetRows) {
+        if (sRow.dt < minDate || sRow.dt > maxDate) continue;
+        const cleanLid = sRow.leadId.trim().toLowerCase();
+        const mob = normMobile(sRow.mobile);
+        const isSyntheticId = sRow.leadId.startsWith("sheet_crr_");
+        if (!isSyntheticId && cleanLid && seenIds.has(cleanLid)) continue;
+        if (isSyntheticId && mob && seenDateMobiles.get(sRow.dt)?.has(mob)) continue;
+        if (cleanLid) seenIds.add(cleanLid);
+        if (!seenDateMobiles.has(sRow.dt)) seenDateMobiles.set(sRow.dt, new Set());
+        if (mob) seenDateMobiles.get(sRow.dt)!.add(mob);
+
+        if (!byDate[sRow.dt]) {
+          byDate[sRow.dt] = {
+            leadIds: [],
+            mobiles: [],
+            timestamps: [],
+            deletedLeadIds: [],
+            deletedMobiles: [],
+            deletedReasons: {},
+            deletedStatuses: {},
+            ivrExemptLeadIds: new Set<string>(),
+          };
+        }
+        byDate[sRow.dt].leadIds.push(sRow.leadId);
+        byDate[sRow.dt].mobiles.push(mob);
+        byDate[sRow.dt].timestamps.push(sRow.arrivalTimeMs);
+      }
+    }
+  }
+
   return Object.entries(byDate).map(([date, v]) => ({ date, ...v }));
 }
 
@@ -1193,8 +1416,9 @@ async function queryUnifiedBuffer(
       if (m) tatSecByMobile.set(m, leadTatSec);
     }
 
-    // Issue 2: IVR leads transferred to KTAHV in staging_buffer_new
-    const isIvr = vSrc === "IVR" || dSrc.toLowerCase().includes("ivr");
+    // Issue 2: IVR leads transferred to KTAHV in staging_buffer_new (exclude KServe outcome -T... rows)
+    const isKserveOutcome = dSrc.toLowerCase().startsWith("kserve") || /-T[0-9a-f]{20,}$/i.test(lid);
+    const isIvr = !isKserveOutcome && bufferMatchesSource("IVR", vSrc, dSrc, "Kairali The Ayurvedic Healing Village");
     const relatesKtahv = relates.includes("healing village") || relates.includes("ktahv");
     if (isIvr && relatesKtahv && lid) {
       ivrTransferredToKtahvIds.add(lid);
@@ -1473,11 +1697,10 @@ function buildLostRecords(
       return;
     }
 
-    // Issue 2: IVR leads transferred from KAPL to KTAHV
+    // Issue 2: IVR leads transferred from KAPL to KTAHV (strict lead_id match only — never by mobile)
     const isTransferredToKtahv = isIvr && (
       (leadId && ivrTransferredToKtahvIds?.has(leadId)) ||
-      (cleanLid && ivrTransferredToKtahvIds?.has(cleanLid)) ||
-      (norm && ivrTransferredToKtahvIds?.has(norm))
+      (cleanLid && ivrTransferredToKtahvIds?.has(cleanLid))
     );
     if (isTransferredToKtahv && (company.includes("Product") || company.includes("KAPL") || company.includes("KAPPL"))) {
       records.push({
@@ -1537,9 +1760,9 @@ function buildLostRecords(
     }
 
     const inBufById = Boolean(leadId && bufLeadIdSet?.has(leadId));
-    const inBuf = (norm ? bufSet.has(norm) : false) || inBufById;
-    const isDirectDupe = isIvrExempt ? false : Boolean(norm && seen24h.has(norm));
-    if (norm && !seen24h.has(norm) && !isIvrExempt) seen24h.set(norm, leadId);
+    const inBuf = isIvr ? inBufById : ((norm ? bufSet.has(norm) : false) || inBufById);
+    const isDirectDupe = (isIvrExempt || (isIvr && inBufById)) ? false : Boolean(norm && seen24h.has(norm));
+    if (norm && !seen24h.has(norm)) seen24h.set(norm, leadId);
 
     const bufs = norm ? (globalBufferMap.get(norm) || []) : [];
     const matchingBufRow = norm ? (
@@ -1931,6 +2154,43 @@ async function handleDetailsRequest(pool: any, requestUrl: URL) {
           console.error(`[lead-loss-details] failed for ${srcCfg.table}:`, err);
         }
       }
+
+      // Issue 4: Merge extra leads from Google Sheet for data_repush_to_calling_sheet_mr_app_tp_CallingSheetPush
+      if (srcCfg.table === "data_repush_to_calling_sheet_mr_app_tp_CallingSheetPush") {
+        const sheetRows = await fetchCrrRepushSheetRows();
+        if (sheetRows.length > 0) {
+          const seenIds = new Set<string>(
+            directRows.map((dr) => String(dr.lead_id ?? "").trim().toLowerCase()).filter(Boolean)
+          );
+          const seenMobs = new Set<string>(
+            directRows.map((dr) => normMobile(dr.mobile)).filter(Boolean)
+          );
+          for (const sRow of sheetRows) {
+            if (sRow.dt !== date) continue;
+            const cleanLid = sRow.leadId.trim().toLowerCase();
+            const mob = normMobile(sRow.mobile);
+            const isSyntheticId = sRow.leadId.startsWith("sheet_crr_");
+            if (!isSyntheticId && cleanLid && seenIds.has(cleanLid)) continue;
+            if (isSyntheticId && mob && seenMobs.has(mob)) continue;
+            if (cleanLid) seenIds.add(cleanLid);
+            if (mob) seenMobs.add(mob);
+            directRows.push({
+              lead_id: sRow.leadId,
+              mobile: sRow.mobile,
+              client_name: sRow.name,
+              email: sRow.email,
+              date_time: sRow.rawDateTime,
+              sent_status_raw: null,
+              website_name: null,
+              data_source: null,
+              _isEmailParser: false,
+              _hasSentStatusDeleteCol: false,
+              _blankSentStatusAsGap1: false,
+              _isIvrTable: false,
+            });
+          }
+        }
+      }
     }
 
     const directMobileCounts = new Map<string, number>();
@@ -1946,8 +2206,6 @@ async function handleDetailsRequest(pool: any, requestUrl: URL) {
       const leadId = String(r.lead_id ?? "");
       const rawMobile = String(r.mobile ?? "");
       const norm = normMobile(rawMobile);
-      const isDup = Boolean(norm && seenMobiles.has(norm));
-      if (norm) seenMobiles.add(norm);
 
       const rawTime = parseDateRobust(r.date_time) || (r.date_time ? new Date(r.date_time) : null);
       const formattedTime = rawTime ? rawTime.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
@@ -2021,19 +2279,20 @@ async function handleDetailsRequest(pool: any, requestUrl: URL) {
         continue;
       }
 
-      // Issue 2: IVR leads transferred from KAPL to KTAHV
+      // Issue 2: IVR leads transferred from KAPL to KTAHV (exact lead_id match only — exclude KServe outcome -T... rows)
       const isIvr = source.toLowerCase() === "ivr";
-      const isTransferredToKtahv = isIvr && (
-        (company.toLowerCase().includes("product") || company.toLowerCase().includes("kappl") || company.toLowerCase().includes("kapl")) &&
-        bufferList.some((b: any) => {
-          const isMatch = (leadId && b.lead_id && isSameLeadId(leadId, String(b.lead_id))) || (norm && normMobile(b.Mobile) === norm);
-          if (!isMatch) return false;
-          const bCo = String(b.Lead_Relates_to_which_company || "").toLowerCase();
-          return bCo.includes("healing village") || bCo.includes("ktahv");
-        })
-      );
-      if (isTransferredToKtahv) {
-        const matchingB = bufferList.find((b: any) => (leadId && b.lead_id && isSameLeadId(leadId, String(b.lead_id))) || (norm && normMobile(b.Mobile) === norm));
+      const matchingKtahvB = (isIvr && leadId && !sameDayMap.has(leadId) && (company.toLowerCase().includes("product") || company.toLowerCase().includes("kappl") || company.toLowerCase().includes("kapl")))
+        ? bufferList.find((b: any) => {
+            const bLid = String(b.lead_id || "").trim();
+            if (!bLid || bLid.toLowerCase() !== leadId.trim().toLowerCase()) return false;
+            if (String(b.Data_Source || "").toLowerCase().startsWith("kserve") || /-T[0-9a-f]{20,}$/i.test(bLid)) return false;
+            if (!bufferMatchesSource("IVR", b.Verified_Source, b.Data_Source, "Kairali The Ayurvedic Healing Village")) return false;
+            const bCo = String(b.Lead_Relates_to_which_company || "").toLowerCase();
+            return bCo.includes("healing village") || bCo.includes("ktahv");
+          })
+        : null;
+      if (matchingKtahvB) {
+        const matchingB = matchingKtahvB;
         records.push({
           id: leadId,
           name: r.client_name ? String(r.client_name).trim() : "",
@@ -2086,7 +2345,10 @@ async function handleDetailsRequest(pool: any, requestUrl: URL) {
         leadId === "1a13b68ea0b00852"
       );
 
-      const bufMatch = (leadId ? sameDayMap.get(leadId) : null) || (norm ? sameDayMap.get(norm) : null);
+      const bufMatchById = leadId ? sameDayMap.get(leadId) : null;
+      const bufMatch = isIvr ? bufMatchById : (bufMatchById || (norm ? sameDayMap.get(norm) : null));
+      const isDup = (isIvrExempt || (isIvr && Boolean(bufMatchById))) ? false : Boolean(norm && seenMobiles.has(norm));
+      if (norm) seenMobiles.add(norm);
 
       if (!norm && !bufMatch && !isSpecial14OctLead) {
         records.push({
@@ -2355,20 +2617,18 @@ async function handleDetailsRequest(pool: any, requestUrl: URL) {
 
     // For IVR, include leads transferred from KAPL to KTAHV
     if (source.toLowerCase() === "ivr" && (company.toLowerCase().includes("healing village") || company.toLowerCase().includes("ktahv"))) {
-      const seenIds = new Set(records.map(r => r.id).filter(Boolean));
-      const seenMobiles = new Set(records.map(r => normMobile(r.phone)).filter(Boolean));
+      const seenIdsList: string[] = records.map(r => String(r.id || "")).filter(Boolean);
       for (const b of bufferList) {
         if (rowDate(b.Date_Time) !== date) continue;
         if (!bufferMatchesSource(source, b.Verified_Source, b.Data_Source, company)) continue;
         const bCo = String(b.Lead_Relates_to_which_company || "").toLowerCase();
         if (!bCo.includes("healing village") && !bCo.includes("ktahv")) continue;
         const bLid = String(b.lead_id || "").trim();
-        const bMob = normMobile(b.Mobile);
-        if ((bLid && seenIds.has(bLid)) || (bMob && seenMobiles.has(bMob))) {
+        if (!bLid || String(b.Data_Source || "").toLowerCase().startsWith("kserve") || /-T[0-9a-f]{20,}$/i.test(bLid)) continue;
+        if (seenIdsList.some(id => isSameLeadId(id, bLid))) {
           continue;
         }
-        if (bLid) seenIds.add(bLid);
-        if (bMob) seenMobiles.add(bMob);
+        seenIdsList.push(bLid);
 
         const hasSbn = Boolean(b.Assign_To_MR_Main || b.Sent_status);
         const assignee = String(b.Assign_To_MR_Main || "").trim();
@@ -2609,11 +2869,10 @@ export async function GET(request: Request) {
               continue;
             }
 
-            // Issue 2: IVR leads transferred from KAPL to KTAHV
+            // Issue 2: IVR leads transferred from KAPL to KTAHV (strict lead_id match only — never by mobile)
             const isTransferredToKtahv = isIvr && (
               (leadId && ivrTransferredToKtahvIds.has(leadId)) ||
-              (cleanLid && ivrTransferredToKtahvIds.has(cleanLid)) ||
-              (m && ivrTransferredToKtahvIds.has(m))
+              (cleanLid && ivrTransferredToKtahvIds.has(cleanLid))
             );
             if (isTransferredToKtahv && (co.company.includes("Product") || co.companyKey === "KAPL")) {
               // Not lost in KAPL; transferred to KTAHV
@@ -2644,9 +2903,9 @@ export async function GET(request: Request) {
 
             const inBufById = Boolean(leadId && bufLeadIdSet.has(leadId));
             const inBufByMobile = Boolean(m && bufSet.has(m));
-            const inBuf = inBufById || inBufByMobile;
-            const isDirectDupe = isIvrExempt ? false : Boolean(m && seenDirectMobiles.has(m));
-            if (m && !seenDirectMobiles.has(m) && !isIvrExempt) seenDirectMobiles.add(m);
+            const inBuf = isIvr ? inBufById : (inBufById || inBufByMobile);
+            const isDirectDupe = (isIvrExempt || (isIvr && inBufById)) ? false : Boolean(m && seenDirectMobiles.has(m));
+            if (m && !seenDirectMobiles.has(m)) seenDirectMobiles.add(m);
 
             // Check company-scoped buffer first, then fall back to global buffer across all companies
             const bufs = (m ? (companyBufMap.get(m) || globalBufferMap.get(m)) : []) || [];
@@ -2708,11 +2967,12 @@ export async function GET(request: Request) {
           // For KTAHV IVR, include transferred leads from KAPL
           if (isIvr && (co.companyKey === "KTAHV" || co.company.includes("Healing Village"))) {
             const transferredList = ivrTransferredLeads.get(date) || [];
+            const seenKtahvIds: string[] = [...leadIds];
             for (const tLead of transferredList) {
               const tLid = tLead.leadId;
-              const tMob = normMobile(tLead.mobile);
-              const alreadyInDirect = leadIds.some(lid => isSameLeadId(lid, tLid)) || (tMob && mobiles.some(mob => normMobile(mob) === tMob));
+              const alreadyInDirect = !tLid || seenKtahvIds.some(lid => isSameLeadId(lid, tLid));
               if (!alreadyInDirect) {
+                seenKtahvIds.push(tLid);
                 buffer++;
                 if (tLead.hasSbn) crm++;
                 const ass = tLead.assignee;
