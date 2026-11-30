@@ -1165,6 +1165,15 @@ async function fetchCrrRepushSheetRows(): Promise<CrrRepushSheetLead[]> {
     }
 
     crrRepushSheetCache = { fetchedAt: Date.now(), rows: parsedRows };
+    console.log("[lead-loss] CRR repush sheet loaded:", JSON.stringify({
+      rawRows: rawRows.length,
+      headerIdx,
+      headers,
+      cols: { dateColIdx, idColIdx, mobileColIdx, nameColIdx, emailColIdx },
+      parsedRows: parsedRows.length,
+      lastRaw5: rawRows.slice(-5).map((r) => ({ dt: r[dateColIdx], id: r[idColIdx], mob: r[mobileColIdx] })),
+      lastParsed5: parsedRows.slice(-5).map((r) => ({ dt: r.dt, id: r.leadId, raw: r.rawDateTime })),
+    }));
     return parsedRows;
   } catch (err) {
     console.error("[lead-loss] Failed to fetch CRR repush Google Sheet:", err);
