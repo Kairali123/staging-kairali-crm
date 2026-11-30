@@ -957,8 +957,24 @@ interface CrrRepushSheetLead {
 let crrRepushSheetCache: { fetchedAt: number; rows: CrrRepushSheetLead[] } | null = null;
 const CRR_REPUSH_CACHE_TTL_MS = 2 * 60 * 1000;
 
-function parseSheetDateToYMD(val: string): { dt: string; ms: number } | null {
-  const str = String(val || "").trim();
+function parseSheetDateToYMD(val: any): { dt: string; ms: number; formatted: string } | null {
+  if (val === null || val === undefined || val === "") return null;
+  // 0. Google Sheets SERIAL_NUMBER (exact, zero DD/MM vs MM/DD ambiguity!)
+  if (typeof val === "number" && Number.isFinite(val) && val > 35000 && val < 70000) {
+    const utcMs = Date.UTC(1899, 11, 30) + Math.round(val * 86400000);
+    const d = new Date(utcMs);
+    const y = d.getUTCFullYear();
+    const mo = d.getUTCMonth() + 1;
+    const day = d.getUTCDate();
+    const hr = d.getUTCHours();
+    const min = d.getUTCMinutes();
+    const sec = d.getUTCSeconds();
+    const dt = `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    const formatted = `${dt} ${String(hr).padStart(2, "0")}:${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+    const ms = utcMs - 5.5 * 3600 * 1000;
+    return { dt, ms, formatted };
+  }
+  const str = String(val).trim();
   if (!str) return null;
   // 1. YYYY-MM-DD or YYYY/MM/DD with optional time & AM/PM
   const mYMD = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ,]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*(AM|PM))?)?/i);
@@ -969,22 +985,24 @@ function parseSheetDateToYMD(val: string): { dt: string; ms: number } | null {
     if (ap === "AM" && hr === 12) hr = 0;
     const y = Number(mYMD[1]), mo = Number(mYMD[2]), d = Number(mYMD[3]);
     const dt = `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    const ms = new Date(y, mo - 1, d, hr, Number(mYMD[5] ?? 0), Number(mYMD[6] ?? 0)).getTime();
-    return { dt, ms };
+    const formatted = `${dt} ${String(hr).padStart(2, "0")}:${String(Number(mYMD[5] ?? 0)).padStart(2, "0")}:${String(Number(mYMD[6] ?? 0)).padStart(2, "0")}`;
+    const ms = Date.UTC(y, mo - 1, d, hr, Number(mYMD[5] ?? 0), Number(mYMD[6] ?? 0)) - 5.5 * 3600 * 1000;
+    return { dt, ms, formatted };
   }
-  // 2. DD/MM/YYYY or DD-MM-YYYY with optional time & AM/PM
-  const mDMY = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[T ,]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*(AM|PM))?)?/i);
-  if (mDMY) {
-    const a = Number(mDMY[1]), b = Number(mDMY[2]), y = Number(mDMY[3]);
-    let d = a, mo = b;
-    if (mo > 12 && d <= 12) { d = b; mo = a; }
-    let hr = Number(mDMY[4] ?? 0);
-    const ap = (mDMY[7] || "").toUpperCase();
+  // 2. MM/DD/YYYY (Google Sheets US locale default) or DD/MM/YYYY if first number > 12
+  const mSlash = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[T ,]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*(AM|PM))?)?/i);
+  if (mSlash) {
+    const a = Number(mSlash[1]), b = Number(mSlash[2]), y = Number(mSlash[3]);
+    let mo = a, d = b;
+    if (a > 12 && b <= 12) { d = a; mo = b; }
+    let hr = Number(mSlash[4] ?? 0);
+    const ap = (mSlash[7] || "").toUpperCase();
     if (ap === "PM" && hr < 12) hr += 12;
     if (ap === "AM" && hr === 12) hr = 0;
     const dt = `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    const ms = new Date(y, mo - 1, d, hr, Number(mDMY[5] ?? 0), Number(mDMY[6] ?? 0)).getTime();
-    return { dt, ms };
+    const formatted = `${dt} ${String(hr).padStart(2, "0")}:${String(Number(mSlash[5] ?? 0)).padStart(2, "0")}:${String(Number(mSlash[6] ?? 0)).padStart(2, "0")}`;
+    const ms = Date.UTC(y, mo - 1, d, hr, Number(mSlash[5] ?? 0), Number(mSlash[6] ?? 0)) - 5.5 * 3600 * 1000;
+    return { dt, ms, formatted };
   }
   // 3. DD-MMM-YYYY or DD MMM YYYY
   const mDMonY = str.match(/^(\d{1,2})[-\s]+([A-Za-z]{3,9})[-\s,]+(\d{4})(?:[T ,]+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?(?:\s*(AM|PM))?)?/i);
@@ -997,13 +1015,15 @@ function parseSheetDateToYMD(val: string): { dt: string; ms: number } | null {
       if (ap === "AM" && hr === 12) hr = 0;
       const y = parsed.getFullYear(), mo = parsed.getMonth() + 1, d = parsed.getDate();
       const dt = `${String(y).padStart(4, "0")}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-      const ms = new Date(y, mo - 1, d, hr, Number(mDMonY[5] ?? 0), Number(mDMonY[6] ?? 0)).getTime();
-      return { dt, ms };
+      const formatted = `${dt} ${String(hr).padStart(2, "0")}:${String(Number(mDMonY[5] ?? 0)).padStart(2, "0")}:${String(Number(mDMonY[6] ?? 0)).padStart(2, "0")}`;
+      const ms = Date.UTC(y, mo - 1, d, hr, Number(mDMonY[5] ?? 0), Number(mDMonY[6] ?? 0)) - 5.5 * 3600 * 1000;
+      return { dt, ms, formatted };
     }
   }
   const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
-    return { dt: toIST(parsed), ms: parsed.getTime() };
+    const dt = toIST(parsed);
+    return { dt, ms: parsed.getTime(), formatted: str };
   }
   return null;
 }
@@ -1012,7 +1032,7 @@ async function fetchCrrRepushSheetRows(): Promise<CrrRepushSheetLead[]> {
   if (crrRepushSheetCache && Date.now() - crrRepushSheetCache.fetchedAt < CRR_REPUSH_CACHE_TTL_MS) {
     return crrRepushSheetCache.rows;
   }
-  let rawRows: string[][] = [];
+  let rawRows: any[][] = [];
   if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
     try {
       const { google } = await import("googleapis");
@@ -1030,9 +1050,10 @@ async function fetchCrrRepushSheetRows(): Promise<CrrRepushSheetLead[]> {
       const res = await sheets.spreadsheets.values.get({
         spreadsheetId: CRR_REPUSH_SHEET_ID,
         range: `'${title.replace(/'/g, "''")}'!A1:Z`,
-        valueRenderOption: "FORMATTED_VALUE",
+        valueRenderOption: "UNFORMATTED_VALUE",
+        dateTimeRenderOption: "SERIAL_NUMBER",
       });
-      rawRows = (res.data.values || []) as string[][];
+      rawRows = (res.data.values || []) as any[][];
     } catch (err: any) {
       let saEmail = "unknown";
       try {
@@ -1123,8 +1144,8 @@ async function fetchCrrRepushSheetRows(): Promise<CrrRepushSheetLead[]> {
     for (let i = headerIdx + 1; i < rawRows.length; i++) {
       const row = rawRows[i];
       if (!row || row.length === 0) continue;
-      const rawDt = String(row[dateColIdx] ?? "").trim();
-      if (!rawDt) continue;
+      const rawDt = row[dateColIdx];
+      if (rawDt === null || rawDt === undefined || String(rawDt).trim() === "") continue;
       const parsed = parseSheetDateToYMD(rawDt);
       if (!parsed) continue;
       const leadId = idColIdx >= 0 ? String(row[idColIdx] ?? "").trim() : "";
@@ -1135,7 +1156,7 @@ async function fetchCrrRepushSheetRows(): Promise<CrrRepushSheetLead[]> {
       parsedRows.push({
         dt: parsed.dt,
         arrivalTimeMs: parsed.ms,
-        rawDateTime: rawDt,
+        rawDateTime: parsed.formatted,
         leadId: leadId || `sheet_crr_${parsed.dt}_${i}`,
         mobile,
         name,
