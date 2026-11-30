@@ -101,8 +101,8 @@ const JOURNEY_SELECT = `
     mb.Name_of_Client,
     mb.Mobile,
     mb.Email_Id,
-    COALESCE(mb.Date_Time, mb.Timestamp, mb.actual_time) AS enquiry_date,
-    COALESCE(mb.Timestamp, mb.Date_Time, mb.actual_time) AS buffer_arrival,
+    COALESCE(mb.Date_Time, mb.Timestamp) AS enquiry_date,
+    COALESCE(mb.Timestamp, mb.Date_Time) AS buffer_arrival,
     mb.actual_time          AS buffer_actual_time,
     mb.Data_Source,
     mb.Verified_Source,
@@ -904,7 +904,7 @@ export async function fetchBulkLeadJourneys(pool: any, ids: string[]) {
   const safeIds = [...new Set(ids.slice(0, 200).map(id => id.trim()).filter(Boolean))]
   if (!safeIds.length) return []
   const [rows]: any = await pool.query(
-    `${JOURNEY_SELECT} WHERE mb.lead_id IN (?) ORDER BY COALESCE(mb.actual_time, mb.Timestamp, mb.Date_Time) DESC, sbn.sl_no DESC`,
+    `${JOURNEY_SELECT} WHERE mb.lead_id IN (?) ORDER BY COALESCE(mb.Timestamp, mb.Date_Time) DESC, sbn.sl_no DESC`,
     [safeIds]
   )
   return toJourneys(pool, newestPerLead(rows), false)
@@ -990,55 +990,65 @@ function getIstDates() {
   }
 }
 
+function buildIstTimestampRange(startYmd: string, endYmd: string): { whereSql: string; params: [string, string] } {
+  const fromYmd = startYmd <= endYmd ? startYmd : endYmd
+  const toYmd = startYmd <= endYmd ? endYmd : startYmd
+  const nextDayYmd = addDaysYmd(toYmd, 1)
+  return {
+    whereSql: 'mb.Timestamp >= ? AND mb.Timestamp < ?',
+    params: [`${fromYmd} 00:00:00`, `${nextDayYmd} 00:00:00`],
+  }
+}
+
 export function buildDateWhereClause(options: DateFilterOptions): { whereSql: string; params: any[] } {
   const preset = options.preset || 'today'
-  const timeExpr = "DATE(CONVERT_TZ(COALESCE(mb.actual_time, mb.Timestamp, mb.Date_Time), '+00:00', '+05:30'))"
   const { today, yesterday, last7DaysStart, thisMonthStart, lastMonthStart, lastMonthEnd } = getIstDates()
 
   if (preset === 'yesterday') {
-    return { whereSql: `${timeExpr} = ?`, params: [yesterday] }
+    return buildIstTimestampRange(yesterday, yesterday)
   }
   if (preset === 'last7days') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [last7DaysStart, today] }
+    return buildIstTimestampRange(last7DaysStart, today)
   }
   if (preset === 'thisMonth') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [thisMonthStart, today] }
+    return buildIstTimestampRange(thisMonthStart, today)
   }
   if (preset === 'lastMonth') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [lastMonthStart, lastMonthEnd] }
+    return buildIstTimestampRange(lastMonthStart, lastMonthEnd)
   }
   if (preset === 'custom' && options.startDate && options.endDate) {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [options.startDate, options.endDate] }
+    return buildIstTimestampRange(options.startDate, options.endDate)
   }
-  return { whereSql: `${timeExpr} = ?`, params: [today] }
+  return buildIstTimestampRange(today, today)
 }
 
 export function buildPreviousDateWhereClause(options: DateFilterOptions): { whereSql: string; params: any[]; comparisonLabel: string } {
   const preset = options.preset || 'today'
-  const timeExpr = "DATE(CONVERT_TZ(COALESCE(mb.actual_time, mb.Timestamp, mb.Date_Time), '+00:00', '+05:30'))"
   const d = getIstDates()
 
   if (preset === 'yesterday') {
-    return { whereSql: `${timeExpr} = ?`, params: [d.dayBeforeYesterday], comparisonLabel: 'vs Day Before' }
+    return { ...buildIstTimestampRange(d.dayBeforeYesterday, d.dayBeforeYesterday), comparisonLabel: 'vs Day Before' }
   }
   if (preset === 'last7days') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [d.prev7DaysStart, d.prev7DaysEnd], comparisonLabel: 'vs Prev 7 Days' }
+    return { ...buildIstTimestampRange(d.prev7DaysStart, d.prev7DaysEnd), comparisonLabel: 'vs Prev 7 Days' }
   }
   if (preset === 'thisMonth') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [d.lastMonthStart, d.lastMonthSameDay], comparisonLabel: 'vs Last Month (MTD)' }
+    return { ...buildIstTimestampRange(d.lastMonthStart, d.lastMonthSameDay), comparisonLabel: 'vs Last Month (MTD)' }
   }
   if (preset === 'lastMonth') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [d.prevMonthStart, d.prevMonthEnd], comparisonLabel: 'vs Prior Month' }
+    return { ...buildIstTimestampRange(d.prevMonthStart, d.prevMonthEnd), comparisonLabel: 'vs Prior Month' }
   }
   if (preset === 'custom' && options.startDate && options.endDate) {
-    const s = new Date(options.startDate + 'T00:00:00Z').getTime()
-    const e = new Date(options.endDate + 'T00:00:00Z').getTime()
+    const fromYmd = options.startDate <= options.endDate ? options.startDate : options.endDate
+    const toYmd = options.startDate <= options.endDate ? options.endDate : options.startDate
+    const s = new Date(fromYmd + 'T00:00:00Z').getTime()
+    const e = new Date(toYmd + 'T00:00:00Z').getTime()
     const spanDays = Math.max(0, Math.round((e - s) / 86400000))
-    const prevEnd = addDaysYmd(options.startDate, -1)
+    const prevEnd = addDaysYmd(fromYmd, -1)
     const prevStart = addDaysYmd(prevEnd, -spanDays)
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [prevStart, prevEnd], comparisonLabel: 'vs Prev Period' }
+    return { ...buildIstTimestampRange(prevStart, prevEnd), comparisonLabel: 'vs Prev Period' }
   }
-  return { whereSql: `${timeExpr} = ?`, params: [d.yesterday], comparisonLabel: 'vs Yesterday' }
+  return { ...buildIstTimestampRange(d.yesterday, d.yesterday), comparisonLabel: 'vs Yesterday' }
 }
 
 function makeKpiMetric(current: number, previous: number): KpiMetric {
@@ -1124,10 +1134,11 @@ export async function fetchLeadsByDateRange(pool: any, options: DateFilterOption
     fetchPeriodCounts(pool, whereSql, params, companyCode, datasourceFilter),
     fetchPeriodCounts(pool, prev.whereSql, prev.params, companyCode, datasourceFilter),
     pool.query(
-      `SELECT DISTINCT mb.lead_id, COALESCE(mb.actual_time, mb.Timestamp, mb.Date_Time) AS sort_dt
+      `SELECT mb.lead_id, MAX(mb.Timestamp) AS sort_dt
          FROM master_buffer mb
          ${companyJoinSql}
         WHERE ${whereSql}${companyWhereSql}${dsWhereSql}
+        GROUP BY mb.lead_id
         ORDER BY sort_dt DESC
         LIMIT ? OFFSET ?`,
       [...listParams, limit, offset]
