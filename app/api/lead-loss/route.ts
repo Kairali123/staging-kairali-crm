@@ -1012,28 +1012,65 @@ async function fetchCrrRepushSheetRows(): Promise<CrrRepushSheetLead[]> {
   if (crrRepushSheetCache && Date.now() - crrRepushSheetCache.fetchedAt < CRR_REPUSH_CACHE_TTL_MS) {
     return crrRepushSheetCache.rows;
   }
-  if (!process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    return [];
+  let rawRows: string[][] = [];
+  if (process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
+    try {
+      const { google } = await import("googleapis");
+      const { getGoogleAuth } = await import("@/lib/google-client-sync");
+      const auth = getGoogleAuth();
+      const sheets = google.sheets({ version: "v4", auth });
+
+      const meta = await sheets.spreadsheets.get({
+        spreadsheetId: CRR_REPUSH_SHEET_ID,
+        fields: "sheets.properties(sheetId,title)",
+      });
+      const sheet0 = meta.data.sheets?.find((s) => s.properties?.sheetId === 0) || meta.data.sheets?.[0];
+      const title = sheet0?.properties?.title || "Sheet1";
+
+      const res = await sheets.spreadsheets.values.get({
+        spreadsheetId: CRR_REPUSH_SHEET_ID,
+        range: `'${title.replace(/'/g, "''")}'!A1:Z`,
+        valueRenderOption: "FORMATTED_VALUE",
+      });
+      rawRows = (res.data.values || []) as string[][];
+    } catch (err: any) {
+      let saEmail = "unknown";
+      try {
+        const parsed = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON);
+        if (parsed?.client_email) saEmail = String(parsed.client_email);
+      } catch {}
+      console.error(`[lead-loss] Failed to fetch CRR repush Google Sheet (service account: ${saEmail}):`, err?.message || err);
+    }
+  }
+  // Fallback: public CSV export if sheet is shared as "Anyone with the link"
+  if (rawRows.length < 2) {
+    try {
+      const csvRes = await fetch(
+        `https://docs.google.com/spreadsheets/d/${CRR_REPUSH_SHEET_ID}/export?format=csv&gid=0`,
+        { cache: "no-store", signal: AbortSignal.timeout(12000) }
+      );
+      const text = await csvRes.text();
+      if (csvRes.ok && !text.trim().startsWith("<")) {
+        const parseCsvLine = (line: string): string[] => {
+          const out: string[] = [];
+          let cur = "", inQ = false;
+          for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (ch === '"') {
+              if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+              else inQ = !inQ;
+            } else if (ch === "," && !inQ) {
+              out.push(cur); cur = "";
+            } else cur += ch;
+          }
+          out.push(cur);
+          return out;
+        };
+        rawRows = text.split(/\r?\n/).filter((l) => l.trim().length > 0).map(parseCsvLine);
+      }
+    } catch {}
   }
   try {
-    const { google } = await import("googleapis");
-    const { getGoogleAuth } = await import("@/lib/google-client-sync");
-    const auth = getGoogleAuth();
-    const sheets = google.sheets({ version: "v4", auth });
-
-    const meta = await sheets.spreadsheets.get({
-      spreadsheetId: CRR_REPUSH_SHEET_ID,
-      fields: "sheets.properties(sheetId,title)",
-    });
-    const sheet0 = meta.data.sheets?.find((s) => s.properties?.sheetId === 0) || meta.data.sheets?.[0];
-    const title = sheet0?.properties?.title || "Sheet1";
-
-    const res = await sheets.spreadsheets.values.get({
-      spreadsheetId: CRR_REPUSH_SHEET_ID,
-      range: `'${title.replace(/'/g, "''")}'!A1:Z`,
-      valueRenderOption: "FORMATTED_VALUE",
-    });
-    const rawRows = res.data.values || [];
     if (rawRows.length < 2) return [];
 
     let headerIdx = 0;
