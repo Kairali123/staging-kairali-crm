@@ -2,7 +2,19 @@
 
 Entry: `/settings/automation/trigger-management`, Super Admin only. This module monitors Google Apps Script installable triggers; it does not delete, recreate, pause or execute business triggers.
 
-## Setup
+## How triggers are found (v2 — no code in the scripts)
+
+Each account owner adds their email and clicks **Connect Google**. The CRM then reads that account's trigger runs from the Apps Script API (`processes.list`, scope `script.processes`) every 15 minutes via `/api/cron/trigger-monitor`, and keeps per-function aggregates (`lib/trigger-monitor/fns.ts`) in row 2: last runs, 24h passed/failed, consecutive failures. A trigger = (account, project name, function). It is **Failed** while its latest finished run failed or timed out, until a later success.
+
+- `processes.list` returns no script ID. Standalone scripts are matched from the Drive scan; for sheet-bound scripts paste the Script ID once ("Link a sheet's script") — `projects.get` (scope `script.projects.readonly`) gives the title and `parentId` (the sheet). Unmatched triggers still show, with a link to the account's Executions page.
+- Google Cloud: enable **Google Apps Script API** (plus Drive API). If an account's sync says so, its owner turns ON "Google Apps Script API" at https://script.google.com/home/usersettings.
+- OAuth app in Testing mode: refresh tokens expire after 7 days. Publish the app for permanent access.
+- Accounts connected before v2 must **Reconnect** to grant the new scopes.
+- Google does not return error messages or trigger schedules; the Execution logs link shows the exact error.
+
+The connector below (v1) still accepts telemetry so scripts that already have it keep working; it is no longer needed.
+
+## Setup (v1 connector — legacy)
 
 1. Existing `email_trigger_state` table must be provisioned (see `scripts/migrate-email-triggers.mjs`). Monitoring uses **row 2**, independently of email scheduling row 1. No request creates schema. No production schema migration was executed for this feature.
 2. Staging OAuth: configure `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `NEXT_PUBLIC_APP_URL` (or the Vercel-provided `VERCEL_PROJECT_PRODUCTION_URL`). The registered Google callback is `<origin>/api/trigger-monitor/callback`. Enable Drive API. Consent requests only identity/email and read-only Drive metadata.
