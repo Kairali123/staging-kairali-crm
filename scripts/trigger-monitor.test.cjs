@@ -5,7 +5,7 @@ const sandboxEnv={NEXTAUTH_SECRET:'test-only-secret-that-is-longer-than-32-bytes
 function load(file){file=path.resolve(file);if(cache[file])return cache[file].exports;const module={exports:{}};cache[file]=module;const req=id=>{
  if(id==='@/lib/authz'||id==='../authz')return {getSessionUser:req=>req.testUser||null};
  if(id==='@/lib/trigger-monitor/store')return {readMonitor:async()=>apiState,monitorTransaction:async fn=>{apiWrites++;return fn(apiState)}};
- if(id==='@/lib/trigger-monitor/google')return {scanAccount:async()=>({discovered:0})};
+ if(id==='@/lib/trigger-monitor/google')return {scanAccount:async()=>({discovered:0}),syncProcesses:async()=>({runs:0}),mapProject:async()=>{}};
  if(id.startsWith('@/'))return load(id.slice(2)+'.ts');
  if(id.startsWith('.'))return load(path.resolve(path.dirname(file),id+'.ts'));
  return require(id)};
@@ -76,3 +76,4 @@ test('central email configuration seeds one inactive health draft and respects d
  removeTrigger(state,draft.id,draft.revision);
  assert.equal(seedTriggerHealthDraft(state),false);assert.equal(state.triggers.length,0);
 });
+test('linking a Script ID from a trigger binds that trigger even when project names repeat',async()=>{const {s}=setup();apiState=s;fns.ingestProcesses(s,email,[proc('Untitled project','syncA','FAILED',Date.now()-60000),proc('Untitled project','syncB','COMPLETED',Date.now()-60000)],Date.now());s.projects.push({key:m.projectKey(email,'other_script_1'),email,scriptId:'other_script_1',name:'Untitled project',discoveredAt:new Date().toISOString()});const rowKey=fns.fnKey(email,'Untitled project','syncA');const res=await api.POST(req({action:'project',email,scriptId:'linked_script_1',name:'Untitled project',functionName:'syncA',key:rowKey},{role:'super_admin'}));assert.equal(res.status,200);assert.equal((await res.json()).linked,true);const rows=fns.fnDashboard(s).rows;assert.equal(rows.find(r=>r.functionName==='syncA').scriptId,'linked_script_1');assert.equal(rows.find(r=>r.functionName==='syncB').scriptId,undefined)});
