@@ -123,6 +123,10 @@ export default function EmailConfigBridge({ document: documentHtml }: { document
           const response = await fetch('/api/kserve-alert-preview', { signal: current.signal, cache: 'no-store' })
           html = await response.text()
           if (!response.ok) throw new Error('Preview unavailable')
+        } else if (id === 'dialshree-lead-lost-alert') {
+          const response = await fetch('/api/dialshree-lead-lost-alert-preview?' + new URLSearchParams({ date: message.date }), { signal: current.signal, cache: 'no-store' })
+          html = await response.text()
+          if (!response.ok) throw new Error('DialShree Lead Lost preview unavailable')
         } else if (id === 'kserve-daily-call-audit-feedback-alert') {
           const response = await fetch('/api/kserve-feedback-alert-preview?' + new URLSearchParams({ company: scope }), { signal: current.signal, cache: 'no-store' })
           html = await response.text()
