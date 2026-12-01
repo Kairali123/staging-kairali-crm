@@ -71,6 +71,16 @@ export async function buildEmail(t:Trigger,at:number){
     connection.release()
    }
   }
+  else if(t.reportId==='dialshree-lead-lost-alert'){
+   reportTitle='DialShree Lead Lost Alert'
+   reportSlug='DialShree-Lead-Lost-Alert'
+   const appUrl=process.env.NEXT_PUBLIC_APP_URL||'https://staging-kairali-crm.vercel.app'
+   const {loadDialShreeLostAlertData,buildDialShreeLostAlertEmail,buildDialShreeLostExcel,dialShreeLostExcelFilename}=await import('./templates/dialshree-lead-lost-alert')
+   const data=await loadDialShreeLostAlertData(date)
+   hasData=data.leads.length>0
+   html=buildDialShreeLostAlertEmail(data,appUrl)
+   attachments=[{filename:dialShreeLostExcelFilename(data),content:await buildDialShreeLostExcel(data),contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}]
+  }
   else if(t.reportId==='booking-pi-review-alert'){
    reportTitle='Booking PI Review Alert'
    reportSlug='Booking-PI-Review-Alert'
@@ -169,7 +179,7 @@ export async function buildEmail(t:Trigger,at:number){
    html=html.includes('<!--email-intro-->')?html.replace('<!--email-intro-->',()=>p(t.intro)).replace('<!--email-closing-->',()=>p(t.closing)):html.replace(/(<body[^>]*>)/,'$1'+p(t.intro)).replace('</body>',p(t.closing)+'</body>')
   }
   // booking-pi-review-alert and kserve-lead-lost-alert and sales-call-audit skip JPEG rendering — they use inline HTML tables
-  if(t.reportId!=='client-assigned-doctor-report'&&t.reportId!=='trigger-health-digest'&&t.reportId!=='sales-call-audit'&&t.reportId!=='kserve-lead-lost-alert'&&t.reportId!=='kserve-daily-call-audit-feedback-alert'&&t.reportId!=='booking-pi-review-alert'&&t.reportId!=='ktahv-daily-sales-report'&&t.reportId!=='riya-sharma-ai-report'&&t.reportId!=='website-enquiry-alert'){
+  if(t.reportId!=='client-assigned-doctor-report'&&t.reportId!=='trigger-health-digest'&&t.reportId!=='sales-call-audit'&&t.reportId!=='kserve-lead-lost-alert'&&t.reportId!=='dialshree-lead-lost-alert'&&t.reportId!=='kserve-daily-call-audit-feedback-alert'&&t.reportId!=='booking-pi-review-alert'&&t.reportId!=='ktahv-daily-sales-report'&&t.reportId!=='riya-sharma-ai-report'&&t.reportId!=='website-enquiry-alert'){
    try{
     const {renderJPEG}=await import('@/lib/whatsapp-triggers/render')
     if(typeof renderJPEG==='function'){
