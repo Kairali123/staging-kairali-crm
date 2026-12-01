@@ -30,6 +30,16 @@ function isDelivered(responseResult: any): boolean {
     }
 }
 
+/** DialShree's own lead id from its JSON reply (top level or under "data"); "" if absent. */
+function dialerLeadId(responseResult: any): string {
+    try {
+        const j = JSON.parse(norm(responseResult));
+        return norm(j?.lead_id ?? j?.leadId ?? j?.data?.lead_id ?? j?.data?.leadId);
+    } catch {
+        return "";
+    }
+}
+
 function mapCompany(websiteName: string, dataSource: string, campaignName: string): string {
     const s = `${websiteName || ""} ${dataSource || ""} ${campaignName || ""}`.toUpperCase();
     if (s.includes("VILLARAAG") || s.includes("VILLA RAAG")) return "VILLARAAG";
@@ -296,6 +306,7 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
             company: comp,
             data_source: ds,
             campaign_name: r.campaign_name || "",
+            dialer_lead_id: dialerLeadId(r.response_result),
             sent_date: safeDateStr(r.generate_timestamp),
             sentMs,
             dayIso,
@@ -419,6 +430,7 @@ export function toPublicLead(r: any) {
         company: r.company,
         data_source: r.data_source,
         campaign_name: r.campaign_name,
+        dialerLeadId: r.dialer_lead_id as string,
         sent_date: r.sent_date,
         dayKey: r.dayKey,
         status: v.status,

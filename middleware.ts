@@ -295,6 +295,7 @@ const exemptApiPaths = new Set([
   '/api/kserve-alert-preview',
   '/api/website-enquiry-alert-preview',
   '/api/voicecall/kserve-lead-lost/export',
+  '/api/dialshree/lead-lost/export', // Handler verifies a signed 7-day link or a DialShree session.
   '/api/lead-loss',
 ])
 
