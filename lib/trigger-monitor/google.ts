@@ -1,12 +1,13 @@
 import { OAuth2Client } from 'google-auth-library'
-import { decrypt, encrypt, appOrigin } from './security'
+import { decrypt, encrypt, appOrigin, googleClient } from './security'
 import { projectKey } from './model'
 import { readMonitor, monitorTransaction } from './store'
 import { ingestProcesses, type GoogleProcess } from './fns'
 export const scopes = ['openid','email','https://www.googleapis.com/auth/drive.metadata.readonly','https://www.googleapis.com/auth/script.processes','https://www.googleapis.com/auth/script.projects.readonly']
 export function oauthClient() {
-  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) throw Error('Google OAuth is not configured')
-  return new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, appOrigin()+'/api/trigger-monitor/callback')
+  const {id,secret}=googleClient()
+  if (!id || !secret) throw Error('Google OAuth is not configured')
+  return new OAuth2Client(id, secret, appOrigin()+'/api/trigger-monitor/callback')
 }
 export async function scanAccount(email: string) {
   const account=(await readMonitor()).accounts.find(a=>a.email===email)
@@ -35,7 +36,7 @@ export async function scanAccount(email: string) {
 export async function completeGoogleConnection(code: string, expectedEmail: string, codeVerifier: string) {
   const auth=oauthClient(), {tokens}=await auth.getToken({code,codeVerifier})
   if(!tokens.id_token) throw Error('Google identity was not returned')
-  const ticket=await auth.verifyIdToken({idToken:tokens.id_token,audience:process.env.GOOGLE_CLIENT_ID}),identity=ticket.getPayload()
+  const ticket=await auth.verifyIdToken({idToken:tokens.id_token,audience:googleClient().id}),identity=ticket.getPayload()
   if(!identity?.email_verified || identity.email?.toLowerCase()!==expectedEmail) throw Error('Sign in with the selected Google account')
   const granted=tokens.scope?.split(' ')||[]
   if(!scopes.slice(2).every(x=>granted.includes(x))) throw Error('Drive metadata and Apps Script permissions are required')

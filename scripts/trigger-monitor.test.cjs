@@ -47,11 +47,15 @@ test('Google setup reports missing prerequisites without exposing secrets',()=>{
   delete sandboxEnv.GOOGLE_CLIENT_ID; delete sandboxEnv.GOOGLE_CLIENT_SECRET;
   const missing=security.googleConnectionSetup();
   assert.equal(missing.ready,false);
-  assert.ok(missing.missing.includes('GOOGLE_CLIENT_ID'));
+  assert.ok(missing.missing.includes('TRIGGER_MONITOR_GOOGLE_CLIENT_ID'));
   assert.equal(missing.callbackUrl,'https://crm.example.com/api/trigger-monitor/callback');
   sandboxEnv.GOOGLE_CLIENT_ID='example-client'; sandboxEnv.GOOGLE_CLIENT_SECRET='private-client-secret';
   assert.equal(security.googleConnectionSetup().ready,true);
   assert.ok(!JSON.stringify(security.googleConnectionSetup()).includes('private-client-secret'));
+  sandboxEnv.TRIGGER_MONITOR_GOOGLE_CLIENT_ID='own-client';sandboxEnv.TRIGGER_MONITOR_GOOGLE_CLIENT_SECRET='own-secret';
+  assert.equal(security.googleClient().id,'own-client');assert.equal(security.googleClient().secret,'own-secret');
+  delete sandboxEnv.TRIGGER_MONITOR_GOOGLE_CLIENT_ID;delete sandboxEnv.TRIGGER_MONITOR_GOOGLE_CLIENT_SECRET;
+  assert.equal(security.googleClient().id,'example-client');
   sandboxEnv.NEXTAUTH_SECRET='short';
   assert.equal(security.googleConnectionSetup().ready,false);
   sandboxEnv.NEXT_PUBLIC_APP_URL='not-a-url';
