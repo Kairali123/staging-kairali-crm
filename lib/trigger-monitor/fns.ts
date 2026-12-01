@@ -15,6 +15,12 @@ export type FnStat = {
   /** Finished runs per UTC hour: { '2026-12-01T09': [ok, fail] }, last 26 hours only. */
   hours: Record<string, [number, number]>
   assignee?: string; acknowledgedAt?: string
+  /** Snoozed: kept off the top of the list and out of alerts until this time. */
+  snoozedUntil?: string; snoozeReason?: string
+  /** Fix log, newest first. */
+  notes?: { at: string; by: string; text: string }[]
+  /** Which failure streak / missed gap was last alerted, so each is emailed once. */
+  alertedFor?: string
 }
 
 const OK = new Set(['COMPLETED'])
@@ -65,6 +71,14 @@ function prune(s: MonitorState, now: number) {
 
 export type FnRow = ReturnType<typeof fnDashboard>['rows'][number]
 
+/** Typical gap between runs (median of the latest finished runs), or null if too few runs. */
+export function usualIntervalMs(f: FnStat): number | null {
+  const gaps = f.recent.slice(0, -1).map((r, i) => Date.parse(r.at) - Date.parse(f.recent[i + 1].at)).filter(g => g > 0).sort((a, b) => a - b)
+  return gaps.length >= 3 ? gaps[Math.floor(gaps.length / 2)] : null
+}
+/** Apps Script run-time limit: 6 min for consumer Gmail, 30 min for Workspace accounts. */
+const runLimitMs = (email: string) => (email.endsWith('@gmail.com') ? 6 : 30) * 60000
+
 /** Rows for the page: failing first. A trigger is Failed while its latest finished run failed
  *  (a later success clears it; acknowledging does not), Idle when it has not run for 24 hours. */
 export function fnDashboard(s: MonitorState, now = Date.now()) {
@@ -75,13 +89,22 @@ export function fnDashboard(s: MonitorState, now = Date.now()) {
     let consecutiveFailures = 0
     for (const r of f.recent) { if (r.ok) break; consecutiveFailures++ }
     const last = f.recent[0]
-    const status = last && !last.ok ? 'Failed' : now - Date.parse(f.lastRunAt) > 24 * 3600000 ? 'Idle' : 'Healthy'
+    // Missed = a trigger that runs at least every 6 hours has not run for 3x its usual gap (min 30 min),
+    // measured at the account's last successful sync so sync lag never looks like a stopped trigger.
+    const account = s.accounts.find(a => a.email === f.email)
+    const interval = usualIntervalMs(f)
+    const syncedAt = account?.processSyncedAt && !account.syncError ? Date.parse(account.processSyncedAt) : null
+    const missed = interval !== null && interval <= 6 * 3600000 && syncedAt !== null && syncedAt - Date.parse(f.lastRunAt) > Math.max(3 * interval, 30 * 60000) && !f.running
+    const status = last && !last.ok ? 'Failed' : missed ? 'Missed' : now - Date.parse(f.lastRunAt) > 24 * 3600000 ? 'Idle' : 'Healthy'
+    const limit = runLimitMs(f.email)
+    const slow = f.recent.slice(0, 3).some(r => r.status === 'TIMED_OUT' || (r.durationMs ?? 0) >= 0.8 * limit)
+    const snoozed = Boolean(f.snoozedUntil && Date.parse(f.snoozedUntil) > now)
     // Script ID is never in processes.list; match a known project by its functions, else by a unique name.
     const sameName = s.projects.filter(p => p.email === f.email && p.name === f.projectName)
     const project = sameName.find(p => p.functions?.includes(f.functionName)) || (sameName.length === 1 ? sameName[0] : undefined)
     const authuser = '?authuser=' + encodeURIComponent(f.email)
     return {
-      ...f, status, ok24, fail24, successRate: ok24 + fail24 ? (ok24 / (ok24 + fail24)) * 100 : null, consecutiveFailures,
+      ...f, status, snoozed, slow, intervalMs: interval, limitMs: limit, ok24, fail24, successRate: ok24 + fail24 ? (ok24 / (ok24 + fail24)) * 100 : null, consecutiveFailures,
       lastFailureAt: f.recent.find(r => !r.ok)?.at, lastSuccessAt: f.recent.find(r => r.ok)?.at,
       scriptId: project?.scriptId, sheetName: project?.sheetName, sheetOwner: project?.sheetOwner,
       sheetUrl: project?.sheetId ? `https://docs.google.com/spreadsheets/d/${project.sheetId}/edit${authuser}` : null,
@@ -89,7 +112,8 @@ export function fnDashboard(s: MonitorState, now = Date.now()) {
       logsUrl: project ? `https://script.google.com/home/projects/${project.scriptId}/executions${authuser}` : `https://script.google.com/home/executions${authuser}`,
     }
   })
-  const rank: Record<string, number> = { Failed: 0, Healthy: 1, Idle: 2 }
-  rows.sort((a, b) => rank[a.status] - rank[b.status] || b.consecutiveFailures - a.consecutiveFailures || b.fail24 - a.fail24 || a.projectName.localeCompare(b.projectName))
+  // Active problems first, then snoozed problems, then healthy and idle.
+  const rank = (r: { status: string; snoozed: boolean }) => (({ Failed: 0, Missed: 1 } as Record<string, number>)[r.status] ?? 4) + (r.snoozed && (r.status === 'Failed' || r.status === 'Missed') ? 2 : 0) + (r.status === 'Idle' ? 1 : 0)
+  rows.sort((a, b) => rank(a) - rank(b) || b.consecutiveFailures - a.consecutiveFailures || b.fail24 - a.fail24 || a.projectName.localeCompare(b.projectName))
   return { rows }
 }

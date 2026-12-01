@@ -13,6 +13,12 @@ Each account owner adds their email and clicks **Connect Google**. The CRM then 
 - Accounts connected before v2 must **Reconnect** to grant the new scopes.
 - Google does not return error messages or trigger schedules; the Execution logs link shows the exact error.
 
+### Alerts, missed runs, slow runs, snooze, notes
+- The 15-minute cron emails (same SMTP as email triggers): a trigger **starts failing** (once per failure streak), a trigger **stops running** (Missed: no run for 3x its usual gap, min 30 min, for triggers that run at least every 6 h; measured at the account's last good sync), an account's **sync breaks**, or its **connection expires within a day**. Recipient: the trigger's assigned developer, else the "Alert emails" list; account alerts also go to the account owner.
+- `TRIGGER_MONITOR_TOKEN_DAYS` (default 7) = refresh-token lifetime while the OAuth app is in Testing mode; set `0` after publishing the app to stop expiry warnings.
+- **Slow**: one of the last 3 runs timed out or used 80%+ of the run limit (6 min Gmail, 30 min Workspace).
+- **Snooze** (1 h–7 days) keeps a known problem below active ones and out of alerts. **Fix notes** keep up to 30 notes per trigger.
+
 The connector below (v1) still accepts telemetry so scripts that already have it keep working; it is no longer needed.
 
 ## Setup (v1 connector — legacy)
