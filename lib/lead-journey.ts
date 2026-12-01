@@ -930,9 +930,24 @@ export interface KpiMetric {
 export interface LeadKpiSummary {
   comparisonLabel: string
   totalLeads: KpiMetric
+  deletedLeadsCount: number
+  unassignedLeads: KpiMetric
   assignedLeads: KpiMetric
-  contactedLeads: KpiMetric
+  assignedSplit: {
+    kserve: number
+    salesTeam: number
+  }
   untouchedLeads: KpiMetric
+  untouchedSplit: {
+    kserve: number
+    salesTeam: number
+  }
+  contactedLeads: KpiMetric
+  contactedSplit: {
+    converted: number
+    cold: number
+    underFollowup: number
+  }
   convertedLeads: KpiMetric
 }
 
@@ -1062,13 +1077,48 @@ function makeKpiMetric(current: number, previous: number): KpiMetric {
   return { current, previous, delta, pctChange }
 }
 
+interface PeriodKpiCounts {
+  totalLeads: number
+  deletedLeads: number
+  unassignedLeads: number
+  assignedLeads: number
+  assignedKserve: number
+  assignedSales: number
+  untouchedLeads: number
+  untouchedKserve: number
+  untouchedSales: number
+  contactedLeads: number
+  convertedLeads: number
+  coldLeads: number
+  underFollowupLeads: number
+}
+
+const EMPTY_PERIOD_KPI_COUNTS: PeriodKpiCounts = {
+  totalLeads: 0,
+  deletedLeads: 0,
+  unassignedLeads: 0,
+  assignedLeads: 0,
+  assignedKserve: 0,
+  assignedSales: 0,
+  untouchedLeads: 0,
+  untouchedKserve: 0,
+  untouchedSales: 0,
+  contactedLeads: 0,
+  convertedLeads: 0,
+  coldLeads: 0,
+  underFollowupLeads: 0,
+}
+
+const kpiCountsCache = new Map<string, { expiresAt: number; data: PeriodKpiCounts }>()
+const KPI_CACHE_TTL_MS = 45_000
+
 async function fetchPeriodCounts(
   pool: any,
   whereSql: string,
   params: any[],
   companyCode: string,
   datasourceFilter: string
-): Promise<{ totalLeads: number; assignedLeads: number; contactedLeads: number; convertedLeads: number }> {
+): Promise<PeriodKpiCounts> {
   const companyFilterSql = companyCode !== 'ALL' ? ` AND (${COMPANY_SQL_EXPR}) = ?` : ''
   const dsFilterSql = datasourceFilter !== 'ALL' ? ` AND (${DATASOURCE_SQL_EXPR}) = ?` : ''
   const queryParams = [
@@ -1076,39 +1126,287 @@ async function fetchPeriodCounts(
     ...(companyCode !== 'ALL' ? [companyCode] : []),
     ...(datasourceFilter !== 'ALL' ? [datasourceFilter] : []),
   ]
+  const cacheKey = `${whereSql}|${queryParams.map(String).join('|')}`
+  const now = Date.now()
+  const cached = kpiCountsCache.get(cacheKey)
+  if (cached && cached.expiresAt > now) {
+    return cached.data
+  }
+
   try {
-    const [rows]: any = await pool.query(
+    const [baseRows]: any = await pool.query(
       `SELECT
-        COUNT(DISTINCT mb.lead_id) AS totalLeads,
-        COUNT(DISTINCT CASE WHEN COALESCE(sbn.Assign_To_MR_Main, '') != '' THEN mb.lead_id END) AS assignedLeads,
-        COUNT(DISTINCT CASE
-          WHEN COALESCE(sbn.Enquiry_Status_Last, '') != ''
-            OR COALESCE(sbn.status, '') != ''
-            OR EXISTS (SELECT 1 FROM lead_fms f WHERE f.lead_id = (mb.lead_id COLLATE utf8mb4_unicode_ci) LIMIT 1)
-            OR EXISTS (SELECT 1 FROM followup_activity fa WHERE fa.lead_id = mb.lead_id LIMIT 1)
-          THEN mb.lead_id END) AS contactedLeads,
-        COUNT(DISTINCT CASE
-          WHEN COALESCE(sbn.Converted_Amount, 0) > 0
-            OR COALESCE(sbn.Converted_Date, '') != ''
-            OR LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) LIKE '%convert%'
-            OR LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) LIKE '%order%'
-            OR LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) LIKE '%book%'
-          THEN mb.lead_id END) AS convertedLeads
-       FROM master_buffer mb
-       LEFT JOIN staging_buffer_new sbn ON sbn.Lead_id = mb.lead_id
-       WHERE ${whereSql}${companyFilterSql}${dsFilterSql}`,
+         mb.lead_id,
+         SUBSTRING_INDEX(
+           GROUP_CONCAT(NULLIF(TRIM(sbn.Assign_To_MR_Main), '') ORDER BY sbn.sl_no DESC SEPARATOR '|||'),
+           '|||',
+           1
+         ) AS assigned_to,
+         SUBSTRING_INDEX(
+           GROUP_CONCAT(NULLIF(TRIM(sbn.Enquiry_Status_Last), '') ORDER BY sbn.sl_no DESC SEPARATOR '|||'),
+           '|||',
+           1
+         ) AS sbn_status,
+         MAX(CASE
+           WHEN COALESCE(sbn.Converted_Amount, 0) > 0
+             OR COALESCE(TRIM(sbn.Converted_Date), '') != ''
+           THEN 1 ELSE 0 END) AS is_sbn_conv
+        FROM master_buffer mb
+        LEFT JOIN staging_buffer_new sbn ON sbn.Lead_id = mb.lead_id
+       WHERE ${whereSql}${companyFilterSql}${dsFilterSql}
+       GROUP BY mb.lead_id`,
       queryParams
     )
-    const r = rows[0] || {}
-    return {
-      totalLeads: Number(r.totalLeads || 0),
-      assignedLeads: Number(r.assignedLeads || 0),
-      contactedLeads: Number(r.contactedLeads || 0),
-      convertedLeads: Number(r.convertedLeads || 0),
+
+    const rows: any[] = baseRows || []
+    let unassignedLeads = 0
+    let deletedLeads = 0
+    const assignedLeadList: Array<{
+      id: string
+      isKserveQueue: boolean
+      sbnStatus: string
+      isSbnConv: boolean
+    }> = []
+
+    for (const r of rows) {
+      const id = String(r.lead_id || '').trim()
+      if (!id) continue
+      const assignedTo = safeStr(r.assigned_to).trim()
+      if (!assignedTo) {
+        unassignedLeads++
+        continue
+      }
+      if (/data\s*backup.*delete|deleted/i.test(assignedTo)) {
+        deletedLeads++
+        continue
+      }
+      assignedLeadList.push({
+        id,
+        isKserveQueue: assignedTo.toLowerCase() === 'kserve',
+        sbnStatus: safeStr(r.sbn_status).trim(),
+        isSbnConv: Number(r.is_sbn_conv) === 1,
+      })
     }
+
+    const assignedIdSet = new Set<string>(assignedLeadList.map(l => l.id))
+    const allAssignedIds = Array.from(assignedIdSet)
+    const kserveQueueIds = assignedLeadList.filter(l => l.isKserveQueue).map(l => l.id)
+
+    const fmsMap = new Map<string, { latestDisp: string; isConv: boolean; slNo: number }>()
+    const faMap = new Map<string, { latestDisp: string; slNo: number }>()
+    const avrMap = new Map<string, { qualStatus: string; callOutcome: string }>()
+
+    if (allAssignedIds.length > 0) {
+      const chunks: string[][] = []
+      for (let i = 0; i < allAssignedIds.length; i += 1500) {
+        chunks.push(allAssignedIds.slice(i, i + 1500))
+      }
+
+      const kserveChunks: string[][] = []
+      for (let i = 0; i < kserveQueueIds.length; i += 1500) {
+        kserveChunks.push(kserveQueueIds.slice(i, i + 1500))
+      }
+
+      const startBound = String(params[0] || '2026-01-01 00:00:00')
+
+      const [fmsExactRes, fmsSuffixRes, faExactRes, avrRes] = await Promise.all([
+        Promise.all(
+          chunks.map(chunk =>
+            pool
+              .query(
+                `SELECT sl_no, lead_id, Full_Disposition, Conversion_Amount, Lead_Conversion, Order_Sales_Saved_Staus
+                   FROM lead_fms
+                  WHERE lead_id IN (?)
+                  ORDER BY sl_no DESC`,
+                [chunk]
+              )
+              .catch(() => [[]])
+          )
+        ),
+        pool
+          .query(
+            `SELECT sl_no, lead_id, Full_Disposition, Conversion_Amount, Lead_Conversion, Order_Sales_Saved_Staus
+               FROM lead_fms
+              WHERE from_sheet IN ('Main', 'FollowUp')
+                AND created_at >= ?
+              ORDER BY sl_no DESC`,
+            [startBound]
+          )
+          .catch(() => [[]]),
+        Promise.all(
+          chunks.map(chunk =>
+            pool
+              .query(
+                `SELECT sl_no, lead_id, Full_Disposition
+                   FROM followup_activity
+                  WHERE lead_id IN (?)
+                  ORDER BY sl_no DESC`,
+                [chunk]
+              )
+              .catch(() => [[]])
+          )
+        ),
+        Promise.all(
+          kserveChunks.map(chunk =>
+            pool
+              .query(
+                `SELECT id, lead_id, initial_id, calculated_qualification_status, final_call_status, final_lead_outcome, call_outcome
+                   FROM ai_voice_leads_received
+                  WHERE initial_id IN (?) OR lead_id IN (?)
+                  ORDER BY id DESC`,
+                [chunk, chunk]
+              )
+              .catch(() => [[]])
+          )
+        ),
+      ])
+
+      const recordFmsRow = (r: any) => {
+        const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+        if (!baseId || !assignedIdSet.has(baseId)) return
+        const slNo = Number(r.sl_no || 0)
+        const disp = safeStr(r.Full_Disposition).trim()
+        const lc = safeStr(r.Lead_Conversion).toLowerCase()
+        const oss = safeStr(r.Order_Sales_Saved_Staus).toLowerCase()
+        const rowConv =
+          Number(r.Conversion_Amount || 0) > 0 ||
+          /convert|order|book|paid|won/i.test(disp) ||
+          /convert|yes|won|order/.test(lc) ||
+          /convert|order|saved|won/.test(oss)
+
+        const prev = fmsMap.get(baseId)
+        if (!prev) {
+          fmsMap.set(baseId, { latestDisp: disp, isConv: rowConv, slNo })
+        } else {
+          if (rowConv) prev.isConv = true
+          if (slNo > prev.slNo && disp) {
+            prev.latestDisp = disp
+            prev.slNo = slNo
+          } else if (!prev.latestDisp && disp) {
+            prev.latestDisp = disp
+          }
+        }
+      }
+
+      for (const res of fmsExactRes) {
+        for (const r of (res as any)[0] || []) {
+          recordFmsRow(r)
+        }
+      }
+      for (const r of (fmsSuffixRes as any)[0] || []) {
+        recordFmsRow(r)
+      }
+
+      for (const res of faExactRes) {
+        for (const r of (res as any)[0] || []) {
+          const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+          if (!baseId || !assignedIdSet.has(baseId)) continue
+          const slNo = Number(r.sl_no || 0)
+          const disp = safeStr(r.Full_Disposition).trim()
+          const prev = faMap.get(baseId)
+          if (!prev) {
+            faMap.set(baseId, { latestDisp: disp, slNo })
+          } else if (slNo > prev.slNo && disp) {
+            prev.latestDisp = disp
+            prev.slNo = slNo
+          } else if (!prev.latestDisp && disp) {
+            prev.latestDisp = disp
+          }
+        }
+      }
+
+      for (const res of avrRes) {
+        for (const r of (res as any)[0] || []) {
+          const key = assignedIdSet.has(String(r.initial_id || '').trim())
+            ? String(r.initial_id || '').trim()
+            : String(r.lead_id || '').trim()
+          if (!key || !assignedIdSet.has(key) || avrMap.has(key)) continue
+          avrMap.set(key, {
+            qualStatus: safeStr(r.calculated_qualification_status).trim().toLowerCase(),
+            callOutcome: safeStr(r.final_call_status || r.final_lead_outcome || r.call_outcome).trim().toLowerCase(),
+          })
+        }
+      }
+    }
+
+    let assignedKserve = 0
+    let assignedSales = 0
+    let untouchedKserve = 0
+    let untouchedSales = 0
+    let convertedLeads = 0
+    let coldLeads = 0
+    let underFollowupLeads = 0
+
+    for (const item of assignedLeadList) {
+      if (item.isKserveQueue) assignedKserve++
+      else assignedSales++
+
+      const fms = fmsMap.get(item.id)
+      const fa = faMap.get(item.id)
+      const avr = avrMap.get(item.id)
+
+      const hasHumanFollowup = Boolean(fms || fa || item.sbnStatus)
+      const kserveQual = avr?.qualStatus || ''
+      const kserveCompleted = item.isKserveQueue && Boolean(kserveQual && kserveQual !== 'pending')
+      const latestDisp = (fms?.latestDisp || fa?.latestDisp || item.sbnStatus || '').toLowerCase()
+
+      const isConverted =
+        item.isSbnConv ||
+        Boolean(fms?.isConv) ||
+        /convert|order|book|paid|won|enrolled|admission/.test(latestDisp)
+
+      if (!isConverted && !hasHumanFollowup && !kserveCompleted) {
+        if (item.isKserveQueue) untouchedKserve++
+        else untouchedSales++
+        continue
+      }
+
+      if (isConverted) {
+        convertedLeads++
+      } else if (
+        /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|dead|closed lost|fake/.test(
+          latestDisp
+        ) ||
+        (item.isKserveQueue &&
+          /\b(non|not)\s*-?\s*qualified\b|disqualif|rejected|junk|invalid|spam|cold/.test(kserveQual))
+      ) {
+        coldLeads++
+      } else {
+        underFollowupLeads++
+      }
+    }
+
+    const assignedLeads = assignedKserve + assignedSales
+    const untouchedLeads = untouchedKserve + untouchedSales
+    const contactedLeads = convertedLeads + coldLeads + underFollowupLeads
+    const totalLeads = unassignedLeads + deletedLeads + assignedLeads
+
+    const result: PeriodKpiCounts = {
+      totalLeads,
+      deletedLeads,
+      unassignedLeads,
+      assignedLeads,
+      assignedKserve,
+      assignedSales,
+      untouchedLeads,
+      untouchedKserve,
+      untouchedSales,
+      contactedLeads,
+      convertedLeads,
+      coldLeads,
+      underFollowupLeads,
+    }
+
+    if (kpiCountsCache.size > 60) {
+      for (const [k, v] of kpiCountsCache.entries()) {
+        if (v.expiresAt <= now) kpiCountsCache.delete(k)
+      }
+    }
+    kpiCountsCache.set(cacheKey, { expiresAt: now + KPI_CACHE_TTL_MS, data: result })
+    return result
   } catch (err: any) {
     console.warn('[lead-journey] KPI count error:', err?.message || err)
-    return { totalLeads: 0, assignedLeads: 0, contactedLeads: 0, convertedLeads: 0 }
+    return EMPTY_PERIOD_KPI_COUNTS
   }
 }
 
@@ -1170,12 +1468,24 @@ export async function fetchLeadsByDateRange(pool: any, options: DateFilterOption
   const kpi: LeadKpiSummary = {
     comparisonLabel: prev.comparisonLabel,
     totalLeads: makeKpiMetric(currentCounts.totalLeads, prevCounts.totalLeads),
+    deletedLeadsCount: currentCounts.deletedLeads,
+    unassignedLeads: makeKpiMetric(currentCounts.unassignedLeads, prevCounts.unassignedLeads),
     assignedLeads: makeKpiMetric(currentCounts.assignedLeads, prevCounts.assignedLeads),
+    assignedSplit: {
+      kserve: currentCounts.assignedKserve,
+      salesTeam: currentCounts.assignedSales,
+    },
+    untouchedLeads: makeKpiMetric(currentCounts.untouchedLeads, prevCounts.untouchedLeads),
+    untouchedSplit: {
+      kserve: currentCounts.untouchedKserve,
+      salesTeam: currentCounts.untouchedSales,
+    },
     contactedLeads: makeKpiMetric(currentCounts.contactedLeads, prevCounts.contactedLeads),
-    untouchedLeads: makeKpiMetric(
-      Math.max(0, currentCounts.totalLeads - currentCounts.contactedLeads),
-      Math.max(0, prevCounts.totalLeads - prevCounts.contactedLeads)
-    ),
+    contactedSplit: {
+      converted: currentCounts.convertedLeads,
+      cold: currentCounts.coldLeads,
+      underFollowup: currentCounts.underFollowupLeads,
+    },
     convertedLeads: makeKpiMetric(currentCounts.convertedLeads, prevCounts.convertedLeads),
   }
 

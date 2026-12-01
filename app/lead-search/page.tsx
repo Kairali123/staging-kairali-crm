@@ -143,9 +143,24 @@ interface KpiMetric {
 interface LeadKpiSummary {
   comparisonLabel: string
   totalLeads: KpiMetric
+  deletedLeadsCount: number
+  unassignedLeads: KpiMetric
   assignedLeads: KpiMetric
-  contactedLeads: KpiMetric
+  assignedSplit: {
+    kserve: number
+    salesTeam: number
+  }
   untouchedLeads: KpiMetric
+  untouchedSplit: {
+    kserve: number
+    salesTeam: number
+  }
+  contactedLeads: KpiMetric
+  contactedSplit: {
+    converted: number
+    cold: number
+    underFollowup: number
+  }
   convertedLeads: KpiMetric
 }
 
@@ -1782,24 +1797,108 @@ function AnimatedNumber({ value }: { value: number }) {
   return <>{display.toLocaleString("en-IN")}</>
 }
 
+interface KpiSplitBoxItem {
+  label: string
+  value: number
+  boxClass: string
+  valueClass: string
+  dotClass?: string
+}
+
+function computeClientKpiSummary(leads: LeadJourney[]): LeadKpiSummary {
+  const zeroMetric = (n: number): KpiMetric => ({ current: n, previous: 0, delta: 0, pctChange: 0 })
+  let unassigned = 0
+  let deleted = 0
+  let assignedKserve = 0
+  let assignedSales = 0
+  let untouchedKserve = 0
+  let untouchedSales = 0
+  let converted = 0
+  let cold = 0
+  let underFollowup = 0
+
+  for (const r of leads) {
+    const asg = (r.assignedTo || "").trim()
+    if (!asg) {
+      unassigned++
+      continue
+    }
+    if (r.isDeleted || /data\s*backup.*delete|deleted/i.test(asg)) {
+      deleted++
+      continue
+    }
+    const isKserveQueue = asg.toLowerCase() === "kserve"
+    if (isKserveQueue) assignedKserve++
+    else assignedSales++
+
+    const kQual = (r.kserveStatus || "").trim().toLowerCase()
+    const kDone = isKserveQueue && Boolean(kQual && kQual !== "pending" && kQual !== "direct route")
+    const hasHumanCall = (r.totalFollowups || 0) > 0 || Boolean((r.latestDisposition || "").trim() && !isKserveQueue)
+    const isConv =
+      r.leadStatus === "Converted" ||
+      (r.conversionAmount || 0) > 0 ||
+      Boolean(r.convertedDate)
+
+    if (!isConv && !hasHumanCall && !kDone) {
+      if (isKserveQueue) untouchedKserve++
+      else untouchedSales++
+      continue
+    }
+
+    if (isConv) {
+      converted++
+    } else if (r.leadStatus === "Cold" || r.isKserveNotQualified) {
+      cold++
+    } else {
+      underFollowup++
+    }
+  }
+
+  const assigned = assignedKserve + assignedSales
+  const untouched = untouchedKserve + untouchedSales
+  const contacted = converted + cold + underFollowup
+
+  return {
+    comparisonLabel: "Search Scope",
+    totalLeads: zeroMetric(leads.length),
+    deletedLeadsCount: deleted,
+    unassignedLeads: zeroMetric(unassigned),
+    assignedLeads: zeroMetric(assigned),
+    assignedSplit: { kserve: assignedKserve, salesTeam: assignedSales },
+    untouchedLeads: zeroMetric(untouched),
+    untouchedSplit: { kserve: untouchedKserve, salesTeam: untouchedSales },
+    contactedLeads: zeroMetric(contacted),
+    contactedSplit: { converted, cold, underFollowup },
+    convertedLeads: zeroMetric(converted),
+  }
+}
+
 function HeaderKpiCard({
   title,
+  caption,
   metric,
   comparisonLabel,
   icon,
   accent,
   invertTrend = false,
   subLabel,
+  splitItems,
+  hideComparison = false,
+  className = "",
   loading = false,
   delayMs = 0,
 }: {
   title: string
+  caption?: string
   metric?: KpiMetric
   comparisonLabel?: string
   icon: React.ReactNode
-  accent: "blue" | "indigo" | "emerald" | "amber"
+  accent: "blue" | "rose" | "indigo" | "emerald" | "amber"
   invertTrend?: boolean
   subLabel?: string
+  splitItems?: KpiSplitBoxItem[]
+  hideComparison?: boolean
+  className?: string
   loading?: boolean
   delayMs?: number
 }) {
@@ -1808,6 +1907,11 @@ function HeaderKpiCard({
       card: "from-blue-50/90 via-white to-white border-blue-200/80 hover:border-blue-300",
       iconBg: "bg-blue-600 text-white shadow-blue-200",
       bar: "bg-blue-500",
+    },
+    rose: {
+      card: "from-rose-50/90 via-white to-white border-rose-200/80 hover:border-rose-300",
+      iconBg: "bg-rose-600 text-white shadow-rose-200",
+      bar: "bg-rose-500",
     },
     indigo: {
       card: "from-indigo-50/90 via-white to-white border-indigo-200/80 hover:border-indigo-300",
@@ -1834,57 +1938,92 @@ function HeaderKpiCard({
   const isGood = invertTrend ? isDown : isUp
   const isBad = invertTrend ? isUp : isDown
 
+  const splitGridCols =
+    splitItems && splitItems.length >= 3
+      ? "grid-cols-3"
+      : splitItems && splitItems.length === 2
+      ? "grid-cols-2"
+      : "grid-cols-1"
+
   return (
     <div
       style={{ animationDelay: `${delayMs}ms` }}
-      className={`group relative overflow-hidden rounded-xl border bg-gradient-to-br ${styles.card} px-3.5 py-2.5 shadow-xs hover:shadow-md transition-all duration-300 hover:-translate-y-0.5 animate-kpi-in`}
+      className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border bg-gradient-to-br ${styles.card} px-3.5 py-2.5 shadow-xs hover:shadow-md transition-all duration-300 hover:-translate-y-0.5 animate-kpi-in ${className}`}
     >
-      <div className={`absolute top-0 left-0 right-0 h-0.5 ${styles.bar} opacity-75`} />
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">
-            {title}
-          </p>
-          <div className="flex items-baseline gap-2 mt-0.5">
-            {loading && !metric ? (
-              <div className="h-6 w-16 rounded bg-slate-200 animate-pulse" />
-            ) : (
-              <span className="text-xl font-extrabold text-slate-900 tabular-nums tracking-tight">
-                <AnimatedNumber value={current} />
-              </span>
+      <div className={`absolute top-0 left-0 right-0 h-1 ${styles.bar} opacity-80`} />
+      <div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 truncate" title={title}>
+              {title}
+            </p>
+            {caption && (
+              <p className="text-[10px] font-medium text-slate-400 truncate mt-0.5" title={caption}>
+                {caption}
+              </p>
             )}
-            {subLabel && (
-              <span className="text-[11px] font-semibold text-slate-500">
-                {subLabel}
-              </span>
-            )}
+            <div className="flex items-baseline gap-2 mt-1">
+              {loading && !metric ? (
+                <div className="h-6 w-16 rounded bg-slate-200 animate-pulse" />
+              ) : (
+                <span className="text-2xl font-extrabold text-slate-900 tabular-nums tracking-tight leading-none">
+                  <AnimatedNumber value={current} />
+                </span>
+              )}
+              {subLabel && (
+                <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
+                  {subLabel}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className={`p-2 rounded-lg shadow-sm ${styles.iconBg} flex-shrink-0 transition-transform duration-300 group-hover:scale-110`}>
+            {icon}
           </div>
         </div>
-        <div className={`p-2 rounded-lg shadow-sm ${styles.iconBg} flex-shrink-0 transition-transform duration-300 group-hover:scale-110`}>
-          {icon}
-        </div>
+
+        {splitItems && splitItems.length > 0 && (
+          <div className={`mt-2.5 grid ${splitGridCols} gap-1.5`}>
+            {splitItems.map((sp) => (
+              <div
+                key={sp.label}
+                className={`rounded-lg border px-2 py-1.5 flex flex-col justify-between ${sp.boxClass}`}
+              >
+                <span className="text-[10px] font-bold leading-tight flex items-center gap-1 text-slate-600">
+                  {sp.dotClass && <span className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${sp.dotClass}`} />}
+                  <span className="truncate" title={sp.label}>{sp.label}</span>
+                </span>
+                <span className={`text-sm font-extrabold tabular-nums tracking-tight mt-0.5 leading-none ${sp.valueClass}`}>
+                  {loading && !metric ? "—" : sp.value.toLocaleString("en-IN")}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="mt-2 pt-1.5 border-t border-slate-100/90 flex items-center justify-between gap-1.5 text-[11px]">
-        <span
-          className={`inline-flex items-center gap-0.5 font-bold px-1.5 py-0.5 rounded-full ${
-            pct === 0
-              ? "bg-slate-100 text-slate-600"
-              : isGood
-              ? "bg-emerald-100 text-emerald-700"
-              : isBad
-              ? "bg-rose-100 text-rose-700"
-              : "bg-slate-100 text-slate-600"
-          }`}
-        >
-          {isUp && <TrendingUp className="h-3 w-3" />}
-          {isDown && <TrendingDown className="h-3 w-3" />}
-          {pct > 0 ? `+${pct}%` : `${pct}%`}
-        </span>
-        <span className="text-slate-400 font-medium truncate" title={`Previous: ${previous.toLocaleString("en-IN")}`}>
-          {comparisonLabel || "vs Prev"}: <strong className="text-slate-600">{previous.toLocaleString("en-IN")}</strong>
-        </span>
-      </div>
+      {!hideComparison && (
+        <div className="mt-2.5 pt-1.5 border-t border-slate-100/90 flex items-center justify-between gap-1.5 text-[11px]">
+          <span
+            className={`inline-flex items-center gap-0.5 font-bold px-1.5 py-0.5 rounded-full ${
+              pct === 0
+                ? "bg-slate-100 text-slate-600"
+                : isGood
+                ? "bg-emerald-100 text-emerald-700"
+                : isBad
+                ? "bg-rose-100 text-rose-700"
+                : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {isUp && <TrendingUp className="h-3 w-3" />}
+            {isDown && <TrendingDown className="h-3 w-3" />}
+            {pct > 0 ? `+${pct}%` : `${pct}%`}
+          </span>
+          <span className="text-slate-400 font-medium truncate" title={`Previous: ${previous.toLocaleString("en-IN")}`}>
+            {comparisonLabel || "vs Prev"}: <strong className="text-slate-600">{previous.toLocaleString("en-IN")}</strong>
+          </span>
+        </div>
+      )}
     </div>
   )
 }
@@ -2570,10 +2709,29 @@ export default function LeadSearchPage() {
     )
   }
 
-  const totalKpiCurrent = kpiSummary?.totalLeads.current ?? totalCount
-  const assignedPct = totalKpiCurrent > 0 && kpiSummary ? Math.round((kpiSummary.assignedLeads.current / totalKpiCurrent) * 100) : 0
-  const contactedPct = totalKpiCurrent > 0 && kpiSummary ? Math.round((kpiSummary.contactedLeads.current / totalKpiCurrent) * 100) : 0
-  const untouchedPct = totalKpiCurrent > 0 && kpiSummary ? Math.round((kpiSummary.untouchedLeads.current / totalKpiCurrent) * 100) : 0
+  const activeKpi = isDefaultView
+    ? kpiSummary
+    : results.length > 0
+    ? computeClientKpiSummary(results)
+    : null
+  const totalKpiCurrent = activeKpi?.totalLeads.current ?? totalCount
+  const assignedKpiCurrent = activeKpi?.assignedLeads.current ?? 0
+  const unassignedPct =
+    totalKpiCurrent > 0 && activeKpi
+      ? Math.round((activeKpi.unassignedLeads.current / totalKpiCurrent) * 100)
+      : 0
+  const assignedPct =
+    totalKpiCurrent > 0 && activeKpi
+      ? Math.round((activeKpi.assignedLeads.current / totalKpiCurrent) * 100)
+      : 0
+  const untouchedOfAssignedPct =
+    assignedKpiCurrent > 0 && activeKpi
+      ? Math.round((activeKpi.untouchedLeads.current / assignedKpiCurrent) * 100)
+      : 0
+  const contactedOfAssignedPct =
+    assignedKpiCurrent > 0 && activeKpi
+      ? Math.round((activeKpi.contactedLeads.current / assignedKpiCurrent) * 100)
+      : 0
 
   const activeFunnel = isDefaultView ? funnelSummary : computeClientFunnelSummary(results)
   const funnelFilterLabel = isDefaultView
@@ -2842,48 +3000,173 @@ export default function LeadSearchPage() {
           </Card>
         )}
 
-        {/* Compact Animated Header KPI Strip with Previous Period Comparison */}
-        {isDefaultView && (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Compact Animated Header KPI Waterfall Strip (1st Unassigned -> Assigned -> Untouched [KServe + Sales Team] + Contacted [Converted + Cold + Under Follow-up]) */}
+        {(isDefaultView || results.length > 0) && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 xl:grid-cols-12 gap-3">
             <HeaderKpiCard
               title="Total Leads"
-              metric={kpiSummary?.totalLeads}
-              comparisonLabel={kpiSummary?.comparisonLabel}
+              caption="Received in Master Buffer"
+              metric={activeKpi?.totalLeads}
+              comparisonLabel={activeKpi?.comparisonLabel}
               icon={<Users className="h-4 w-4" />}
               accent="blue"
-              loading={isLoadingDate}
+              className="lg:col-span-2 xl:col-span-2"
+              hideComparison={!isDefaultView}
+              splitItems={
+                (activeKpi?.deletedLeadsCount ?? 0) > 0
+                  ? [
+                      {
+                        label: "Assigned",
+                        value: activeKpi?.assignedLeads.current ?? 0,
+                        boxClass: "bg-blue-50/70 border-blue-200/80",
+                        valueClass: "text-blue-900",
+                        dotClass: "bg-blue-500",
+                      },
+                      {
+                        label: "Deleted",
+                        value: activeKpi?.deletedLeadsCount ?? 0,
+                        boxClass: "bg-slate-50 border-slate-200/80",
+                        valueClass: "text-slate-700",
+                        dotClass: "bg-slate-400",
+                      },
+                    ]
+                  : [
+                      {
+                        label: "Assigned",
+                        value: activeKpi?.assignedLeads.current ?? 0,
+                        boxClass: "bg-blue-50/70 border-blue-200/80",
+                        valueClass: "text-blue-900",
+                        dotClass: "bg-blue-500",
+                      },
+                      {
+                        label: "Unassigned",
+                        value: activeKpi?.unassignedLeads.current ?? 0,
+                        boxClass: "bg-rose-50/60 border-rose-200/80",
+                        valueClass: "text-rose-800",
+                        dotClass: "bg-rose-500",
+                      },
+                    ]
+              }
+              loading={isDefaultView ? isLoadingDate : isSearching}
               delayMs={0}
             />
             <HeaderKpiCard
+              title="1st Unassigned"
+              caption="Received · 1st Assign Pending"
+              metric={activeKpi?.unassignedLeads}
+              comparisonLabel={activeKpi?.comparisonLabel}
+              subLabel={activeKpi ? `${unassignedPct}%` : undefined}
+              icon={<AlertCircle className="h-4 w-4" />}
+              accent="rose"
+              invertTrend
+              className="lg:col-span-2 xl:col-span-2"
+              hideComparison={!isDefaultView}
+              splitItems={[
+                {
+                  label: "1st Assign Pending",
+                  value: activeKpi?.unassignedLeads.current ?? 0,
+                  boxClass: "bg-rose-50/80 border-rose-200/80",
+                  valueClass: "text-rose-800",
+                  dotClass: "bg-rose-500",
+                },
+              ]}
+              loading={isDefaultView ? isLoadingDate : isSearching}
+              delayMs={50}
+            />
+            <HeaderKpiCard
               title="Assigned / Routed"
-              metric={kpiSummary?.assignedLeads}
-              comparisonLabel={kpiSummary?.comparisonLabel}
-              subLabel={kpiSummary ? `${assignedPct}%` : undefined}
+              caption="Assigned to KServe or Sales"
+              metric={activeKpi?.assignedLeads}
+              comparisonLabel={activeKpi?.comparisonLabel}
+              subLabel={activeKpi ? `${assignedPct}%` : undefined}
               icon={<UserCheck className="h-4 w-4" />}
               accent="indigo"
-              loading={isLoadingDate}
-              delayMs={60}
+              className="lg:col-span-2 xl:col-span-2"
+              hideComparison={!isDefaultView}
+              splitItems={[
+                {
+                  label: "KServe",
+                  value: activeKpi?.assignedSplit.kserve ?? 0,
+                  boxClass: "bg-violet-50/80 border-violet-200/80",
+                  valueClass: "text-violet-900",
+                  dotClass: "bg-violet-500",
+                },
+                {
+                  label: "Sales Team",
+                  value: activeKpi?.assignedSplit.salesTeam ?? 0,
+                  boxClass: "bg-indigo-50/80 border-indigo-200/80",
+                  valueClass: "text-indigo-900",
+                  dotClass: "bg-indigo-500",
+                },
+              ]}
+              loading={isDefaultView ? isLoadingDate : isSearching}
+              delayMs={100}
             />
             <HeaderKpiCard
-              title="Contacted / Follow-up"
-              metric={kpiSummary?.contactedLeads}
-              comparisonLabel={kpiSummary?.comparisonLabel}
-              subLabel={kpiSummary ? `${contactedPct}%` : undefined}
-              icon={<PhoneCall className="h-4 w-4" />}
-              accent="emerald"
-              loading={isLoadingDate}
-              delayMs={120}
-            />
-            <HeaderKpiCard
-              title="Pending / Untouched"
-              metric={kpiSummary?.untouchedLeads}
-              comparisonLabel={kpiSummary?.comparisonLabel}
-              subLabel={kpiSummary ? `${untouchedPct}%` : undefined}
+              title="Untouched / Pending"
+              caption="Assigned · No Follow-up Yet"
+              metric={activeKpi?.untouchedLeads}
+              comparisonLabel={activeKpi?.comparisonLabel}
+              subLabel={activeKpi ? `${untouchedOfAssignedPct}% of Assigned` : undefined}
               icon={<Hourglass className="h-4 w-4" />}
               accent="amber"
               invertTrend
-              loading={isLoadingDate}
-              delayMs={180}
+              className="lg:col-span-3 xl:col-span-3"
+              hideComparison={!isDefaultView}
+              splitItems={[
+                {
+                  label: "KServe",
+                  value: activeKpi?.untouchedSplit.kserve ?? 0,
+                  boxClass: "bg-violet-50/80 border-violet-200/80",
+                  valueClass: "text-violet-900",
+                  dotClass: "bg-violet-500",
+                },
+                {
+                  label: "Sales Team",
+                  value: activeKpi?.untouchedSplit.salesTeam ?? 0,
+                  boxClass: "bg-amber-50/90 border-amber-200/90",
+                  valueClass: "text-amber-900",
+                  dotClass: "bg-amber-500",
+                },
+              ]}
+              loading={isDefaultView ? isLoadingDate : isSearching}
+              delayMs={150}
+            />
+            <HeaderKpiCard
+              title="Contacted / Follow-up"
+              caption="Assigned · Follow-up Done"
+              metric={activeKpi?.contactedLeads}
+              comparisonLabel={activeKpi?.comparisonLabel}
+              subLabel={activeKpi ? `${contactedOfAssignedPct}% of Assigned` : undefined}
+              icon={<PhoneCall className="h-4 w-4" />}
+              accent="emerald"
+              className="lg:col-span-3 xl:col-span-3"
+              hideComparison={!isDefaultView}
+              splitItems={[
+                {
+                  label: "Converted",
+                  value: activeKpi?.contactedSplit.converted ?? 0,
+                  boxClass: "bg-emerald-50/90 border-emerald-200/90",
+                  valueClass: "text-emerald-800",
+                  dotClass: "bg-emerald-500",
+                },
+                {
+                  label: "Cold",
+                  value: activeKpi?.contactedSplit.cold ?? 0,
+                  boxClass: "bg-rose-50/75 border-rose-200/80",
+                  valueClass: "text-rose-800",
+                  dotClass: "bg-rose-500",
+                },
+                {
+                  label: "Under Follow-up",
+                  value: activeKpi?.contactedSplit.underFollowup ?? 0,
+                  boxClass: "bg-sky-50/85 border-sky-200/85",
+                  valueClass: "text-sky-900",
+                  dotClass: "bg-sky-500",
+                },
+              ]}
+              loading={isDefaultView ? isLoadingDate : isSearching}
+              delayMs={200}
             />
           </div>
         )}
