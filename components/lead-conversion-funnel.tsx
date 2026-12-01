@@ -30,7 +30,7 @@ import {
   TrendingUp,
 } from "lucide-react"
 
-export type FunnelStageKey = "A" | "B" | "C" | "D" | "E" | "F" | "X"
+export type FunnelStageKey = "A" | "B" | "C" | "D" | "E" | "F" | "X" | "U" | "P"
 
 export interface FunnelSourceItem {
   source: string
@@ -52,6 +52,8 @@ export interface FunnelStageSummary {
 }
 
 export interface ColdExitStageBreakdown {
+  fromA?: number
+  fromAPct?: number
   fromB: number
   fromBPct: number
   fromC: number
@@ -74,17 +76,29 @@ export interface ConsiderationSplitBreakdown {
   salesColdSharePct: number
 }
 
+export interface FunnelPendingBreakdown {
+  unassigned1st: number
+  unassigned1stPct: number
+  pendingSalesCall: number
+  pendingSalesCallPct: number
+  pendingKserveSide: number
+  pendingSalesUntouched: number
+}
+
 export interface LeadFunnelSummary {
   totalLeads: number
   conversionRatePct: number
   coldRatePct?: number
   coldBreakdown?: {
+    bufferDeleted?: number
+    bufferDeletedPct?: number
     kserveNotQualified: number
     kserveNotQualifiedPct?: number
     salesColdDead: number
     salesColdDeadPct?: number
     stageExits?: ColdExitStageBreakdown
   }
+  pendingBreakdown?: FunnelPendingBreakdown
   considerationBreakdown?: ConsiderationSplitBreakdown
   stages: FunnelStageSummary[]
 }
@@ -256,7 +270,7 @@ const STAGE_THEMES: Record<FunnelStageKey, StageVisualTheme> = {
   X: {
     key: "X",
     title: "Cold / Dead",
-    crmSubtitle: "Dropped · Cold · Not Qualified",
+    crmSubtitle: "Deleted · KServe NQ · Sales Cold",
     badgeBg: "#be123c",
     lineStroke: "#be123c",
     gradLight: "#64748b",
@@ -269,6 +283,40 @@ const STAGE_THEMES: Record<FunnelStageKey, StageVisualTheme> = {
     barFrom: "#e11d48",
     barTo: "#334155",
     ringClass: "ring-rose-400 border-rose-400 bg-rose-50/50",
+  },
+  U: {
+    key: "U",
+    title: "1st Unassigned",
+    crmSubtitle: "Awaiting 1st Assignment",
+    badgeBg: "#e11d48",
+    lineStroke: "#e11d48",
+    gradLight: "#fb7185",
+    gradMain: "#e11d48",
+    gradShadow: "#9f1239",
+    coneTextFill: "#ffffff",
+    pillBg: "bg-pink-50 hover:bg-pink-100",
+    pillText: "text-pink-800",
+    pillBorder: "border-pink-300",
+    barFrom: "#f43f5e",
+    barTo: "#9f1239",
+    ringClass: "ring-pink-400 border-pink-400 bg-pink-50/50",
+  },
+  P: {
+    key: "P",
+    title: "Pending Sales Call",
+    crmSubtitle: "Assigned · Awaiting Sales Contact",
+    badgeBg: "#d97706",
+    lineStroke: "#d97706",
+    gradLight: "#fbbf24",
+    gradMain: "#d97706",
+    gradShadow: "#92400e",
+    coneTextFill: "#ffffff",
+    pillBg: "bg-amber-50 hover:bg-amber-100",
+    pillText: "text-amber-900",
+    pillBorder: "border-amber-300",
+    barFrom: "#f59e0b",
+    barTo: "#b45309",
+    ringClass: "ring-amber-400 border-amber-400 bg-amber-50/50",
   },
 }
 
@@ -383,9 +431,11 @@ export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<Funne
     /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(
       latestDisp
     )
-  const inX = hasAssign && !isDeleted && !inF && (hasHumanCall || kDone) && (isColdDisp || isKserveNq)
-  const isKserveOnlyNq = inX && isKserveNq && !hasHumanCall
-  const isSalesCold = inX && !isKserveOnlyNq
+  const isDeletedDead = !inF && isDeleted
+  const isActiveCold = hasAssign && !isDeleted && !inF && (hasHumanCall || kDone) && (isColdDisp || isKserveNq)
+  const inX = isDeletedDead || isActiveCold
+  const isKserveOnlyNq = isActiveCold && isKserveNq && !hasHumanCall
+  const isSalesCold = isActiveCold && !isKserveOnlyNq
 
   // Consideration (C) === Intent (D) + Evaluation (E) + Purchase (F) + Sales Cold (100%)
   const inE = !inF && !inX && !isDeleted && hasAssign && hasHumanCall && hasEval
@@ -393,13 +443,25 @@ export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<Funne
   const inC = inD || inE || inF || isSalesCold
   const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
   const inA = true
+  const inU = !inF && !hasAssign
+  const inP = inB && !inC
 
-  return { A: inA, B: inB, C: inC, D: inD, E: inE, F: inF, X: inX }
+  return { A: inA, B: inB, C: inC, D: inD, E: inE, F: inF, X: inX, U: inU, P: inP }
 }
 
 export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnelSummary {
   const sourceTotals = new Map<string, number>()
-  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, X: 0 }
+  const stageCounts: Record<FunnelStageKey, number> = {
+    A: 0,
+    B: 0,
+    C: 0,
+    D: 0,
+    E: 0,
+    F: 0,
+    X: 0,
+    U: 0,
+    P: 0,
+  }
   const stageSources: Record<FunnelStageKey, Map<string, number>> = {
     A: new Map(),
     B: new Map(),
@@ -408,20 +470,34 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
     E: new Map(),
     F: new Map(),
     X: new Map(),
+    U: new Map(),
+    P: new Map(),
   }
+  let bufferDeleted = 0
   let kserveNotQualified = 0
   let salesColdDead = 0
+  let fromA = 0
   let fromB = 0
   let fromC = 0
   let fromD = 0
   let fromE = 0
+  let pendingKserveSide = 0
+  let pendingSalesUntouched = 0
 
   for (const lead of leads) {
     const src = (lead.verifiedSource || lead.dataSource || lead.leadSource || "Direct / Other").trim() || "Direct / Other"
     sourceTotals.set(src, (sourceTotals.get(src) || 0) + 1)
     const flags = classifySingleLeadForFunnel(lead)
+    const rawAsg = (lead.assignedTo || "").trim()
+    const isDeleted = Boolean(lead.isDeleted) || /data\s*backup.*delete|deleted/i.test(rawAsg)
+    const isKserveOnly = rawAsg.toLowerCase() === "kserve"
+
+    if (flags.P) {
+      if (isKserveOnly) pendingKserveSide += 1
+      else pendingSalesUntouched += 1
+    }
+
     if (flags.X) {
-      const isKserveOnly = (lead.assignedTo || "").trim().toLowerCase() === "kserve"
       const hasHuman = (lead.totalFollowups || 0) > 0
       const allDisps = [
         lead.finalStatus || "",
@@ -433,7 +509,10 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
       const hadEval = /meeting|followup|follow-up|negoti|doctor\s*consult/.test(allDisps)
       const hadIntent = /first\s*contact|sales\s*pitch|call\s*back|callback/.test(allDisps)
 
-      if (isKserveOnly && !hasHuman) {
+      if (isDeleted) {
+        bufferDeleted += 1
+        fromA += 1
+      } else if (isKserveOnly && !hasHuman) {
         kserveNotQualified += 1
         fromB += 1
       } else {
@@ -443,7 +522,7 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
         else fromC += 1
       }
     }
-    for (const k of ["A", "B", "C", "D", "E", "F", "X"] as FunnelStageKey[]) {
+    for (const k of ["A", "B", "C", "D", "E", "F", "X", "U", "P"] as FunnelStageKey[]) {
       if (flags[k]) {
         stageCounts[k] += 1
         stageSources[k].set(src, (stageSources[k].get(src) || 0) + 1)
@@ -452,7 +531,7 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
   }
 
   const totalLeads = stageCounts.A
-  const keys: FunnelStageKey[] = ["A", "B", "C", "D", "E", "F", "X"]
+  const keys: FunnelStageKey[] = ["A", "B", "C", "D", "E", "F", "X", "U", "P"]
   const descriptions: Record<FunnelStageKey, string> = {
     A: "All incoming enquiries matching your active search/filter",
     B: "Actionable enquiries passing buffer & AI voice qualification",
@@ -460,12 +539,21 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
     D: "Active sales-contacted leads in First Contact - Sales Pitch stage",
     E: "Active leads in Meeting - Followup - Negotiation / Doctor Consultation",
     F: "Closed-won leads with confirmed conversion, booking, or order value",
-    X: "Leads exiting the funnel as Cold, Dead, Not Interested, Invalid/Junk, or KServe Non-Qualified before Purchase",
+    X: "All dropped leads: Buffer Deleted, KServe Non-Qualified, and Sales Cold / Dead",
+    U: "Leads arrived in Awareness (Master Buffer) that are not yet assigned to KServe or Sales",
+    P: "Valid assigned leads in Interest (B) awaiting 1st human Sales follow-up before Consideration (C)",
   }
 
   const stages: FunnelStageSummary[] = keys.map((k, idx) => {
     const count = stageCounts[k]
-    const prevCount = k === "X" ? totalLeads : idx > 0 ? stageCounts[keys[idx - 1]] : totalLeads
+    const prevCount =
+      k === "X" || k === "U"
+        ? totalLeads
+        : k === "P"
+        ? stageCounts.B
+        : idx > 0
+        ? stageCounts[keys[idx - 1]]
+        : totalLeads
     const sources: FunnelSourceItem[] = Array.from(stageSources[k].entries())
       .map(([source, sCount]) => {
         const srcTot = sourceTotals.get(source) || sCount
@@ -503,11 +591,15 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
     conversionRatePct: roundPct2(stageCounts.F, totalLeads),
     coldRatePct: roundPct2(totalCold, totalLeads),
     coldBreakdown: {
+      bufferDeleted,
+      bufferDeletedPct: roundPct2(bufferDeleted, totalLeads),
       kserveNotQualified,
       kserveNotQualifiedPct: roundPct2(kserveNotQualified, totalLeads),
       salesColdDead,
       salesColdDeadPct: roundPct2(salesColdDead, totalLeads),
       stageExits: {
+        fromA,
+        fromAPct: roundPct2(fromA, totalLeads),
         fromB,
         fromBPct: roundPct2(fromB, totalLeads),
         fromC,
@@ -517,6 +609,14 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
         fromE,
         fromEPct: roundPct2(fromE, totalLeads),
       },
+    },
+    pendingBreakdown: {
+      unassigned1st: stageCounts.U,
+      unassigned1stPct: roundPct2(stageCounts.U, totalLeads),
+      pendingSalesCall: stageCounts.P,
+      pendingSalesCallPct: roundPct2(stageCounts.P, totalLeads),
+      pendingKserveSide,
+      pendingSalesUntouched,
     },
     considerationBreakdown: {
       total: cTot,
@@ -753,17 +853,35 @@ export function LeadConversionFunnel({
 
   const popupTheme = popupState ? STAGE_THEMES[popupState.stageKey] : STAGE_THEMES.A
   const totalFunnelLeads = funnel?.totalLeads ?? 0
+  const awarenessStage = useMemo(() => stages.find(s => s.key === "A") || null, [stages])
+  const interestStage = useMemo(() => stages.find(s => s.key === "B") || null, [stages])
   const considerationStage = useMemo(() => stages.find(s => s.key === "C") || null, [stages])
   const intentStage = useMemo(() => stages.find(s => s.key === "D") || null, [stages])
   const evalStage = useMemo(() => stages.find(s => s.key === "E") || null, [stages])
   const purchaseStage = useMemo(() => stages.find(s => s.key === "F") || null, [stages])
   const coldStage = useMemo(() => stages.find(s => s.key === "X") || null, [stages])
+  const unassignedStage = useMemo(() => stages.find(s => s.key === "U") || null, [stages])
+  const pendingCallStage = useMemo(() => stages.find(s => s.key === "P") || null, [stages])
+
   const coldCount = coldStage?.count ?? 0
   const coldPct = coldStage?.pctOfTotal ?? funnel?.coldRatePct ?? 0
+  const coldDeleted = funnel?.coldBreakdown?.bufferDeleted ?? 0
+  const coldDeletedPct = funnel?.coldBreakdown?.bufferDeletedPct ?? roundPct2(coldDeleted, totalFunnelLeads)
   const coldKserveNq = funnel?.coldBreakdown?.kserveNotQualified ?? 0
-  const coldSales = funnel?.coldBreakdown?.salesColdDead ?? Math.max(0, coldCount - coldKserveNq)
+  const coldSales = funnel?.coldBreakdown?.salesColdDead ?? Math.max(0, coldCount - coldDeleted - coldKserveNq)
   const coldKserveNqPct = funnel?.coldBreakdown?.kserveNotQualifiedPct ?? roundPct2(coldKserveNq, totalFunnelLeads)
   const coldSalesPct = funnel?.coldBreakdown?.salesColdDeadPct ?? roundPct2(coldSales, totalFunnelLeads)
+
+  const unassignedCount = funnel?.pendingBreakdown?.unassigned1st ?? unassignedStage?.count ?? 0
+  const unassignedPct = funnel?.pendingBreakdown?.unassigned1stPct ?? roundPct2(unassignedCount, totalFunnelLeads)
+  const pendingCallCount = funnel?.pendingBreakdown?.pendingSalesCall ?? pendingCallStage?.count ?? 0
+  const pendingCallPct = funnel?.pendingBreakdown?.pendingSalesCallPct ?? roundPct2(pendingCallCount, totalFunnelLeads)
+  const pendingKserveSide = funnel?.pendingBreakdown?.pendingKserveSide ?? 0
+  const pendingSalesUntouched = funnel?.pendingBreakdown?.pendingSalesUntouched ?? 0
+
+  const abGapCount = Math.max(0, (awarenessStage?.count ?? 0) - (interestStage?.count ?? 0))
+  const abGapPct = roundPct2(abGapCount, totalFunnelLeads)
+
   const cTotal = funnel?.considerationBreakdown?.total ?? considerationStage?.count ?? 0
   const cIntent = funnel?.considerationBreakdown?.intentCount ?? intentStage?.count ?? 0
   const cIntentSharePct = funnel?.considerationBreakdown?.intentSharePct ?? roundPct2(cIntent, cTotal)
@@ -773,6 +891,9 @@ export function LeadConversionFunnel({
   const cPurchaseSharePct = funnel?.considerationBreakdown?.purchaseSharePct ?? roundPct2(cPurchase, cTotal)
   const cSalesCold = funnel?.considerationBreakdown?.salesColdCount ?? coldSales
   const cSalesColdSharePct = funnel?.considerationBreakdown?.salesColdSharePct ?? roundPct2(cSalesCold, cTotal)
+
+  const exitA = funnel?.coldBreakdown?.stageExits?.fromA ?? coldDeleted
+  const exitAPct = funnel?.coldBreakdown?.stageExits?.fromAPct ?? roundPct2(exitA, totalFunnelLeads)
   const exitB = funnel?.coldBreakdown?.stageExits?.fromB ?? coldKserveNq
   const exitBPct = funnel?.coldBreakdown?.stageExits?.fromBPct ?? roundPct2(exitB, totalFunnelLeads)
   const exitC = funnel?.coldBreakdown?.stageExits?.fromC ?? 0
@@ -871,11 +992,11 @@ export function LeadConversionFunnel({
 
                 <div className="relative w-full overflow-x-auto">
                   <svg
-                    viewBox="0 0 1200 500"
+                    viewBox="0 0 1260 510"
                     preserveAspectRatio="xMidYMid meet"
-                    className="w-full h-auto min-w-[660px] max-h-[460px] select-none drop-shadow-xs"
+                    className="w-full h-auto min-w-[680px] max-h-[465px] select-none drop-shadow-xs"
                     role="img"
-                    aria-label="3D Lead Conversion and Sales Funnel with Stage-Wise Cold and Dead Exit Shares"
+                    aria-label="3D Lead Conversion and Sales Funnel with Zero-Gap Pending and Cold Drop-off Reconciliation"
                   >
                     <defs>
                       {/* 3D Cylindrical Horizontal Gradients (Left Specular Highlight -> Rich Core -> Right Shadow) */}
@@ -1015,16 +1136,109 @@ export function LeadConversionFunnel({
                     />
 
                     {/* ================================================================= */}
+                    {/* STAGE A -> B & B -> C PENDING CALLOUTS (EXPLAINS NON-COLD GAPS)   */}
+                    {/* ================================================================= */}
+                    <g
+                      className="cursor-pointer"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleStageClick("U")}
+                      onMouseEnter={() => setHoveredStageKey("U")}
+                      onMouseLeave={() => setHoveredStageKey(null)}
+                    >
+                      <line
+                        x1="846"
+                        y1="61"
+                        x2="866"
+                        y2="61"
+                        stroke="#e11d48"
+                        strokeWidth="1.8"
+                        strokeDasharray="3 3"
+                      />
+                      <circle cx="846" cy="61" r="3.5" fill="#e11d48" stroke="#ffffff" strokeWidth="1.3" />
+                      <g transform="translate(866, 50)">
+                        <rect
+                          x="0"
+                          y="0"
+                          rx="8"
+                          ry="8"
+                          width="192"
+                          height="22"
+                          fill={selectedStageKey === "U" ? "#e11d48" : "#fff1f2"}
+                          stroke="#fb7185"
+                          strokeWidth="1.3"
+                          filter="url(#badgeDropShadow)"
+                        />
+                        <text
+                          x="96"
+                          y="14.5"
+                          textAnchor="middle"
+                          fill={selectedStageKey === "U" ? "#ffffff" : "#9f1239"}
+                          fontSize="10.2"
+                          fontWeight="800"
+                        >
+                          {loading && !funnel
+                            ? "1st Unassigned: ..."
+                            : `1st Unassigned: ${unassignedCount.toLocaleString("en-IN")} (${unassignedPct}%)`}
+                        </text>
+                      </g>
+                    </g>
+
+                    <g
+                      className="cursor-pointer"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleStageClick("P")}
+                      onMouseEnter={() => setHoveredStageKey("P")}
+                      onMouseLeave={() => setHoveredStageKey(null)}
+                    >
+                      <line
+                        x1="750"
+                        y1="200"
+                        x2="768"
+                        y2="200"
+                        stroke="#d97706"
+                        strokeWidth="1.8"
+                        strokeDasharray="3 3"
+                      />
+                      <circle cx="750" cy="200" r="3.5" fill="#d97706" stroke="#ffffff" strokeWidth="1.3" />
+                      <g transform="translate(768, 190)">
+                        <rect
+                          x="0"
+                          y="0"
+                          rx="7"
+                          ry="7"
+                          width="192"
+                          height="20"
+                          fill={selectedStageKey === "P" ? "#d97706" : "#fffbeb"}
+                          stroke="#fbbf24"
+                          strokeWidth="1.3"
+                        />
+                        <text
+                          x="96"
+                          y="13.8"
+                          textAnchor="middle"
+                          fill={selectedStageKey === "P" ? "#ffffff" : "#92400e"}
+                          fontSize="9.8"
+                          fontWeight="800"
+                        >
+                          {loading && !funnel
+                            ? "B→C Pending: ..."
+                            : `B→C Pending Call: ${pendingCallCount.toLocaleString("en-IN")} (${pendingCallPct}%)`}
+                        </text>
+                      </g>
+                    </g>
+
+                    {/* ================================================================= */}
                     {/* RIGHT-SIDE DROP-OFF / LEAK-OUT BRANCH: STAGE X (COLD / DEAD)      */}
-                    {/* 4 Stage Exit Arrows (B, C, D, E) with exact Cold Share % below    */}
-                    {/* each arrow + KServe NQ & Sales Cold count + % pills               */}
+                    {/* 5 Stage Exit Arrows (A Del, B NQ, C, D, E) + 3 Cold Sub-Pills     */}
                     {/* ================================================================= */}
                     <g
                       style={{ animationDelay: "380ms" }}
                       className="animate-funnel-callout cursor-pointer"
                       role="button"
                       tabIndex={0}
-                      aria-label={`Stage X: Cold / Dead (Dropped, Cold, Not Qualified) — ${coldCount} leads, ${coldPct}%`}
+                      aria-label={`Stage X: Cold / Dead (Deleted, KServe NQ, Sales Cold) — ${coldCount} leads, ${coldPct}%`}
                       onClick={() => handleStageClick("X")}
                       onMouseEnter={() => setHoveredStageKey("X")}
                       onMouseLeave={() => setHoveredStageKey(null)}
@@ -1035,8 +1249,8 @@ export function LeadConversionFunnel({
                         }
                       }}
                     >
-                      {/* Responsive Contained Header Pill Clear to the Right of Funnel Cone */}
-                      <g transform="translate(822, 123)">
+                      {/* Responsive Contained Header Pill Directly Above Cold/Dead (Far Right of Funnel Cone) */}
+                      <g transform="translate(1006, 146)">
                         <rect
                           x="0"
                           y="0"
@@ -1061,49 +1275,65 @@ export function LeadConversionFunnel({
                         </text>
                       </g>
 
-                      {/* 4 Stage Leak-Out Arrows (B, C, D, E) + Share % Pill Right Under Each Arrow */}
+                      {/* 5 Stage Leak-Out Arrows (A Deleted, B KServe NQ, C, D, E) + Badge Under Each Arrow */}
                       {[
                         {
-                          stage: "B",
+                          stage: "A (Del)",
+                          dotColor: "#dc2626",
+                          ox: 816,
+                          oy: 104,
+                          path: "M 816 104 L 972 104 Q 1002 104 1012 258",
+                          pillX: 830,
+                          pillY: 110,
+                          pillW: 136,
+                          count: exitA,
+                          pct: exitAPct,
+                        },
+                        {
+                          stage: "B (NQ)",
                           dotColor: "#f5821f",
                           ox: 776,
                           oy: 156,
-                          path: "M 776 156 L 924 156 Q 946 156 956 264",
+                          path: "M 776 156 L 966 156 Q 992 156 1004 262",
                           pillX: 796,
                           pillY: 162,
+                          pillW: 136,
                           count: exitB,
                           pct: exitBPct,
                         },
                         {
                           stage: "C",
                           dotColor: "#eab308",
-                          ox: 726,
-                          oy: 222,
-                          path: "M 726 222 L 910 222 Q 932 222 948 282",
-                          pillX: 750,
-                          pillY: 228,
+                          ox: 722,
+                          oy: 232,
+                          path: "M 722 232 L 958 232 Q 982 232 998 282",
+                          pillX: 748,
+                          pillY: 238,
+                          pillW: 122,
                           count: exitC,
                           pct: exitCPct,
                         },
                         {
                           stage: "D",
                           dotColor: "#2ea44f",
-                          ox: 678,
-                          oy: 288,
-                          path: "M 678 288 L 900 288 Q 922 288 940 298",
-                          pillX: 710,
-                          pillY: 294,
+                          ox: 676,
+                          oy: 294,
+                          path: "M 676 294 L 950 294 Q 974 294 992 300",
+                          pillX: 708,
+                          pillY: 300,
+                          pillW: 122,
                           count: exitD,
                           pct: exitDPct,
                         },
                         {
                           stage: "E",
                           dotColor: "#0284c7",
-                          ox: 643,
-                          oy: 356,
-                          path: "M 643 356 L 900 356 Q 926 356 950 326",
-                          pillX: 692,
-                          pillY: 362,
+                          ox: 642,
+                          oy: 358,
+                          path: "M 642 358 L 950 358 Q 978 358 1002 328",
+                          pillX: 690,
+                          pillY: 364,
+                          pillW: 122,
                           count: exitE,
                           pct: exitEPct,
                         },
@@ -1138,7 +1368,7 @@ export function LeadConversionFunnel({
                                 y="0"
                                 rx="6"
                                 ry="6"
-                                width="120"
+                                width={ex.pillW}
                                 height="18"
                                 fill={hasFlow ? "#fff1f2" : "#f8fafc"}
                                 stroke={hasFlow ? "#fda4af" : "#cbd5e1"}
@@ -1146,11 +1376,11 @@ export function LeadConversionFunnel({
                               />
                               <circle cx="9" cy="9" r="3.5" fill={ex.dotColor} />
                               <text
-                                x="64"
+                                x={Math.round(ex.pillW / 2) + 3}
                                 y="12.5"
                                 textAnchor="middle"
                                 fill={hasFlow ? "#881337" : "#64748b"}
-                                fontSize="9.8"
+                                fontSize="9.6"
                                 fontWeight="800"
                               >
                                 {loading && !funnel
@@ -1164,8 +1394,8 @@ export function LeadConversionFunnel({
 
                       {/* Heading, Subtitle & Dynamic Count/% Pill Above 3D Cold/Dead Cone */}
                       <text
-                        x="1032"
-                        y="194"
+                        x="1082"
+                        y="190"
                         textAnchor="middle"
                         fill="#0f2537"
                         fontSize="16.5"
@@ -1174,17 +1404,17 @@ export function LeadConversionFunnel({
                         Cold / Dead
                       </text>
                       <text
-                        x="1032"
-                        y="212"
+                        x="1082"
+                        y="208"
                         textAnchor="middle"
                         fill="#64748b"
-                        fontSize="11"
+                        fontSize="10.8"
                         fontWeight="600"
                       >
-                        Dropped · Cold · Not Qualified
+                        Deleted · KServe NQ · Sales Cold
                       </text>
 
-                      <g transform="translate(964, 222)">
+                      <g transform="translate(1014, 218)">
                         <rect
                           x="0"
                           y="0"
@@ -1211,7 +1441,7 @@ export function LeadConversionFunnel({
 
                       {/* 3D Cold / Dead Side-Exit Mini-Cone Body + Spout */}
                       <path
-                        d="M 944 268 Q 1010 278 1076 268 L 1050 332 Q 1010 340 970 332 Z"
+                        d="M 996 268 Q 1062 278 1128 268 L 1102 332 Q 1062 340 1022 332 Z"
                         fill="url(#coneGrad-X)"
                         stroke={isColdSelected ? "#be123c" : "rgba(255,255,255,0.7)"}
                         strokeWidth={isColdSelected ? 3 : 1.4}
@@ -1221,13 +1451,13 @@ export function LeadConversionFunnel({
                         }}
                       />
                       <path
-                        d="M 970 332 Q 1010 340 1050 332 L 1018 368 L 996 352 Z"
+                        d="M 1022 332 Q 1062 340 1102 332 L 1070 368 L 1048 352 Z"
                         fill="url(#coneGrad-X)"
                         stroke={isColdSelected ? "#be123c" : "rgba(255,255,255,0.6)"}
                         strokeWidth={isColdSelected ? 2.5 : 1.2}
                       />
                       <ellipse
-                        cx="1010"
+                        cx="1062"
                         cy="268"
                         rx="66"
                         ry="8.5"
@@ -1238,7 +1468,7 @@ export function LeadConversionFunnel({
 
                       {/* Count & % Printed Inside the 3D Cold / Dead Mini-Cone */}
                       <text
-                        x="1010"
+                        x="1062"
                         y="306"
                         textAnchor="middle"
                         fill="#ffffff"
@@ -1249,7 +1479,7 @@ export function LeadConversionFunnel({
                         {loading && !funnel ? "..." : `${coldCount.toLocaleString("en-IN")} · ${coldPct}%`}
                       </text>
                       <text
-                        x="1010"
+                        x="1062"
                         y="323"
                         textAnchor="middle"
                         fill="#fda4af"
@@ -1262,15 +1492,15 @@ export function LeadConversionFunnel({
 
                       {/* Right Connector Line, Dot & Circular Badge (X) */}
                       <line
-                        x1="1060"
+                        x1="1112"
                         y1="300"
-                        x2="1118"
+                        x2="1170"
                         y2="300"
                         stroke="#be123c"
                         strokeWidth={isColdSelected || isColdHovered ? 3.4 : 2.5}
                       />
                       <circle
-                        cx="1058"
+                        cx="1110"
                         cy="300"
                         r={isColdSelected ? 6.5 : 5}
                         fill="#0f2537"
@@ -1278,7 +1508,7 @@ export function LeadConversionFunnel({
                         strokeWidth="1.8"
                       />
                       <circle
-                        cx="1146"
+                        cx="1198"
                         cy="300"
                         r={isColdSelected || isColdHovered ? 28 : 26}
                         fill="#be123c"
@@ -1287,7 +1517,7 @@ export function LeadConversionFunnel({
                         filter="url(#badgeDropShadow)"
                       />
                       <text
-                        x="1146"
+                        x="1198"
                         y="309"
                         textAnchor="middle"
                         fill="#ffffff"
@@ -1298,25 +1528,50 @@ export function LeadConversionFunnel({
                         X
                       </text>
 
-                      {/* Breakdown Sub-Pills Below Spout: KServe NQ + % & Sales Cold + % */}
-                      <g transform="translate(846, 392)">
+                      {/* 3 Breakdown Sub-Pills Below Spout: Deleted + KServe NQ + Sales Cold */}
+                      <g transform="translate(810, 398)">
                         <rect
                           x="0"
                           y="0"
                           rx="8"
                           ry="8"
-                          width="164"
+                          width="136"
+                          height="24"
+                          fill="#f1f5f9"
+                          stroke="#cbd5e1"
+                          strokeWidth="1.3"
+                        />
+                        <text
+                          x="68"
+                          y="15.5"
+                          textAnchor="middle"
+                          fill="#334155"
+                          fontSize="9.8"
+                          fontWeight="800"
+                        >
+                          {loading && !funnel
+                            ? "Deleted: ..."
+                            : `Deleted: ${coldDeleted.toLocaleString("en-IN")} (${coldDeletedPct}%)`}
+                        </text>
+                      </g>
+                      <g transform="translate(952, 398)">
+                        <rect
+                          x="0"
+                          y="0"
+                          rx="8"
+                          ry="8"
+                          width="148"
                           height="24"
                           fill="#f8fafc"
                           stroke="#cbd5e1"
                           strokeWidth="1.3"
                         />
                         <text
-                          x="82"
+                          x="74"
                           y="15.5"
                           textAnchor="middle"
                           fill="#1e293b"
-                          fontSize="10.2"
+                          fontSize="9.8"
                           fontWeight="800"
                         >
                           {loading && !funnel
@@ -1324,24 +1579,24 @@ export function LeadConversionFunnel({
                             : `KServe NQ: ${coldKserveNq.toLocaleString("en-IN")} (${coldKserveNqPct}%)`}
                         </text>
                       </g>
-                      <g transform="translate(1018, 392)">
+                      <g transform="translate(1106, 398)">
                         <rect
                           x="0"
                           y="0"
                           rx="8"
                           ry="8"
-                          width="166"
+                          width="146"
                           height="24"
                           fill="#fff1f2"
                           stroke="#fecdd3"
                           strokeWidth="1.3"
                         />
                         <text
-                          x="83"
+                          x="73"
                           y="15.5"
                           textAnchor="middle"
                           fill="#9f1239"
-                          fontSize="10.2"
+                          fontSize="9.8"
                           fontWeight="800"
                         >
                           {loading && !funnel
@@ -1497,48 +1752,84 @@ export function LeadConversionFunnel({
                     )
                   })}
                 </div>
-                {/* Consideration = Intent + Evaluation + Purchase + Sales Cold (100% Exact Split Strip) */}
-                {funnel && cTotal > 0 && (
-                  <div className="mt-2.5 px-3 py-1.5 rounded-xl bg-amber-50/70 border border-amber-200/90 flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-slate-700">
-                    <button
-                      type="button"
-                      onClick={() => handleStageClick("C")}
-                      className="font-extrabold text-amber-950 hover:underline cursor-pointer"
-                    >
-                      Consideration ({cTotal.toLocaleString("en-IN")} · 100%)
-                    </button>
-                    <span className="font-bold text-slate-400">=</span>
-                    <button
-                      type="button"
-                      onClick={() => handleStageClick("D")}
-                      className="px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold cursor-pointer"
-                    >
-                      Intent: {cIntent.toLocaleString("en-IN")} ({cIntentSharePct}%)
-                    </button>
-                    <span className="font-bold text-slate-400">+</span>
-                    <button
-                      type="button"
-                      onClick={() => handleStageClick("E")}
-                      className="px-2 py-0.5 rounded-md bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 font-bold cursor-pointer"
-                    >
-                      Evaluation: {cEval.toLocaleString("en-IN")} ({cEvalSharePct}%)
-                    </button>
-                    <span className="font-bold text-slate-400">+</span>
-                    <button
-                      type="button"
-                      onClick={() => handleStageClick("F")}
-                      className="px-2 py-0.5 rounded-md bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-800 font-bold cursor-pointer"
-                    >
-                      Purchase: {cPurchase.toLocaleString("en-IN")} ({cPurchaseSharePct}%)
-                    </button>
-                    <span className="font-bold text-slate-400">+</span>
-                    <button
-                      type="button"
-                      onClick={() => handleStageClick("X")}
-                      className="px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 font-bold cursor-pointer"
-                    >
-                      Sales Cold: {cSalesCold.toLocaleString("en-IN")} ({cSalesColdSharePct}%)
-                    </button>
+                {/* Zero-Gap Stage Reconciliation Strips: A -> B Gap + Consideration 100% Split */}
+                {funnel && totalFunnelLeads > 0 && (
+                  <div className="mt-2.5 space-y-1.5">
+                    {abGapCount > 0 && (
+                      <div className="px-3 py-1.5 rounded-xl bg-rose-50/60 border border-rose-200/90 flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-slate-700">
+                        <span className="font-extrabold text-rose-950">
+                          A → B Gap ({abGapCount.toLocaleString("en-IN")} · {abGapPct}%)
+                        </span>
+                        <span className="font-bold text-slate-400">=</span>
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick("U")}
+                          className="px-2 py-0.5 rounded-md bg-pink-50 hover:bg-pink-100 border border-pink-200 text-pink-900 font-bold cursor-pointer"
+                        >
+                          1st Unassigned: {unassignedCount.toLocaleString("en-IN")} ({unassignedPct}%)
+                        </button>
+                        <span className="font-bold text-slate-400">+</span>
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick("X")}
+                          className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200/80 border border-slate-300 text-slate-800 font-bold cursor-pointer"
+                        >
+                          Buffer Deleted: {exitA.toLocaleString("en-IN")} ({exitAPct}%)
+                        </button>
+                        <span className="font-bold text-slate-400">+</span>
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick("X")}
+                          className="px-2 py-0.5 rounded-md bg-orange-50 hover:bg-orange-100 border border-orange-200 text-orange-900 font-bold cursor-pointer"
+                        >
+                          KServe NQ: {exitB.toLocaleString("en-IN")} ({exitBPct}%)
+                        </button>
+                      </div>
+                    )}
+
+                    {cTotal > 0 && (
+                      <div className="px-3 py-1.5 rounded-xl bg-amber-50/70 border border-amber-200/90 flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-slate-700">
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick("C")}
+                          className="font-extrabold text-amber-950 hover:underline cursor-pointer"
+                        >
+                          Consideration ({cTotal.toLocaleString("en-IN")} · 100%)
+                        </button>
+                        <span className="font-bold text-slate-400">=</span>
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick("D")}
+                          className="px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold cursor-pointer"
+                        >
+                          Intent: {cIntent.toLocaleString("en-IN")} ({cIntentSharePct}%)
+                        </button>
+                        <span className="font-bold text-slate-400">+</span>
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick("E")}
+                          className="px-2 py-0.5 rounded-md bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 font-bold cursor-pointer"
+                        >
+                          Evaluation: {cEval.toLocaleString("en-IN")} ({cEvalSharePct}%)
+                        </button>
+                        <span className="font-bold text-slate-400">+</span>
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick("F")}
+                          className="px-2 py-0.5 rounded-md bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-800 font-bold cursor-pointer"
+                        >
+                          Purchase: {cPurchase.toLocaleString("en-IN")} ({cPurchaseSharePct}%)
+                        </button>
+                        <span className="font-bold text-slate-400">+</span>
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick("X")}
+                          className="px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 font-bold cursor-pointer"
+                        >
+                          Sales Cold: {cSalesCold.toLocaleString("en-IN")} ({cSalesColdSharePct}%)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1626,9 +1917,26 @@ export function LeadConversionFunnel({
                       </div>
                     )}
 
+                    {selectedStage.key === "P" && pendingCallCount > 0 && (
+                      <div className="pt-1.5 border-t border-slate-200/80 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-bold">
+                          Sales Untouched: <strong>{pendingSalesUntouched.toLocaleString("en-IN")}</strong>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-violet-50 border border-violet-200 text-violet-900 font-bold">
+                          KServe Queue / Qualified: <strong>{pendingKserveSide.toLocaleString("en-IN")}</strong>
+                        </span>
+                      </div>
+                    )}
+
                     {selectedStage.key === "X" && (
                       <div className="pt-1.5 border-t border-slate-200/80 space-y-1.5 text-[11px]">
                         <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-slate-800 font-bold">
+                            Deleted:{" "}
+                            <strong className="text-slate-950">
+                              {coldDeleted.toLocaleString("en-IN")} ({coldDeletedPct}%)
+                            </strong>
+                          </span>
                           <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 font-bold">
                             KServe NQ:{" "}
                             <strong className="text-slate-900">
@@ -1644,8 +1952,11 @@ export function LeadConversionFunnel({
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                           <span className="font-bold text-slate-500">Exit % of Total:</span>
+                          <span className="px-1.5 py-0.5 rounded bg-red-50 border border-red-200 text-red-800 font-bold">
+                            A (Del): {exitA.toLocaleString("en-IN")} ({exitAPct}%)
+                          </span>
                           <span className="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-orange-800 font-bold">
-                            B: {exitB.toLocaleString("en-IN")} ({exitBPct}%)
+                            B (NQ): {exitB.toLocaleString("en-IN")} ({exitBPct}%)
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 font-bold">
                             C: {exitC.toLocaleString("en-IN")} ({exitCPct}%)

@@ -1563,7 +1563,7 @@ export async function fetchTodayLeadJourneys(pool: any) {
   return results
 }
 
-export type FunnelStageKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'X'
+export type FunnelStageKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'X' | 'U' | 'P'
 
 export interface FunnelSourceItem {
   source: string
@@ -1585,6 +1585,8 @@ export interface FunnelStageSummary {
 }
 
 export interface ColdExitStageBreakdown {
+  fromA: number
+  fromAPct: number
   fromB: number
   fromBPct: number
   fromC: number
@@ -1607,17 +1609,29 @@ export interface ConsiderationSplitBreakdown {
   salesColdSharePct: number
 }
 
+export interface FunnelPendingBreakdown {
+  unassigned1st: number
+  unassigned1stPct: number
+  pendingSalesCall: number
+  pendingSalesCallPct: number
+  pendingKserveSide: number
+  pendingSalesUntouched: number
+}
+
 export interface LeadFunnelSummary {
   totalLeads: number
   conversionRatePct: number
   coldRatePct: number
   coldBreakdown: {
+    bufferDeleted: number
+    bufferDeletedPct: number
     kserveNotQualified: number
     kserveNotQualifiedPct: number
     salesColdDead: number
     salesColdDeadPct: number
     stageExits: ColdExitStageBreakdown
   }
+  pendingBreakdown: FunnelPendingBreakdown
   considerationBreakdown: ConsiderationSplitBreakdown
   stages: FunnelStageSummary[]
 }
@@ -1684,8 +1698,20 @@ export const FUNNEL_STAGE_META: Array<{
   {
     key: 'X',
     title: 'Cold / Dead',
-    crmSubtitle: 'Dropped · Cold · Not Qualified',
-    description: 'Leads exiting the funnel as Cold, Dead, Not Interested, Invalid/Junk, or KServe Non-Qualified before Purchase',
+    crmSubtitle: 'Deleted · KServe NQ · Sales Cold',
+    description: 'All dropped leads: Buffer Deleted, KServe Non-Qualified, and Sales Cold / Dead / Not Interested',
+  },
+  {
+    key: 'U',
+    title: '1st Unassigned',
+    crmSubtitle: 'Awaiting 1st Assignment',
+    description: 'Leads arrived in Awareness (Master Buffer) that are not yet assigned to KServe or Sales',
+  },
+  {
+    key: 'P',
+    title: 'Pending Sales Call',
+    crmSubtitle: 'Assigned · Awaiting Sales Contact',
+    description: 'Valid assigned leads in Interest (B) awaiting 1st human Sales follow-up before Consideration (C)',
   },
 ]
 
@@ -1953,7 +1979,17 @@ async function loadClassifiedFunnelDataset(
 
   const classified: ClassifiedFunnelLead[] = []
   const sourceTotals = new Map<string, number>()
-  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, X: 0 }
+  const stageCounts: Record<FunnelStageKey, number> = {
+    A: 0,
+    B: 0,
+    C: 0,
+    D: 0,
+    E: 0,
+    F: 0,
+    X: 0,
+    U: 0,
+    P: 0,
+  }
   const stageSourceCounts: Record<FunnelStageKey, Map<string, number>> = {
     A: new Map(),
     B: new Map(),
@@ -1962,13 +1998,19 @@ async function loadClassifiedFunnelDataset(
     E: new Map(),
     F: new Map(),
     X: new Map(),
+    U: new Map(),
+    P: new Map(),
   }
+  let bufferDeletedCount = 0
   let kserveNotQualifiedCount = 0
   let salesColdDeadCount = 0
+  let exitFromA = 0
   let exitFromB = 0
   let exitFromC = 0
   let exitFromD = 0
   let exitFromE = 0
+  let pendingKserveSideCount = 0
+  let pendingSalesUntouchedCount = 0
 
   for (const r of rows) {
     const leadId = String(r.lead_id || '').trim()
@@ -2005,20 +2047,22 @@ async function loadClassifiedFunnelDataset(
     // Stage F (Purchase) = Converted / Won
     const inF = isConv
 
-    // Stage X (Cold / Dead): Funnel Leak-Out / Drop-off (matches Header KPI Cold count 100%)
+    // Stage X (Cold / Dead): Buffer Deleted (Exit A) + KServe NQ (Exit B) + Sales Cold (Exits C/D/E)
     const isDispColdDead =
       /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(
         latestDisp
       )
-    const inX =
+    const isDeletedDead = !inF && isDeleted
+    const isActiveCold =
       hasAssign &&
       !isDeleted &&
       !inF &&
       (hasHumanFollowup || kserveCompleted) &&
       (isDispColdDead || isKserveNq)
+    const inX = isDeletedDead || isActiveCold
 
-    const isKserveOnlyNq = inX && isKserveNq && !hasHumanFollowup
-    const isSalesCold = inX && !isKserveOnlyNq
+    const isKserveOnlyNq = isActiveCold && isKserveNq && !hasHumanFollowup
+    const isSalesCold = isActiveCold && !isKserveOnlyNq
 
     // Exact 100% Partition of Consideration (C):
     // Consideration (C) === Intent (D) + Evaluation (E) + Purchase (F) + Sales Cold
@@ -2028,8 +2072,22 @@ async function loadClassifiedFunnelDataset(
     const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
     const inA = true
 
+    // Pending bridges so A -> B and B -> C reconcile with 0% mystery gap:
+    // A - B === U (1st Unassigned) + exitFromA (Buffer Deleted) + exitFromB (KServe NQ)
+    // B - C === P (Pending Sales Call)
+    const inU = !inF && !hasAssign
+    const inP = inB && !inC
+
+    if (inP) {
+      if (isKserveOnly) pendingKserveSideCount += 1
+      else pendingSalesUntouchedCount += 1
+    }
+
     if (inX) {
-      if (isKserveOnlyNq) {
+      if (isDeletedDead) {
+        bufferDeletedCount += 1
+        exitFromA += 1
+      } else if (isKserveOnlyNq) {
         kserveNotQualifiedCount += 1
         exitFromB += 1
       } else {
@@ -2048,12 +2106,14 @@ async function loadClassifiedFunnelDataset(
       E: inE,
       F: inF,
       X: inX,
+      U: inU,
+      P: inP,
     }
 
     classified.push({ leadId, source, sortDt, stages: flags })
     sourceTotals.set(source, (sourceTotals.get(source) || 0) + 1)
 
-    for (const k of ['A', 'B', 'C', 'D', 'E', 'F', 'X'] as FunnelStageKey[]) {
+    for (const k of ['A', 'B', 'C', 'D', 'E', 'F', 'X', 'U', 'P'] as FunnelStageKey[]) {
       if (flags[k]) {
         stageCounts[k] += 1
         const sm = stageSourceCounts[k]
@@ -2068,12 +2128,21 @@ async function loadClassifiedFunnelDataset(
   const stages: FunnelStageSummary[] = FUNNEL_STAGE_META.map((meta, idx) => {
     const count = stageCounts[meta.key]
     const prevKey =
-      meta.key === 'X'
+      meta.key === 'X' || meta.key === 'U'
         ? 'A'
+        : meta.key === 'P'
+        ? 'B'
         : idx > 0
         ? FUNNEL_STAGE_META[idx - 1].key
         : meta.key
-    const prevCount = meta.key === 'X' ? totalLeads : idx > 0 ? stageCounts[prevKey] : totalLeads
+    const prevCount =
+      meta.key === 'X' || meta.key === 'U'
+        ? totalLeads
+        : meta.key === 'P'
+        ? stageCounts.B
+        : idx > 0
+        ? stageCounts[prevKey]
+        : totalLeads
     const sm = stageSourceCounts[meta.key]
     const sources: FunnelSourceItem[] = Array.from(sm.entries())
       .map(([source, sCount]) => {
@@ -2112,11 +2181,15 @@ async function loadClassifiedFunnelDataset(
     conversionRatePct: roundPct2(stageCounts.F, totalLeads),
     coldRatePct: roundPct2(totalColdCount, totalLeads),
     coldBreakdown: {
+      bufferDeleted: bufferDeletedCount,
+      bufferDeletedPct: roundPct2(bufferDeletedCount, totalLeads),
       kserveNotQualified: kserveNotQualifiedCount,
       kserveNotQualifiedPct: roundPct2(kserveNotQualifiedCount, totalLeads),
       salesColdDead: salesColdDeadCount,
       salesColdDeadPct: roundPct2(salesColdDeadCount, totalLeads),
       stageExits: {
+        fromA: exitFromA,
+        fromAPct: roundPct2(exitFromA, totalLeads),
         fromB: exitFromB,
         fromBPct: roundPct2(exitFromB, totalLeads),
         fromC: exitFromC,
@@ -2126,6 +2199,14 @@ async function loadClassifiedFunnelDataset(
         fromE: exitFromE,
         fromEPct: roundPct2(exitFromE, totalLeads),
       },
+    },
+    pendingBreakdown: {
+      unassigned1st: stageCounts.U,
+      unassigned1stPct: roundPct2(stageCounts.U, totalLeads),
+      pendingSalesCall: stageCounts.P,
+      pendingSalesCallPct: roundPct2(stageCounts.P, totalLeads),
+      pendingKserveSide: pendingKserveSideCount,
+      pendingSalesUntouched: pendingSalesUntouchedCount,
     },
     considerationBreakdown: {
       total: considerationTotal,
@@ -2169,7 +2250,7 @@ export async function fetchFunnelStageLeads(
   const page = Math.max(1, Number(options.page) || 1)
   const limit = Math.min(100, Math.max(10, Number(options.limit) || 25))
   const offset = (page - 1) * limit
-  const stageKey = (['A', 'B', 'C', 'D', 'E', 'F', 'X'].includes(options.stage) ? options.stage : 'A') as FunnelStageKey
+  const stageKey = (['A', 'B', 'C', 'D', 'E', 'F', 'X', 'U', 'P'].includes(options.stage) ? options.stage : 'A') as FunnelStageKey
   const sourceFilter = (options.source || '').trim()
   const filterBySource = Boolean(sourceFilter && sourceFilter.toUpperCase() !== 'ALL')
 
