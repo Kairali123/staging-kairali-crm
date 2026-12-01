@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Activity, AlertTriangle, CheckCircle2, Clock3, ExternalLink, Mail, Plus, RefreshCw, Search } from 'lucide-react'
-import { DashboardLayout } from '@/components/dashboard-layout'
 import { useAuth } from '@/hooks/use-auth'
 import type { Dashboard } from '@/lib/trigger-monitor/model'
 import type { FnRow } from '@/lib/trigger-monitor/fns'
@@ -51,7 +50,7 @@ export default function TriggerManagement() {
   if (isLoading) return <div className="p-8">Loading account…</div>
   if (!isAdmin) return <div className="p-8">Super administrator access required.</div>
 
-  return <DashboardLayout><div className="space-y-6">
+  return <div className="space-y-6">
     <section className="rounded-xl bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 p-6 text-white shadow-lg sm:p-8">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4"><div className="rounded-xl border border-white/30 bg-white/20 p-3"><Activity size={30} /></div>
@@ -165,5 +164,5 @@ export default function TriggerManagement() {
           <tbody>{data.projects.map(p => <tr key={p.key} className="border-t"><td className="p-2 font-semibold">{p.name}</td><td className="p-2">{p.sheetName || '—'}</td><td className="p-2">{p.email}</td><td className="p-2">{p.functions?.length ? p.functions.join(', ') : '—'}</td><td className="p-2">{p.mapError ? <span className="text-red-700">{p.mapError}</span> : stamp(p.mappedAt)}</td></tr>)}</tbody></table></div>}
       </section>
     </div>}
-  </div></DashboardLayout>
+  </div>
 }
