@@ -2539,69 +2539,7 @@ export default function LeadSearchPage() {
           </div>
         </div>
 
-        {/* Compact Animated Header KPI Strip with Previous Period Comparison */}
-        {isDefaultView && (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <HeaderKpiCard
-              title="Total Leads"
-              metric={kpiSummary?.totalLeads}
-              comparisonLabel={kpiSummary?.comparisonLabel}
-              icon={<Users className="h-4 w-4" />}
-              accent="blue"
-              loading={isLoadingDate}
-              delayMs={0}
-            />
-            <HeaderKpiCard
-              title="Assigned / Routed"
-              metric={kpiSummary?.assignedLeads}
-              comparisonLabel={kpiSummary?.comparisonLabel}
-              subLabel={kpiSummary ? `${assignedPct}%` : undefined}
-              icon={<UserCheck className="h-4 w-4" />}
-              accent="indigo"
-              loading={isLoadingDate}
-              delayMs={60}
-            />
-            <HeaderKpiCard
-              title="Contacted / Follow-up"
-              metric={kpiSummary?.contactedLeads}
-              comparisonLabel={kpiSummary?.comparisonLabel}
-              subLabel={kpiSummary ? `${contactedPct}%` : undefined}
-              icon={<PhoneCall className="h-4 w-4" />}
-              accent="emerald"
-              loading={isLoadingDate}
-              delayMs={120}
-            />
-            <HeaderKpiCard
-              title="Pending / Untouched"
-              metric={kpiSummary?.untouchedLeads}
-              comparisonLabel={kpiSummary?.comparisonLabel}
-              subLabel={kpiSummary ? `${untouchedPct}%` : undefined}
-              icon={<Hourglass className="h-4 w-4" />}
-              accent="amber"
-              invertTrend
-              loading={isLoadingDate}
-              delayMs={180}
-            />
-          </div>
-        )}
-
-        {/* Heading Analytics Section: 3D Conversion & Sales Funnel Infographic + Source Sub-Funnel + Lead Popup */}
-        <LeadConversionFunnel
-          funnel={activeFunnel}
-          loading={isDefaultView ? isLoadingFunnel : isSearching}
-          filterSummaryLabel={funnelFilterLabel}
-          isDefaultView={isDefaultView}
-          datePreset={datePreset}
-          startDate={startDate}
-          endDate={endDate}
-          companyFilter={companyFilter}
-          datasourceFilter={datasourceFilter}
-          localLeads={results}
-          onSelectJourney={lead => handleViewJourney(lead as LeadJourney)}
-          onSelectEnquiry={lead => setEnquiryLead(lead as LeadJourney)}
-        />
-
-        {/* Search Panel + Date Range Filter Row */}
+        {/* Search Panel + Date Range Filter Row (Moved above KPI section) */}
         {!isBulkMode ? (
           <Card className="border-slate-200 shadow-sm">
             <CardHeader className="pb-3">
@@ -2826,6 +2764,68 @@ export default function LeadSearchPage() {
             </CardContent>
           </Card>
         )}
+
+        {/* Compact Animated Header KPI Strip with Previous Period Comparison */}
+        {isDefaultView && (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <HeaderKpiCard
+              title="Total Leads"
+              metric={kpiSummary?.totalLeads}
+              comparisonLabel={kpiSummary?.comparisonLabel}
+              icon={<Users className="h-4 w-4" />}
+              accent="blue"
+              loading={isLoadingDate}
+              delayMs={0}
+            />
+            <HeaderKpiCard
+              title="Assigned / Routed"
+              metric={kpiSummary?.assignedLeads}
+              comparisonLabel={kpiSummary?.comparisonLabel}
+              subLabel={kpiSummary ? `${assignedPct}%` : undefined}
+              icon={<UserCheck className="h-4 w-4" />}
+              accent="indigo"
+              loading={isLoadingDate}
+              delayMs={60}
+            />
+            <HeaderKpiCard
+              title="Contacted / Follow-up"
+              metric={kpiSummary?.contactedLeads}
+              comparisonLabel={kpiSummary?.comparisonLabel}
+              subLabel={kpiSummary ? `${contactedPct}%` : undefined}
+              icon={<PhoneCall className="h-4 w-4" />}
+              accent="emerald"
+              loading={isLoadingDate}
+              delayMs={120}
+            />
+            <HeaderKpiCard
+              title="Pending / Untouched"
+              metric={kpiSummary?.untouchedLeads}
+              comparisonLabel={kpiSummary?.comparisonLabel}
+              subLabel={kpiSummary ? `${untouchedPct}%` : undefined}
+              icon={<Hourglass className="h-4 w-4" />}
+              accent="amber"
+              invertTrend
+              loading={isLoadingDate}
+              delayMs={180}
+            />
+          </div>
+        )}
+
+        {/* Heading Analytics Section: 3D Conversion & Sales Funnel Infographic + Source Sub-Funnel + Lead Popup */}
+        <LeadConversionFunnel
+          funnel={activeFunnel}
+          loading={isDefaultView ? isLoadingFunnel : isSearching}
+          filterSummaryLabel={funnelFilterLabel}
+          isDefaultView={isDefaultView}
+          datePreset={datePreset}
+          startDate={startDate}
+          endDate={endDate}
+          companyFilter={companyFilter}
+          datasourceFilter={datasourceFilter}
+          localLeads={results}
+          onSelectJourney={lead => handleViewJourney(lead as LeadJourney)}
+          onSelectEnquiry={lead => setEnquiryLead(lead as LeadJourney)}
+        />
 
         {/* Error */}
         {searchError && (
