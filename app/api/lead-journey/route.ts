@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { getSessionUser } from '@/lib/authz'
-import { fetchLeadJourney, fetchBulkLeadJourneys, fetchLeadsByDateRange, fetchTodayLeadJourneys } from '@/lib/lead-journey'
+import {
+  fetchLeadJourney,
+  fetchBulkLeadJourneys,
+  fetchLeadsByDateRange,
+  fetchLeadFunnelSummary,
+  fetchFunnelStageLeads,
+  FunnelStageKey,
+} from '@/lib/lead-journey'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,10 +27,48 @@ export async function GET(request: NextRequest) {
     const endDate = searchParams.get('endDate') || ''
     const company = searchParams.get('company') || 'ALL'
     const datasource = searchParams.get('datasource') || 'ALL'
+    const funnelOnly = searchParams.get('funnelOnly') === '1'
+    const funnelStage = (searchParams.get('funnelStage') || '').trim().toUpperCase()
+    const funnelSource = searchParams.get('funnelSource') || ''
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1)
     const limit = Math.min(200, Math.max(10, parseInt(searchParams.get('limit') || '50', 10) || 50))
 
     const pool = await getPool()
+
+    if (funnelOnly) {
+      const funnel = await fetchLeadFunnelSummary(pool, {
+        preset: preset || 'today',
+        startDate,
+        endDate,
+        company,
+        datasource,
+      })
+      return NextResponse.json({
+        success: true,
+        funnel,
+        datePreset: preset || 'today',
+        company,
+        datasource,
+      })
+    }
+
+    if (funnelStage && ['A', 'B', 'C', 'D', 'E', 'F'].includes(funnelStage)) {
+      const drill = await fetchFunnelStageLeads(pool, {
+        preset: preset || 'today',
+        startDate,
+        endDate,
+        company,
+        datasource,
+        stage: funnelStage as FunnelStageKey,
+        source: funnelSource,
+        page,
+        limit,
+      })
+      return NextResponse.json({
+        success: true,
+        ...drill,
+      })
+    }
 
     if (ids.length > 0) {
       const results = await fetchBulkLeadJourneys(pool, ids)

@@ -2,6 +2,11 @@
 
 import { useState, useRef, useMemo } from "react"
 import { DashboardLayout } from "@/components/dashboard-layout"
+import {
+  LeadConversionFunnel,
+  computeClientFunnelSummary,
+  type LeadFunnelSummary,
+} from "@/components/lead-conversion-funnel"
 import { useAuth } from "@/hooks/use-auth"
 import { useRouter } from "next/navigation"
 import { useEffect } from "react"
@@ -2149,6 +2154,10 @@ export default function LeadSearchPage() {
   const [datasourceFilter, setDatasourceFilter] = useState<string>("ALL")
   const [availableDatasources, setAvailableDatasources] = useState<string[]>([])
   const [kpiSummary, setKpiSummary] = useState<LeadKpiSummary | null>(null)
+  const [funnelSummary, setFunnelSummary] = useState<LeadFunnelSummary | null>(null)
+  const [isLoadingFunnel, setIsLoadingFunnel] = useState(false)
+  const funnelReqRef = useRef(0)
+  const lastFunnelKeyRef = useRef("")
   const [sortField, setSortField] = useState<SortField>("bufferArrival")
   const [sortDir, setSortDir] = useState<SortDir>("desc")
   const [startDate, setStartDate] = useState("")
@@ -2164,6 +2173,37 @@ export default function LeadSearchPage() {
     }
   }, [user, isLoading, hasPermission, router])
 
+  const loadFunnelData = async (
+    preset: "today" | "yesterday" | "last7days" | "thisMonth" | "lastMonth" | "custom",
+    customStart: string,
+    customEnd: string,
+    company: CompanyFilter,
+    datasource: string
+  ) => {
+    const fKey = `${preset}|${customStart}|${customEnd}|${company}|${datasource}`
+    if (fKey === lastFunnelKeyRef.current && funnelSummary) return
+    lastFunnelKeyRef.current = fKey
+    const reqId = ++funnelReqRef.current
+    setIsLoadingFunnel(true)
+    try {
+      let url = `/api/lead-journey?funnelOnly=1&preset=${preset}&company=${encodeURIComponent(company)}&datasource=${encodeURIComponent(datasource)}`
+      if (preset === "custom" && customStart && customEnd) {
+        url += `&startDate=${encodeURIComponent(customStart)}&endDate=${encodeURIComponent(customEnd)}`
+      }
+      const res = await fetch(url, { cache: "no-store" })
+      const data = await res.json()
+      if (reqId === funnelReqRef.current && data.success && data.funnel) {
+        setFunnelSummary(data.funnel)
+      }
+    } catch (err) {
+      console.warn("Failed to load funnel summary:", err)
+    } finally {
+      if (reqId === funnelReqRef.current) {
+        setIsLoadingFunnel(false)
+      }
+    }
+  }
+
   const loadDateLeads = async (
     preset: "today" | "yesterday" | "last7days" | "thisMonth" | "lastMonth" | "custom" = datePreset,
     page: number = 1,
@@ -2178,6 +2218,7 @@ export default function LeadSearchPage() {
     setDatePreset(preset)
     setCompanyFilter(company)
     setDatasourceFilter(datasource)
+    void loadFunnelData(preset, customStart, customEnd, company, datasource)
     try {
       let url = `/api/lead-journey?preset=${preset}&page=${page}&limit=${limit}&company=${encodeURIComponent(company)}&datasource=${encodeURIComponent(datasource)}`
       if (preset === "custom" && customStart && customEnd) {
@@ -2457,6 +2498,11 @@ export default function LeadSearchPage() {
   const contactedPct = totalKpiCurrent > 0 && kpiSummary ? Math.round((kpiSummary.contactedLeads.current / totalKpiCurrent) * 100) : 0
   const untouchedPct = totalKpiCurrent > 0 && kpiSummary ? Math.round((kpiSummary.untouchedLeads.current / totalKpiCurrent) * 100) : 0
 
+  const activeFunnel = isDefaultView ? funnelSummary : computeClientFunnelSummary(results)
+  const funnelFilterLabel = isDefaultView
+    ? `${getPresetDisplayName(datePreset)}${companyFilter !== "ALL" ? ` · ${companyFilter}` : ""}${datasourceFilter !== "ALL" ? ` · ${datasourceFilter}` : ""}`
+    : `Search / Bulk Results (${results.length})`
+
   return (
     <DashboardLayout>
       <div className="space-y-4">
@@ -2538,6 +2584,22 @@ export default function LeadSearchPage() {
             />
           </div>
         )}
+
+        {/* Heading Analytics Section: 3D Conversion & Sales Funnel Infographic + Source Sub-Funnel + Lead Popup */}
+        <LeadConversionFunnel
+          funnel={activeFunnel}
+          loading={isDefaultView ? isLoadingFunnel : isSearching}
+          filterSummaryLabel={funnelFilterLabel}
+          isDefaultView={isDefaultView}
+          datePreset={datePreset}
+          startDate={startDate}
+          endDate={endDate}
+          companyFilter={companyFilter}
+          datasourceFilter={datasourceFilter}
+          localLeads={results}
+          onSelectJourney={lead => handleViewJourney(lead as LeadJourney)}
+          onSelectEnquiry={lead => setEnquiryLead(lead as LeadJourney)}
+        />
 
         {/* Search Panel + Date Range Filter Row */}
         {!isBulkMode ? (

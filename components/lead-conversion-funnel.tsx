@@ -1,0 +1,1298 @@
+"use client"
+
+import React, { useState, useEffect, useMemo, useRef } from "react"
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  Sparkles,
+  ChevronDown,
+  ChevronUp,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Phone,
+  Mail,
+  User,
+  Database,
+  Eye,
+  FileText,
+  RefreshCcw,
+  Layers,
+  Search,
+  MousePointerClick,
+  ArrowRight,
+  TrendingUp,
+} from "lucide-react"
+
+export type FunnelStageKey = "A" | "B" | "C" | "D" | "E" | "F"
+
+export interface FunnelSourceItem {
+  source: string
+  count: number
+  pctOfStage: number
+  pctOfSourceTotal: number
+  totalFromSource: number
+}
+
+export interface FunnelStageSummary {
+  key: FunnelStageKey
+  title: string
+  crmSubtitle: string
+  description: string
+  count: number
+  pctOfTotal: number
+  pctOfPrev: number
+  sources: FunnelSourceItem[]
+}
+
+export interface LeadFunnelSummary {
+  totalLeads: number
+  conversionRatePct: number
+  stages: FunnelStageSummary[]
+}
+
+export interface FunnelPopupLead {
+  leadId: string
+  clientName: string
+  mobile: string
+  altMobile: string
+  email: string
+  enquiryDate?: string
+  bufferArrival: string
+  dataSource?: string
+  verifiedSource?: string
+  leadSource: string
+  category: string
+  company: string
+  assignedTo: string
+  salesPerson?: string
+  currentHolder?: string
+  assignedDate?: string
+  assignReason?: string
+  isDeleted?: boolean
+  isKserveOnly?: boolean
+  isKserveNotQualified?: boolean
+  isDirectRoute?: boolean
+  routingType?: string
+  kserveStatus: string
+  kserveRoute: string
+  kserveAgentName: string
+  kserveDisposition: string
+  qualificationStatus: string
+  stagingDate: string
+  finalStatus: string
+  leadStatus?: "Converted" | "Cold" | "Followup" | "New"
+  latestDisposition?: string
+  tatMinutes?: number | null
+  tatLabel?: string
+  tatStage?: "1st Call" | "Assigned" | "Waiting" | ""
+  conversionAmount?: number
+  convertedDate?: string
+  lastFollowupDate: string
+  totalFollowups: number
+  followups: any[]
+}
+
+interface StageVisualTheme {
+  key: FunnelStageKey
+  title: string
+  crmSubtitle: string
+  badgeBg: string
+  lineStroke: string
+  gradLight: string
+  gradMain: string
+  gradShadow: string
+  coneTextFill: string
+  pillBg: string
+  pillText: string
+  pillBorder: string
+  barFrom: string
+  barTo: string
+  ringClass: string
+}
+
+const STAGE_THEMES: Record<FunnelStageKey, StageVisualTheme> = {
+  A: {
+    key: "A",
+    title: "Awareness",
+    crmSubtitle: "Total Leads Arrived",
+    badgeBg: "#d61f26",
+    lineStroke: "#d61f26",
+    gradLight: "#f43f5e",
+    gradMain: "#dc2626",
+    gradShadow: "#991b1b",
+    coneTextFill: "#ffffff",
+    pillBg: "bg-red-50 hover:bg-red-100",
+    pillText: "text-red-700",
+    pillBorder: "border-red-200",
+    barFrom: "#ef4444",
+    barTo: "#b91c1c",
+    ringClass: "ring-red-400 border-red-400 bg-red-50/50",
+  },
+  B: {
+    key: "B",
+    title: "Interest",
+    crmSubtitle: "Valid & Routed",
+    badgeBg: "#f5821f",
+    lineStroke: "#f5821f",
+    gradLight: "#fb923c",
+    gradMain: "#f97316",
+    gradShadow: "#c2410c",
+    coneTextFill: "#ffffff",
+    pillBg: "bg-orange-50 hover:bg-orange-100",
+    pillText: "text-orange-700",
+    pillBorder: "border-orange-200",
+    barFrom: "#fb923c",
+    barTo: "#ea580c",
+    ringClass: "ring-orange-400 border-orange-400 bg-orange-50/50",
+  },
+  C: {
+    key: "C",
+    title: "Consideration",
+    crmSubtitle: "Sales Assigned",
+    badgeBg: "#facc15",
+    lineStroke: "#eab308",
+    gradLight: "#fef08a",
+    gradMain: "#facc15",
+    gradShadow: "#ca8a04",
+    coneTextFill: "#1e293b",
+    pillBg: "bg-amber-50 hover:bg-amber-100",
+    pillText: "text-amber-800",
+    pillBorder: "border-amber-300",
+    barFrom: "#facc15",
+    barTo: "#ca8a04",
+    ringClass: "ring-amber-400 border-amber-400 bg-amber-50/50",
+  },
+  D: {
+    key: "D",
+    title: "Intent",
+    crmSubtitle: "Contacted & Dialed",
+    badgeBg: "#2ea44f",
+    lineStroke: "#2ea44f",
+    gradLight: "#4ade80",
+    gradMain: "#22c55e",
+    gradShadow: "#15803d",
+    coneTextFill: "#ffffff",
+    pillBg: "bg-emerald-50 hover:bg-emerald-100",
+    pillText: "text-emerald-700",
+    pillBorder: "border-emerald-200",
+    barFrom: "#22c55e",
+    barTo: "#15803d",
+    ringClass: "ring-emerald-400 border-emerald-400 bg-emerald-50/50",
+  },
+  E: {
+    key: "E",
+    title: "Evaluation",
+    crmSubtitle: "Pitch & Follow-up",
+    badgeBg: "#0284c7",
+    lineStroke: "#0284c7",
+    gradLight: "#38bdf8",
+    gradMain: "#0284c7",
+    gradShadow: "#0369a1",
+    coneTextFill: "#ffffff",
+    pillBg: "bg-sky-50 hover:bg-sky-100",
+    pillText: "text-sky-700",
+    pillBorder: "border-sky-200",
+    barFrom: "#0ea5e9",
+    barTo: "#0369a1",
+    ringClass: "ring-sky-400 border-sky-400 bg-sky-50/50",
+  },
+  F: {
+    key: "F",
+    title: "Purchase",
+    crmSubtitle: "Converted / Won",
+    badgeBg: "#6d3b9e",
+    lineStroke: "#6d3b9e",
+    gradLight: "#a855f7",
+    gradMain: "#7e22ce",
+    gradShadow: "#581c87",
+    coneTextFill: "#ffffff",
+    pillBg: "bg-purple-50 hover:bg-purple-100",
+    pillText: "text-purple-700",
+    pillBorder: "border-purple-200",
+    barFrom: "#9333ea",
+    barTo: "#581c87",
+    ringClass: "ring-purple-400 border-purple-400 bg-purple-50/50",
+  },
+}
+
+// 3D Cone Band Coordinates (SVG viewBox: 0 0 880 486) matching reference infographic
+const CONE_BANDS: Array<{
+  key: FunnelStageKey
+  cy: number
+  dotX: number
+  textX: number
+  textY: number
+  path: string
+}> = [
+  {
+    key: "A",
+    cy: 92,
+    dotX: 392,
+    textX: 575,
+    textY: 101,
+    path: "M 300 56 Q 575 74 850 56 L 800 124 Q 575 140 350 124 Z",
+  },
+  {
+    key: "B",
+    cy: 158,
+    dotX: 432,
+    textX: 575,
+    textY: 166,
+    path: "M 350 124 Q 575 140 800 124 L 750 190 Q 575 204 400 190 Z",
+  },
+  {
+    key: "C",
+    cy: 224,
+    dotX: 468,
+    textX: 575,
+    textY: 231,
+    path: "M 400 190 Q 575 204 750 190 L 700 256 Q 575 268 450 256 Z",
+  },
+  {
+    key: "D",
+    cy: 290,
+    dotX: 504,
+    textX: 575,
+    textY: 296,
+    path: "M 450 256 Q 575 268 700 256 C 680 282, 666 302, 656 322 Q 575 332 494 322 C 484 302, 470 282, 450 256 Z",
+  },
+  {
+    key: "E",
+    cy: 356,
+    dotX: 528,
+    textX: 575,
+    textY: 361,
+    path: "M 494 322 Q 575 332 656 322 L 630 390 Q 575 398 520 390 Z",
+  },
+  {
+    key: "F",
+    cy: 424,
+    dotX: 552,
+    textX: 577,
+    textY: 424,
+    path: "M 520 390 Q 575 398 630 390 L 592 472 L 542 436 Z",
+  },
+]
+
+function roundPct1(n: number, d: number): number {
+  if (!d || n <= 0) return 0
+  const raw = (n / d) * 100
+  if (raw > 0 && raw < 0.1) return 0.1
+  return Math.round(raw * 10) / 10
+}
+
+export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<FunnelStageKey, boolean> {
+  const rawAssigned = (lead.assignedTo || "").trim()
+  const hasAssign = Boolean(rawAssigned)
+  const isDeleted = Boolean(lead.isDeleted) || /data\s*backup.*delete|deleted/i.test(rawAssigned)
+  const isKserveOnly = rawAssigned.toLowerCase() === "kserve"
+  const isKserveNq =
+    Boolean(lead.isKserveNotQualified) ||
+    (isKserveOnly && /\b(non|not)\b|un-?qualified|disqualified|rejected/i.test(lead.kserveStatus || ""))
+
+  const fs = `${lead.finalStatus || ""} ${lead.latestDisposition || ""}`.toLowerCase()
+  const isConv =
+    lead.leadStatus === "Converted" ||
+    Boolean(lead.conversionAmount && lead.conversionAmount > 0) ||
+    Boolean(lead.convertedDate) ||
+    /convert|order|book|won|paid|enrolled|admission/.test(fs)
+
+  const hasCall = (lead.totalFollowups || 0) > 0 || (lead.followups?.length || 0) > 0 || Boolean((lead.finalStatus || "").trim())
+  const hasEngaged = /meet|pitch|negoti|follow|interest|hot|warm|consult|visit|quote|propos|call back|callback|transfer|convert|order|book|won/.test(
+    fs
+  )
+
+  const inF = isConv
+  const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEngaged)
+  const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasCall)
+  const inC = inD || (!isDeleted && !isKserveNq && hasAssign && !isKserveOnly)
+  const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
+  const inA = true
+
+  return { A: inA, B: inB, C: inC, D: inD, E: inE, F: inF }
+}
+
+export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnelSummary {
+  const sourceTotals = new Map<string, number>()
+  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 }
+  const stageSources: Record<FunnelStageKey, Map<string, number>> = {
+    A: new Map(),
+    B: new Map(),
+    C: new Map(),
+    D: new Map(),
+    E: new Map(),
+    F: new Map(),
+  }
+
+  for (const lead of leads) {
+    const src = (lead.verifiedSource || lead.dataSource || lead.leadSource || "Direct / Other").trim() || "Direct / Other"
+    sourceTotals.set(src, (sourceTotals.get(src) || 0) + 1)
+    const flags = classifySingleLeadForFunnel(lead)
+    for (const k of ["A", "B", "C", "D", "E", "F"] as FunnelStageKey[]) {
+      if (flags[k]) {
+        stageCounts[k] += 1
+        stageSources[k].set(src, (stageSources[k].get(src) || 0) + 1)
+      }
+    }
+  }
+
+  const totalLeads = stageCounts.A
+  const keys: FunnelStageKey[] = ["A", "B", "C", "D", "E", "F"]
+  const descriptions: Record<FunnelStageKey, string> = {
+    A: "All incoming enquiries matching your active search/filter",
+    B: "Actionable enquiries passing buffer & AI voice qualification",
+    C: "Qualified leads handed off to a Sales Queue or Sales Executive",
+    D: "Assigned leads with at least one sales outreach call or follow-up",
+    E: "Connected prospects engaged in Sales Pitch, Meeting, or Negotiation",
+    F: "Closed-won leads with confirmed conversion, booking, or order value",
+  }
+
+  const stages: FunnelStageSummary[] = keys.map((k, idx) => {
+    const count = stageCounts[k]
+    const prevCount = idx > 0 ? stageCounts[keys[idx - 1]] : totalLeads
+    const sources: FunnelSourceItem[] = Array.from(stageSources[k].entries())
+      .map(([source, sCount]) => {
+        const srcTot = sourceTotals.get(source) || sCount
+        return {
+          source,
+          count: sCount,
+          pctOfStage: roundPct1(sCount, count),
+          pctOfSourceTotal: roundPct1(sCount, srcTot),
+          totalFromSource: srcTot,
+        }
+      })
+      .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source))
+
+    return {
+      key: k,
+      title: STAGE_THEMES[k].title,
+      crmSubtitle: STAGE_THEMES[k].crmSubtitle,
+      description: descriptions[k],
+      count,
+      pctOfTotal: k === "A" ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, totalLeads),
+      pctOfPrev: idx === 0 ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, prevCount),
+      sources,
+    }
+  })
+
+  return {
+    totalLeads,
+    conversionRatePct: roundPct1(stageCounts.F, totalLeads),
+    stages,
+  }
+}
+
+function SmoothCounter({ value }: { value: number }) {
+  const [display, setDisplay] = useState(value)
+  const prevRef = useRef(value)
+
+  useEffect(() => {
+    const startVal = prevRef.current
+    const endVal = value
+    if (startVal === endVal) {
+      setDisplay(endVal)
+      return
+    }
+    let rafId = 0
+    const duration = 420
+    const startTime = performance.now()
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - startTime) / duration)
+      const eased = 1 - Math.pow(1 - p, 3)
+      setDisplay(Math.round(startVal + (endVal - startVal) * eased))
+      if (p < 1) {
+        rafId = requestAnimationFrame(tick)
+      } else {
+        prevRef.current = endVal
+      }
+    }
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [value])
+
+  return <>{display.toLocaleString("en-IN")}</>
+}
+
+function formatPopupDate(iso?: string | null) {
+  if (!iso) return "—"
+  try {
+    return new Date(iso).toLocaleString("en-IN", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Asia/Kolkata",
+    })
+  } catch {
+    return iso
+  }
+}
+
+function getCompanyPill(company?: string) {
+  const c = (company || "").trim().toUpperCase()
+  if (c === "KAPPL") return "bg-blue-50 text-blue-700 border-blue-200"
+  if (c === "KTAHV" || c === "KATAHV") return "bg-emerald-50 text-emerald-700 border-emerald-200"
+  if (c === "VILLARAAG" || c === "VILARAAG") return "bg-purple-50 text-purple-700 border-purple-200"
+  if (c === "KAC") return "bg-amber-50 text-amber-800 border-amber-200"
+  return "bg-slate-50 text-slate-600 border-slate-200"
+}
+
+interface LeadConversionFunnelProps {
+  funnel: LeadFunnelSummary | null
+  loading: boolean
+  filterSummaryLabel: string
+  isDefaultView: boolean
+  datePreset: string
+  startDate: string
+  endDate: string
+  companyFilter: string
+  datasourceFilter: string
+  localLeads: FunnelPopupLead[]
+  onSelectJourney: (lead: FunnelPopupLead) => void
+  onSelectEnquiry: (lead: FunnelPopupLead) => void
+}
+
+export function LeadConversionFunnel({
+  funnel,
+  loading,
+  filterSummaryLabel,
+  isDefaultView,
+  datePreset,
+  startDate,
+  endDate,
+  companyFilter,
+  datasourceFilter,
+  localLeads,
+  onSelectJourney,
+  onSelectEnquiry,
+}: LeadConversionFunnelProps) {
+  const [isCollapsed, setIsCollapsed] = useState(false)
+  const [selectedStageKey, setSelectedStageKey] = useState<FunnelStageKey | null>(null)
+  const [hoveredStageKey, setHoveredStageKey] = useState<FunnelStageKey | null>(null)
+
+  // Small Popup State (opened on clicking any source in sub-funnel or "View Stage Leads")
+  const [popupState, setPopupState] = useState<{
+    open: boolean
+    stageKey: FunnelStageKey
+    source: string
+  } | null>(null)
+  const [popupLeads, setPopupLeads] = useState<FunnelPopupLead[]>([])
+  const [popupTotal, setPopupTotal] = useState(0)
+  const [popupPage, setPopupPage] = useState(1)
+  const [popupTotalPages, setPopupTotalPages] = useState(1)
+  const [popupLoading, setPopupLoading] = useState(false)
+  const [popupSearch, setPopupSearch] = useState("")
+
+  const stages = useMemo(() => funnel?.stages || [], [funnel?.stages])
+  const selectedStage = useMemo(
+    () => stages.find(s => s.key === selectedStageKey) || null,
+    [stages, selectedStageKey]
+  )
+
+  const handleStageClick = (key: FunnelStageKey) => {
+    setSelectedStageKey(key)
+  }
+
+  const openLeadsPopup = (stageKey: FunnelStageKey, source: string) => {
+    setPopupSearch("")
+    setPopupPage(1)
+    if (isDefaultView) setPopupLoading(true)
+    setPopupState({ open: true, stageKey, source })
+  }
+
+  const handlePopupPageChange = (nextPage: number) => {
+    if (isDefaultView) setPopupLoading(true)
+    setPopupPage(nextPage)
+  }
+
+  // Client-side popup data when in Search / Bulk Upload mode (!isDefaultView)
+  const localPopupSlice = useMemo(() => {
+    if (isDefaultView || !popupState?.open) return null
+    const { stageKey, source } = popupState
+    const pageLimit = 25
+    const matched = localLeads.filter(lead => {
+      const flags = classifySingleLeadForFunnel(lead)
+      if (!flags[stageKey]) return false
+      if (source !== "ALL") {
+        const src = (lead.verifiedSource || lead.dataSource || lead.leadSource || "Direct / Other").trim() || "Direct / Other"
+        if (src !== source) return false
+      }
+      return true
+    })
+    const offset = (popupPage - 1) * pageLimit
+    return {
+      leads: matched.slice(offset, offset + pageLimit),
+      total: matched.length,
+      totalPages: Math.max(1, Math.ceil(matched.length / pageLimit)),
+    }
+  }, [isDefaultView, popupState, localLeads, popupPage])
+
+  // Fetch leads from server for the Small Popup Modal when in Default Date View
+  useEffect(() => {
+    if (!isDefaultView || !popupState?.open) return
+    let active = true
+    const { stageKey, source } = popupState
+    const pageLimit = 25
+
+    const params = new URLSearchParams({
+      funnelStage: stageKey,
+      funnelSource: source,
+      preset: datePreset,
+      company: companyFilter,
+      datasource: datasourceFilter,
+      page: String(popupPage),
+      limit: String(pageLimit),
+    })
+    if (datePreset === "custom" && startDate && endDate) {
+      params.set("startDate", startDate)
+      params.set("endDate", endDate)
+    }
+
+    fetch(`/api/lead-journey?${params.toString()}`, { cache: "no-store" })
+      .then(r => r.json())
+      .then(res => {
+        if (!active) return
+        if (res.success) {
+          setPopupLeads(res.results || [])
+          setPopupTotal(res.totalCount ?? (res.results?.length || 0))
+          setPopupTotalPages(res.totalPages ?? 1)
+        }
+      })
+      .catch(err => {
+        console.error("[FunnelPopup] Failed to load stage leads:", err)
+      })
+      .finally(() => {
+        if (active) setPopupLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [popupState, popupPage, isDefaultView, datePreset, startDate, endDate, companyFilter, datasourceFilter])
+
+  const effectivePopupLeads = useMemo(
+    () => (isDefaultView ? popupLeads : (localPopupSlice?.leads || [])),
+    [isDefaultView, popupLeads, localPopupSlice]
+  )
+  const effectivePopupTotal = isDefaultView ? popupTotal : (localPopupSlice?.total || 0)
+  const effectivePopupTotalPages = isDefaultView ? popupTotalPages : (localPopupSlice?.totalPages || 1)
+  const effectivePopupLoading = isDefaultView ? popupLoading : false
+
+  const filteredPopupLeads = useMemo(() => {
+    const q = popupSearch.trim().toLowerCase()
+    if (!q) return effectivePopupLeads
+    return effectivePopupLeads.filter(
+      l =>
+        (l.leadId || "").toLowerCase().includes(q) ||
+        (l.clientName || "").toLowerCase().includes(q) ||
+        (l.mobile || "").toLowerCase().includes(q) ||
+        (l.salesPerson || l.assignedTo || "").toLowerCase().includes(q)
+    )
+  }, [effectivePopupLeads, popupSearch])
+
+  const popupTheme = popupState ? STAGE_THEMES[popupState.stageKey] : STAGE_THEMES.A
+
+  return (
+    <>
+      <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-b from-white via-white to-slate-50/60 shadow-sm overflow-hidden transition-all duration-300">
+        {/* Top Heading Strip */}
+        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 bg-gradient-to-r from-slate-50/80 via-white to-indigo-50/40 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-indigo-600 to-purple-600 text-white flex items-center justify-center shadow-xs">
+              <TrendingUp className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900">
+                  Lead Conversion &amp; Sales Funnel Infographic
+                </h2>
+                <Badge variant="outline" className="text-[11px] font-bold bg-indigo-50 text-indigo-700 border-indigo-200">
+                  {filterSummaryLabel}
+                </Badge>
+                {funnel && (
+                  <Badge className="text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200 hover:bg-purple-100">
+                    Overall Conversion: {funnel.conversionRatePct}%
+                  </Badge>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                <MousePointerClick className="h-3.5 w-3.5 text-indigo-500 flex-shrink-0" />
+                <span>
+                  Click any stage, count, or <strong className="text-slate-700">%</strong> to open its{" "}
+                  <strong className="text-indigo-700">Source-Wise Sub-Funnel</strong>, then click any source to inspect leads
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {loading && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-200">
+                <RefreshCcw className="h-3 w-3 animate-spin" /> Syncing Funnel...
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsCollapsed(prev => !prev)}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-lg transition-colors cursor-pointer shadow-2xs"
+            >
+              {isCollapsed ? (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" /> Show Funnel
+                </>
+              ) : (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5" /> Hide Funnel
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Main Funnel + Sub-Funnel Interactive Canvas */}
+        {!isCollapsed && (
+          <div className="p-4 sm:p-6">
+            <div
+              className={`grid grid-cols-1 ${
+                selectedStage ? "xl:grid-cols-12" : "xl:grid-cols-1"
+              } gap-6 items-start transition-all duration-300`}
+            >
+              {/* ================================================================= */}
+              {/* LEFT / CENTER: EXACT 3D CONE INFOGAPHIC FUNNEL (STAGES A -> F)    */}
+              {/* ================================================================= */}
+              <div className={`${selectedStage ? "xl:col-span-7" : "max-w-4xl mx-auto w-full"} transition-all duration-300`}>
+                <div className="text-center mb-1">
+                  <h3 className="text-lg sm:text-xl font-extrabold text-[#0f2537] tracking-tight leading-snug">
+                    Business Lead Conversion &amp; Sales Funnel Infographic
+                  </h3>
+                </div>
+
+                <div className="relative w-full overflow-x-auto">
+                  <svg
+                    viewBox="0 0 880 486"
+                    className="w-full h-auto min-w-[600px] max-h-[430px] select-none drop-shadow-xs"
+                    role="img"
+                    aria-label="6-Stage 3D Lead Conversion and Sales Funnel"
+                  >
+                    <defs>
+                      {/* 3D Cylindrical Horizontal Gradients (Left Specular Highlight -> Rich Core -> Right Shadow) */}
+                      {(Object.keys(STAGE_THEMES) as FunnelStageKey[]).map(k => {
+                        const th = STAGE_THEMES[k]
+                        return (
+                          <linearGradient key={k} id={`coneGrad-${k}`} x1="0%" y1="0%" x2="100%" y2="0%">
+                            <stop offset="0%" stopColor={th.gradMain} />
+                            <stop offset="10%" stopColor={th.gradLight} />
+                            <stop offset="22%" stopColor={th.gradLight} />
+                            <stop offset="30%" stopColor={th.gradMain} />
+                            <stop offset="78%" stopColor={th.gradMain} />
+                            <stop offset="84%" stopColor={th.gradShadow} />
+                            <stop offset="100%" stopColor={th.gradShadow} />
+                          </linearGradient>
+                        )
+                      })}
+
+                      {/* Top Hollow Opening Dark Rim Gradient */}
+                      <linearGradient id="coneTopRimGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#7f1d1d" />
+                        <stop offset="45%" stopColor="#991b1b" />
+                        <stop offset="100%" stopColor="#650f12" />
+                      </linearGradient>
+
+                      {/* Floating Right-Side Gray Shadow Silhouette Gradient (exact match to reference image) */}
+                      <linearGradient id="coneSideShadow" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stopColor="#dce2ea" stopOpacity="0.92" />
+                        <stop offset="100%" stopColor="#cfd7e2" stopOpacity="0.82" />
+                      </linearGradient>
+
+                      <filter id="badgeDropShadow" x="-20%" y="-20%" width="140%" height="140%">
+                        <feDropShadow dx="0" dy="2" stdDeviation="2.5" floodColor="#0f172a" floodOpacity="0.16" />
+                      </filter>
+                    </defs>
+
+                    {/* Right-Side Angled 3D Shadow Silhouette */}
+                    <path
+                      d="M 812 132 L 872 132 C 824 218, 772 296, 738 358 L 732 468 L 638 416 C 654 366, 672 324, 718 258 Z"
+                      fill="url(#coneSideShadow)"
+                    />
+
+                    {/* 3D Cone Bands (F -> A or A -> F with top hollow rim on A) */}
+                    {CONE_BANDS.map((band, idx) => {
+                      const st = stages.find(s => s.key === band.key)
+                      const th = STAGE_THEMES[band.key]
+                      const count = st?.count ?? 0
+                      const pct = st?.pctOfTotal ?? (band.key === "A" ? 100 : 0)
+                      const isSelected = selectedStageKey === band.key
+                      const isHovered = hoveredStageKey === band.key
+
+                      return (
+                        <g
+                          key={band.key}
+                          style={{ animationDelay: `${idx * 65}ms` }}
+                          className="animate-funnel-band cursor-pointer"
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Stage ${band.key}: ${th.title} (${th.crmSubtitle}) — ${count} leads, ${pct}%`}
+                          onClick={() => handleStageClick(band.key)}
+                          onMouseEnter={() => setHoveredStageKey(band.key)}
+                          onMouseLeave={() => setHoveredStageKey(null)}
+                          onKeyDown={e => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault()
+                              handleStageClick(band.key)
+                            }
+                          }}
+                        >
+                          <path
+                            d={band.path}
+                            fill={`url(#coneGrad-${band.key})`}
+                            stroke={isSelected ? "#0f172a" : "rgba(255,255,255,0.65)"}
+                            strokeWidth={isSelected ? 3 : 1.3}
+                            style={{
+                              filter: isSelected || isHovered ? "brightness(1.07)" : "none",
+                              transition: "filter 180ms ease, stroke-width 180ms ease",
+                            }}
+                          />
+
+                          {/* Dynamic Count & % Printed Cleanly Inside Each 3D Cone Tier */}
+                          <text
+                            x={band.textX}
+                            y={band.textY}
+                            textAnchor="middle"
+                            fill={th.coneTextFill}
+                            fontSize={band.key === "F" ? "13" : "15"}
+                            fontWeight="800"
+                            style={{
+                              textShadow:
+                                th.coneTextFill === "#ffffff"
+                                  ? "0 1px 3px rgba(15,23,42,0.45)"
+                                  : "0 1px 0 rgba(255,255,255,0.6)",
+                              pointerEvents: "none",
+                            }}
+                          >
+                            {loading && !funnel
+                              ? "..."
+                              : band.key === "F"
+                              ? `${count.toLocaleString("en-IN")} (${pct}%)`
+                              : `${count.toLocaleString("en-IN")} Leads · ${pct}%`}
+                          </text>
+                        </g>
+                      )
+                    })}
+
+                    {/* 3D Hollow Top Opening Rim of Cone (Above Stage A) */}
+                    <ellipse
+                      cx="575"
+                      cy="56"
+                      rx="275"
+                      ry="18"
+                      fill="url(#coneTopRimGrad)"
+                      stroke="rgba(255,255,255,0.45)"
+                      strokeWidth="1.2"
+                      className="cursor-pointer"
+                      onClick={() => handleStageClick("A")}
+                    />
+
+                    {/* Left A -> F Circular Badges + Stage Titles + Count/% Callout Pills + Horizontal Pointer Lines & Dots */}
+                    {CONE_BANDS.map((band, idx) => {
+                      const st = stages.find(s => s.key === band.key)
+                      const th = STAGE_THEMES[band.key]
+                      const count = st?.count ?? 0
+                      const pct = st?.pctOfTotal ?? (band.key === "A" ? 100 : 0)
+                      const isSelected = selectedStageKey === band.key
+                      const isHovered = hoveredStageKey === band.key
+
+                      return (
+                        <g
+                          key={`callout-${band.key}`}
+                          style={{ animationDelay: `${idx * 70 + 40}ms` }}
+                          className="animate-funnel-callout cursor-pointer"
+                          onClick={() => handleStageClick(band.key)}
+                          onMouseEnter={() => setHoveredStageKey(band.key)}
+                          onMouseLeave={() => setHoveredStageKey(null)}
+                        >
+                          {/* Horizontal Colored Pointer Line from Circle to Cone Band */}
+                          <line
+                            x1="84"
+                            y1={band.cy}
+                            x2={band.dotX}
+                            y2={band.cy}
+                            stroke={th.lineStroke}
+                            strokeWidth={isSelected || isHovered ? 3.6 : 2.6}
+                          />
+
+                          {/* Terminal Pointer Dot Inside the 3D Cone */}
+                          <circle
+                            cx={band.dotX}
+                            cy={band.cy}
+                            r={isSelected ? 7.5 : 5.5}
+                            fill="#0f2537"
+                            stroke="#ffffff"
+                            strokeWidth="2"
+                          />
+
+                          {/* Stage Title & CRM Subtitle Above the Connector Line */}
+                          <text
+                            x="100"
+                            y={band.cy - 11}
+                            fill="#0f2537"
+                            fontSize="16.5"
+                            fontWeight="800"
+                          >
+                            {th.title}
+                          </text>
+                          <text
+                            x="100"
+                            y={band.cy + 16}
+                            fill="#64748b"
+                            fontSize="11.5"
+                            fontWeight="600"
+                          >
+                            {th.crmSubtitle}
+                          </text>
+
+                          {/* Clickable Dynamic Count & % Pill on the Callout Line */}
+                          <g transform={`translate(242, ${band.cy - 28})`}>
+                            <rect
+                              x="0"
+                              y="0"
+                              rx="11"
+                              ry="11"
+                              width="122"
+                              height="22"
+                              fill={isSelected ? th.badgeBg : "#ffffff"}
+                              stroke={th.lineStroke}
+                              strokeWidth="1.6"
+                              filter="url(#badgeDropShadow)"
+                            />
+                            <text
+                              x="61"
+                              y="15"
+                              textAnchor="middle"
+                              fill={isSelected ? (band.key === "C" ? "#0f172a" : "#ffffff") : "#0f172a"}
+                              fontSize="11.5"
+                              fontWeight="800"
+                            >
+                              {loading && !funnel ? "..." : `${count.toLocaleString("en-IN")} (${pct}%)`}
+                            </text>
+                          </g>
+
+                          {/* Left Colored Circular Letter Badge (A, B, C, D, E, F) */}
+                          <circle
+                            cx="54"
+                            cy={band.cy}
+                            r={isSelected || isHovered ? 30 : 28}
+                            fill={th.badgeBg}
+                            stroke={isSelected ? "#0f172a" : "#ffffff"}
+                            strokeWidth={isSelected ? 3 : 2}
+                            filter="url(#badgeDropShadow)"
+                          />
+                          <text
+                            x="54"
+                            y={band.cy + 9}
+                            textAnchor="middle"
+                            fill={band.key === "C" ? "#ffffff" : "#ffffff"}
+                            fontSize="25"
+                            fontWeight="900"
+                            style={{ textShadow: "0 1px 2px rgba(0,0,0,0.22)" }}
+                          >
+                            {band.key}
+                          </text>
+                        </g>
+                      )
+                    })}
+                  </svg>
+                </div>
+
+                {/* Interactive Stage Selector Pills (Fast Mobile & Desktop Click Strip) */}
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                  {stages.map(st => {
+                    const th = STAGE_THEMES[st.key]
+                    const active = selectedStageKey === st.key
+                    return (
+                      <button
+                        key={st.key}
+                        type="button"
+                        onClick={() => handleStageClick(st.key)}
+                        className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                          active
+                            ? "bg-slate-900 text-white border-slate-900 shadow-sm scale-[1.03]"
+                            : `${th.pillBg} ${th.pillText} ${th.pillBorder}`
+                        }`}
+                      >
+                        <span
+                          className="w-4 h-4 rounded-full text-[10px] font-black text-white flex items-center justify-center"
+                          style={{ backgroundColor: th.badgeBg }}
+                        >
+                          {st.key}
+                        </span>
+                        <span>{st.title}:</span>
+                        <span className="tabular-nums font-extrabold">
+                          <SmoothCounter value={st.count} />
+                        </span>
+                        <span className="opacity-80">({st.pctOfTotal}%)</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* ================================================================= */}
+              {/* RIGHT: SOURCE-WISE SUB-FUNNEL PANEL (ON CLICK OF ANY STAGE)       */}
+              {/* ================================================================= */}
+              {selectedStage && (
+                <div
+                  key={selectedStage.key}
+                  className="xl:col-span-5 rounded-2xl border border-slate-200 bg-white shadow-md overflow-hidden animate-subfunnel-in"
+                >
+                  {/* Sub-Funnel Header */}
+                  <div
+                    className="p-4 text-white flex items-start justify-between gap-3"
+                    style={{
+                      background: `linear-gradient(135deg, ${STAGE_THEMES[selectedStage.key].gradMain}, ${STAGE_THEMES[selectedStage.key].gradShadow})`,
+                    }}
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-md bg-white/20 backdrop-blur-xs text-[11px] font-black uppercase tracking-wider">
+                          Stage {selectedStage.key} · Source-Wise Sub-Funnel
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-black/20 text-[11px] font-bold">
+                          {selectedStage.pctOfTotal}% of Total Leads
+                        </span>
+                      </div>
+                      <h4 className="text-base sm:text-lg font-black leading-tight">
+                        {selectedStage.title} — {selectedStage.crmSubtitle}
+                      </h4>
+                      <p className="text-xs text-white/90 leading-snug">{selectedStage.description}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStageKey(null)}
+                      className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer flex-shrink-0"
+                      title="Close Sub-Funnel"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Sub-Funnel Summary Strip + View All Button */}
+                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-slate-700">
+                      <Layers className="h-3.5 w-3.5 text-indigo-600" />
+                      <span>
+                        Total in Stage {selectedStage.key}:{" "}
+                        <strong className="text-slate-900 font-extrabold">
+                          {selectedStage.count.toLocaleString("en-IN")} Leads
+                        </strong>{" "}
+                        across <strong>{selectedStage.sources.length}</strong> sources
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={selectedStage.count === 0}
+                      onClick={() => openLeadsPopup(selectedStage.key, "ALL")}
+                      className="h-7 px-2.5 text-xs font-bold border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5 mr-1" /> View All {selectedStage.count.toLocaleString("en-IN")} Leads
+                    </Button>
+                  </div>
+
+                  {/* Tapered Source-Wise Sub-Funnel Bars */}
+                  <div className="p-4 max-h-[370px] overflow-y-auto space-y-2.5 journey-scroll">
+                    {selectedStage.sources.length === 0 ? (
+                      <div className="text-center py-10 text-slate-400 text-xs font-semibold">
+                        No leads in Stage {selectedStage.key} ({selectedStage.title}) for the active filter.
+                      </div>
+                    ) : (
+                      selectedStage.sources.map((srcItem, idx) => {
+                        const maxCount = selectedStage.sources[0]?.count || 1
+                        const widthPct = Math.max(18, Math.round((srcItem.count / maxCount) * 100))
+                        const th = STAGE_THEMES[selectedStage.key]
+
+                        return (
+                          <div
+                            key={srcItem.source}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => openLeadsPopup(selectedStage.key, srcItem.source)}
+                            onKeyDown={e => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault()
+                                openLeadsPopup(selectedStage.key, srcItem.source)
+                              }
+                            }}
+                            style={{ animationDelay: `${idx * 35}ms` }}
+                            className="group rounded-xl border border-slate-200/90 hover:border-indigo-400 bg-white hover:bg-indigo-50/25 p-2.5 shadow-2xs hover:shadow-sm transition-all cursor-pointer animate-subfunnel-bar"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="w-5 h-5 rounded-md bg-slate-100 group-hover:bg-indigo-100 text-slate-700 group-hover:text-indigo-800 text-[10px] font-extrabold flex items-center justify-center flex-shrink-0">
+                                  {idx + 1}
+                                </span>
+                                <Database className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
+                                <span className="font-bold text-slate-900 truncate" title={srcItem.source}>
+                                  {srcItem.source}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5 flex-shrink-0">
+                                <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-extrabold tabular-nums">
+                                  {srcItem.count.toLocaleString("en-IN")}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold border tabular-nums ${th.pillBg} ${th.pillText} ${th.pillBorder}`}
+                                >
+                                  {srcItem.pctOfStage}%
+                                </span>
+                                <ArrowRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-indigo-600 group-hover:translate-x-0.5 transition-transform" />
+                              </div>
+                            </div>
+
+                            {/* Tapered Sub-Funnel Visual Bar */}
+                            <div className="w-full h-5 rounded-lg bg-slate-100 overflow-hidden p-0.5 flex items-center">
+                              <div
+                                className="h-full rounded-md transition-all duration-500 flex items-center justify-end pr-2"
+                                style={{
+                                  width: `${widthPct}%`,
+                                  background: `linear-gradient(90deg, ${th.barFrom}, ${th.barTo})`,
+                                  clipPath: "polygon(0 0, 100% 8%, 98.5% 92%, 0 100%)",
+                                }}
+                              >
+                                <span className="text-[10px] font-bold text-white drop-shadow-xs whitespace-nowrap">
+                                  {srcItem.pctOfSourceTotal}% of {srcItem.totalFromSource.toLocaleString("en-IN")} source leads
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+
+                  <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+                    <span>Click any source bar above to open its Lead Details Popup</span>
+                    <span className="font-bold text-indigo-600">Interactive Drill-Down</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ===================================================================== */}
+      {/* SMALL POPUP MODAL: SOURCE + STAGE DRILL-DOWN LEADS WITH KEY FIELDS    */}
+      {/* ===================================================================== */}
+      {popupState?.open && (
+        <Dialog
+          open
+          onOpenChange={open => {
+            if (!open) setPopupState(null)
+          }}
+        >
+          <DialogContent
+            showCloseButton={false}
+            className="w-[95vw] max-w-4xl sm:max-w-4xl max-h-[86vh] flex flex-col p-0 rounded-2xl shadow-2xl border border-slate-700 bg-white overflow-hidden"
+          >
+            {/* Compact Dark/Stage Gradient Header */}
+            <div
+              className="flex-shrink-0 text-white p-4 border-b border-white/15"
+              style={{
+                background: `linear-gradient(135deg, #130b2e 0%, #231649 60%, ${popupTheme.gradShadow} 100%)`,
+              }}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge
+                      className="text-white border-white/30 text-xs font-black px-2.5 py-0.5"
+                      style={{ backgroundColor: popupTheme.badgeBg }}
+                    >
+                      Stage {popupState.stageKey} · {popupTheme.title} ({popupTheme.crmSubtitle})
+                    </Badge>
+                    <Badge className="bg-white/15 text-white border border-white/25 text-xs font-bold px-2.5 py-0.5 flex items-center gap-1">
+                      <Database className="h-3 w-3 text-amber-300" />
+                      Source: {popupState.source === "ALL" ? "All Sources" : popupState.source}
+                    </Badge>
+                    <Badge className="bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 text-xs font-extrabold px-2.5 py-0.5">
+                      {effectivePopupTotal.toLocaleString("en-IN")} Matching Leads
+                    </Badge>
+                  </div>
+                  <DialogTitle className="text-base sm:text-lg font-black text-white truncate">
+                    {popupState.source === "ALL"
+                      ? `All ${popupTheme.title} Leads (${filterSummaryLabel})`
+                      : `${popupState.source} — ${popupTheme.title} Leads`}
+                  </DialogTitle>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setPopupState(null)}
+                  className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  aria-label="Close popup"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Quick Filter Inside Popup */}
+              <div className="mt-3 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="h-3.5 w-3.5 text-slate-300 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Input
+                    value={popupSearch}
+                    onChange={e => setPopupSearch(e.target.value)}
+                    placeholder="Filter current page by Name, Mobile, Lead ID, Agent..."
+                    className="h-8 pl-8 text-xs bg-white/10 border-white/20 text-white placeholder:text-slate-300 focus-visible:ring-indigo-400"
+                  />
+                </div>
+                <span className="text-[11px] text-slate-200 font-medium">
+                  Page <strong>{popupPage}</strong> of <strong>{effectivePopupTotalPages}</strong> ({effectivePopupTotal.toLocaleString("en-IN")} total)
+                </span>
+              </div>
+            </div>
+
+            {/* Scrollable Compact Lead List */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-slate-50/80 journey-scroll">
+              {effectivePopupLoading ? (
+                <div className="flex items-center justify-center py-14 gap-2.5 text-slate-600">
+                  <RefreshCcw className="h-5 w-5 animate-spin text-indigo-600" />
+                  <span className="text-xs font-bold uppercase tracking-wider">Loading matching stage leads...</span>
+                </div>
+              ) : filteredPopupLeads.length === 0 ? (
+                <div className="text-center py-12 text-xs font-semibold text-slate-500">
+                  No leads found matching your filter on this page.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-2xs">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="bg-[#231649] text-white font-bold">
+                        <th className="px-3 py-2.5 whitespace-nowrap">Lead ID</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Client &amp; Contact</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Company</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Source</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Buffer Arrival</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Assigned / Sales Person</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap text-right">Quick View</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredPopupLeads.map(lead => (
+                        <tr key={lead.leadId} className="hover:bg-indigo-50/40 transition-colors">
+                          <td className="px-3 py-2 font-mono text-[11px] text-slate-700 max-w-[130px] truncate" title={lead.leadId}>
+                            {lead.leadId}
+                          </td>
+                          <td className="px-3 py-2 min-w-[165px]">
+                            <p className="font-bold text-slate-900 truncate max-w-[180px]">{lead.clientName || "—"}</p>
+                            <div className="flex items-center gap-1 text-[11px] text-slate-600">
+                              <Phone className="h-2.5 w-2.5 text-slate-400" />
+                              <span>{lead.mobile || "—"}</span>
+                            </div>
+                            {lead.email && (
+                              <div className="flex items-center gap-1 text-[10px] text-slate-400 truncate max-w-[180px]">
+                                <Mail className="h-2.5 w-2.5" />
+                                <span className="truncate">{lead.email}</span>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {lead.company ? (
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${getCompanyPill(lead.company)}`}>
+                                {lead.company}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="px-3 py-2 max-w-[140px] truncate text-slate-700 font-medium" title={lead.verifiedSource || lead.dataSource || lead.leadSource}>
+                            {lead.verifiedSource || lead.dataSource || lead.leadSource || "—"}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap text-slate-600">
+                            {formatPopupDate(lead.bufferArrival)}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <div className="flex items-center gap-1 font-semibold text-slate-800">
+                              <User className="h-3 w-3 text-indigo-500" />
+                              <span>{lead.salesPerson || lead.assignedTo || "—"}</span>
+                            </div>
+                            {lead.salesPerson && lead.assignedTo && lead.salesPerson !== lead.assignedTo && (
+                              <span className="text-[10px] text-slate-400 block pl-4">Queue: {lead.assignedTo}</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200 text-[11px] font-semibold">
+                              {lead.finalStatus || lead.leadStatus || "New"}
+                            </span>
+                            {lead.conversionAmount && lead.conversionAmount > 0 ? (
+                              <span className="block text-[11px] font-extrabold text-emerald-700 mt-0.5">
+                                ₹{lead.conversionAmount.toLocaleString("en-IN")}
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onSelectEnquiry(lead)}
+                                className="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                title="View Incoming Enquiry"
+                              >
+                                <FileText className="h-3 w-3 text-emerald-600" /> Enquiry
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSelectJourney(lead)}
+                                className="px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                title="View Full Lead Journey"
+                              >
+                                <Eye className="h-3 w-3" /> Journey
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Popup Pagination Footer */}
+            <div className="flex-shrink-0 px-4 py-2.5 bg-white border-t border-slate-200 flex items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500 font-medium">
+                Showing <strong>{filteredPopupLeads.length}</strong> records on page {popupPage}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={effectivePopupLoading || popupPage <= 1}
+                  onClick={() => handlePopupPageChange(Math.max(1, popupPage - 1))}
+                  className="h-7 px-2.5 text-xs font-semibold"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 mr-0.5" /> Prev
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={effectivePopupLoading || popupPage >= effectivePopupTotalPages}
+                  onClick={() => handlePopupPageChange(Math.min(effectivePopupTotalPages, popupPage + 1))}
+                  className="h-7 px-2.5 text-xs font-semibold"
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5 ml-0.5" />
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
+  )
+}

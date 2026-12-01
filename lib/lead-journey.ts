@@ -1196,3 +1196,399 @@ export async function fetchTodayLeadJourneys(pool: any) {
   const { results } = await fetchLeadsByDateRange(pool, { preset: 'today', page: 1, limit: 50 })
   return results
 }
+
+export type FunnelStageKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F'
+
+export interface FunnelSourceItem {
+  source: string
+  count: number
+  pctOfStage: number
+  pctOfSourceTotal: number
+  totalFromSource: number
+}
+
+export interface FunnelStageSummary {
+  key: FunnelStageKey
+  title: string
+  crmSubtitle: string
+  description: string
+  count: number
+  pctOfTotal: number
+  pctOfPrev: number
+  sources: FunnelSourceItem[]
+}
+
+export interface LeadFunnelSummary {
+  totalLeads: number
+  conversionRatePct: number
+  stages: FunnelStageSummary[]
+}
+
+interface ClassifiedFunnelLead {
+  leadId: string
+  source: string
+  sortDt: number
+  stages: Record<FunnelStageKey, boolean>
+}
+
+interface CachedFunnelDataset {
+  expiresAt: number
+  leads: ClassifiedFunnelLead[]
+  summary: LeadFunnelSummary
+}
+
+const FUNNEL_CACHE_TTL_MS = 60_000
+const FUNNEL_CACHE_MAX = 20
+const funnelDatasetCache = new Map<string, CachedFunnelDataset>()
+
+export const FUNNEL_STAGE_META: Array<{
+  key: FunnelStageKey
+  title: string
+  crmSubtitle: string
+  description: string
+}> = [
+  {
+    key: 'A',
+    title: 'Awareness',
+    crmSubtitle: 'Total Leads Arrived',
+    description: 'All incoming enquiries captured in Master Buffer for the selected filter',
+  },
+  {
+    key: 'B',
+    title: 'Interest',
+    crmSubtitle: 'Valid & Routed',
+    description: 'Actionable enquiries passing buffer & AI voice qualification (excludes Deleted / Non-Qualified)',
+  },
+  {
+    key: 'C',
+    title: 'Consideration',
+    crmSubtitle: 'Sales Assigned',
+    description: 'Qualified leads assigned to a Sales Queue or Sales Executive',
+  },
+  {
+    key: 'D',
+    title: 'Intent',
+    crmSubtitle: 'Contacted & Dialed',
+    description: 'Assigned leads with at least one sales outreach call or follow-up attempt',
+  },
+  {
+    key: 'E',
+    title: 'Evaluation',
+    crmSubtitle: 'Pitch & Follow-up',
+    description: 'Connected prospects engaged in Sales Pitch, Meeting, Consultation, or Negotiation',
+  },
+  {
+    key: 'F',
+    title: 'Purchase',
+    crmSubtitle: 'Converted / Won',
+    description: 'Closed-won leads with confirmed conversion, booking, or order value',
+  },
+]
+
+function roundPct1(numerator: number, denominator: number): number {
+  if (!denominator || numerator <= 0) return 0
+  const raw = (numerator / denominator) * 100
+  if (raw > 0 && raw < 0.1) return 0.1
+  return Math.round(raw * 10) / 10
+}
+
+function buildFunnelCacheKey(options: DateFilterOptions): string {
+  const preset = options.preset || 'today'
+  const s = (options.startDate || '').trim()
+  const e = (options.endDate || '').trim()
+  const c = normalizeCompanyFilter(options.company)
+  const rawDs = (options.datasource || '').trim()
+  const ds = !rawDs || rawDs.toUpperCase() === 'ALL' ? 'ALL' : rawDs
+  return `${preset}|${s}|${e}|${c}|${ds}`
+}
+
+async function loadClassifiedFunnelDataset(
+  pool: any,
+  options: DateFilterOptions = {}
+): Promise<CachedFunnelDataset> {
+  const cacheKey = buildFunnelCacheKey(options)
+  const now = Date.now()
+  const hit = funnelDatasetCache.get(cacheKey)
+  if (hit && hit.expiresAt > now) {
+    return hit
+  }
+
+  const companyCode = normalizeCompanyFilter(options.company)
+  const rawDs = (options.datasource || '').trim()
+  const datasourceFilter = !rawDs || rawDs.toUpperCase() === 'ALL' ? 'ALL' : rawDs
+
+  const { whereSql, params } = buildDateWhereClause(options)
+  const companyWhereSql = companyCode !== 'ALL' ? ` AND (${COMPANY_SQL_EXPR}) = ?` : ''
+  const dsWhereSql = datasourceFilter !== 'ALL' ? ` AND (${DATASOURCE_SQL_EXPR}) = ?` : ''
+  const queryParams = [
+    ...params,
+    ...(companyCode !== 'ALL' ? [companyCode] : []),
+    ...(datasourceFilter !== 'ALL' ? [datasourceFilter] : []),
+  ]
+
+  const [baseRows]: any = await pool.query(
+    `SELECT
+       mb.lead_id,
+       MAX(mb.Timestamp) AS sort_ts,
+       COALESCE(NULLIF(TRIM(MAX(mb.Verified_Source)), ''), NULLIF(TRIM(MAX(mb.Data_Source)), ''), 'Direct / Other') AS src,
+       MAX(CASE WHEN COALESCE(TRIM(sbn.Assign_To_MR_Main), '') != '' THEN 1 ELSE 0 END) AS has_assign,
+       MAX(CASE WHEN LOWER(COALESCE(sbn.Assign_To_MR_Main, '')) REGEXP 'data[[:space:]]*backup.*delete|deleted' THEN 1 ELSE 0 END) AS is_deleted,
+       MAX(CASE WHEN LOWER(TRIM(COALESCE(sbn.Assign_To_MR_Main, ''))) = 'kserve' THEN 1 ELSE 0 END) AS is_kserve_only,
+       MAX(CASE WHEN COALESCE(TRIM(sbn.Enquiry_Status_Last), '') != '' THEN 1 ELSE 0 END) AS has_sbn_status,
+       MAX(CASE WHEN LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'meet|pitch|negoti|follow|interest|hot|warm|consult|visit|quote|propos|call back|callback|transfer|convert|order|book|won' THEN 1 ELSE 0 END) AS has_sbn_engaged,
+       MAX(CASE
+         WHEN COALESCE(sbn.Converted_Amount, 0) > 0
+           OR COALESCE(TRIM(sbn.Converted_Date), '') != ''
+           OR LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'convert|order|book|won|paid|enrolled|admission'
+         THEN 1 ELSE 0 END) AS is_sbn_conv
+      FROM master_buffer mb
+      LEFT JOIN staging_buffer_new sbn ON sbn.Lead_id = mb.lead_id
+     WHERE ${whereSql}${companyWhereSql}${dsWhereSql}
+     GROUP BY mb.lead_id`,
+    queryParams
+  )
+
+  const rows: any[] = baseRows || []
+  const allIds = rows.map(r => String(r.lead_id).trim()).filter(Boolean)
+  const kserveIds = rows
+    .filter(r => Number(r.is_kserve_only) === 1 && Number(r.is_deleted) === 0)
+    .map(r => String(r.lead_id).trim())
+    .filter(Boolean)
+
+  const fmsCallSet = new Set<string>()
+  const fmsEngagedSet = new Set<string>()
+  const fmsConvSet = new Set<string>()
+  const faCallSet = new Set<string>()
+  const kserveNonQualSet = new Set<string>()
+
+  if (allIds.length > 0) {
+    const chunks: string[][] = []
+    for (let i = 0; i < allIds.length; i += 1500) {
+      chunks.push(allIds.slice(i, i + 1500))
+    }
+
+    const kserveChunks: string[][] = []
+    for (let i = 0; i < kserveIds.length; i += 1500) {
+      kserveChunks.push(kserveIds.slice(i, i + 1500))
+    }
+
+    const [fmsChunkResults, faChunkResults, avrChunkResults] = await Promise.all([
+      Promise.all(
+        chunks.map(chunk =>
+          pool
+            .query(
+              `SELECT
+                 lead_id,
+                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'meet|pitch|negoti|follow|interest|hot|warm|consult|visit|quote|propos|call back|callback|transfer|convert|order|book|won' THEN 1 ELSE 0 END) AS has_engaged,
+                 MAX(CASE
+                   WHEN COALESCE(Conversion_Amount, 0) > 0
+                     OR LOWER(COALESCE(Full_Disposition, '')) REGEXP 'convert|order|book|won|paid'
+                     OR LOWER(COALESCE(Lead_Conversion, '')) REGEXP 'convert|yes|won|order'
+                     OR LOWER(COALESCE(Order_Sales_Saved_Staus, '')) REGEXP 'convert|order|saved|won'
+                   THEN 1 ELSE 0 END) AS is_conv
+                FROM lead_fms
+               WHERE lead_id IN (?)
+               GROUP BY lead_id`,
+              [chunk]
+            )
+            .catch(() => [[]])
+        )
+      ),
+      Promise.all(
+        chunks.map(chunk =>
+          pool
+            .query(`SELECT DISTINCT lead_id FROM followup_activity WHERE lead_id IN (?)`, [chunk])
+            .catch(() => [[]])
+        )
+      ),
+      Promise.all(
+        kserveChunks.map(chunk =>
+          pool
+            .query(
+              `SELECT
+                 initial_id,
+                 MAX(CASE WHEN LOWER(COALESCE(calculated_qualification_status, '')) REGEXP 'non-?qualified|not qualified|disqualif|rejected' THEN 1 ELSE 0 END) AS is_nq
+                FROM ai_voice_leads_received
+               WHERE initial_id IN (?)
+               GROUP BY initial_id`,
+              [chunk]
+            )
+            .catch(() => [[]])
+        )
+      ),
+    ])
+
+    for (const res of fmsChunkResults) {
+      for (const r of (res as any)[0] || []) {
+        const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+        if (!baseId) continue
+        fmsCallSet.add(baseId)
+        if (Number(r.has_engaged) === 1) fmsEngagedSet.add(baseId)
+        if (Number(r.is_conv) === 1) fmsConvSet.add(baseId)
+      }
+    }
+
+    for (const res of faChunkResults) {
+      for (const r of (res as any)[0] || []) {
+        const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+        if (baseId) faCallSet.add(baseId)
+      }
+    }
+
+    for (const res of avrChunkResults) {
+      for (const r of (res as any)[0] || []) {
+        const initId = String(r.initial_id || '').trim()
+        if (initId && Number(r.is_nq) === 1) kserveNonQualSet.add(initId)
+      }
+    }
+  }
+
+  const classified: ClassifiedFunnelLead[] = []
+  const sourceTotals = new Map<string, number>()
+  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 }
+  const stageSourceCounts: Record<FunnelStageKey, Map<string, number>> = {
+    A: new Map(),
+    B: new Map(),
+    C: new Map(),
+    D: new Map(),
+    E: new Map(),
+    F: new Map(),
+  }
+
+  for (const r of rows) {
+    const leadId = String(r.lead_id || '').trim()
+    if (!leadId) continue
+    const source = safeStr(r.src).trim() || 'Direct / Other'
+    const sortDt = r.sort_ts ? new Date(r.sort_ts).getTime() || 0 : 0
+
+    const hasAssign = Number(r.has_assign) === 1
+    const isDeleted = Number(r.is_deleted) === 1
+    const isKserveOnly = Number(r.is_kserve_only) === 1
+    const isKserveNq = isKserveOnly && kserveNonQualSet.has(leadId)
+    const hasCall = Number(r.has_sbn_status) === 1 || fmsCallSet.has(leadId) || faCallSet.has(leadId)
+    const hasEngaged = Number(r.has_sbn_engaged) === 1 || fmsEngagedSet.has(leadId)
+    const isConv = Number(r.is_sbn_conv) === 1 || fmsConvSet.has(leadId)
+
+    // Strict nested funnel hierarchy (A >= B >= C >= D >= E >= F)
+    const inF = isConv
+    const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEngaged)
+    const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasCall)
+    const inC = inD || (!isDeleted && !isKserveNq && hasAssign && !isKserveOnly)
+    const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
+    const inA = true
+
+    const flags: Record<FunnelStageKey, boolean> = {
+      A: inA,
+      B: inB,
+      C: inC,
+      D: inD,
+      E: inE,
+      F: inF,
+    }
+
+    classified.push({ leadId, source, sortDt, stages: flags })
+    sourceTotals.set(source, (sourceTotals.get(source) || 0) + 1)
+
+    for (const k of ['A', 'B', 'C', 'D', 'E', 'F'] as FunnelStageKey[]) {
+      if (flags[k]) {
+        stageCounts[k] += 1
+        const sm = stageSourceCounts[k]
+        sm.set(source, (sm.get(source) || 0) + 1)
+      }
+    }
+  }
+
+  classified.sort((a, b) => b.sortDt - a.sortDt)
+
+  const totalLeads = stageCounts.A
+  const stages: FunnelStageSummary[] = FUNNEL_STAGE_META.map((meta, idx) => {
+    const count = stageCounts[meta.key]
+    const prevKey = idx > 0 ? FUNNEL_STAGE_META[idx - 1].key : meta.key
+    const prevCount = idx > 0 ? stageCounts[prevKey] : totalLeads
+    const sm = stageSourceCounts[meta.key]
+    const sources: FunnelSourceItem[] = Array.from(sm.entries())
+      .map(([source, sCount]) => {
+        const srcTotal = sourceTotals.get(source) || sCount
+        return {
+          source,
+          count: sCount,
+          pctOfStage: roundPct1(sCount, count),
+          pctOfSourceTotal: roundPct1(sCount, srcTotal),
+          totalFromSource: srcTotal,
+        }
+      })
+      .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source))
+
+    return {
+      key: meta.key,
+      title: meta.title,
+      crmSubtitle: meta.crmSubtitle,
+      description: meta.description,
+      count,
+      pctOfTotal: meta.key === 'A' ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, totalLeads),
+      pctOfPrev: idx === 0 ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, prevCount),
+      sources,
+    }
+  })
+
+  const summary: LeadFunnelSummary = {
+    totalLeads,
+    conversionRatePct: roundPct1(stageCounts.F, totalLeads),
+    stages,
+  }
+
+  if (funnelDatasetCache.size >= FUNNEL_CACHE_MAX) {
+    const oldestKey = funnelDatasetCache.keys().next().value
+    if (oldestKey) funnelDatasetCache.delete(oldestKey)
+  }
+  const entry: CachedFunnelDataset = {
+    expiresAt: now + FUNNEL_CACHE_TTL_MS,
+    leads: classified,
+    summary,
+  }
+  funnelDatasetCache.set(cacheKey, entry)
+  return entry
+}
+
+export async function fetchLeadFunnelSummary(
+  pool: any,
+  options: DateFilterOptions = {}
+): Promise<LeadFunnelSummary> {
+  const ds = await loadClassifiedFunnelDataset(pool, options)
+  return ds.summary
+}
+
+export async function fetchFunnelStageLeads(
+  pool: any,
+  options: DateFilterOptions & { stage: FunnelStageKey; source?: string }
+) {
+  const page = Math.max(1, Number(options.page) || 1)
+  const limit = Math.min(100, Math.max(10, Number(options.limit) || 25))
+  const offset = (page - 1) * limit
+  const stageKey = (['A', 'B', 'C', 'D', 'E', 'F'].includes(options.stage) ? options.stage : 'A') as FunnelStageKey
+  const sourceFilter = (options.source || '').trim()
+  const filterBySource = Boolean(sourceFilter && sourceFilter.toUpperCase() !== 'ALL')
+
+  const ds = await loadClassifiedFunnelDataset(pool, options)
+  const matching = ds.leads.filter(item => {
+    if (!item.stages[stageKey]) return false
+    if (filterBySource && item.source !== sourceFilter) return false
+    return true
+  })
+
+  const totalCount = matching.length
+  const pageIds = matching.slice(offset, offset + limit).map(m => m.leadId)
+  const rawResults = pageIds.length > 0 ? await fetchBulkLeadJourneys(pool, pageIds) : []
+  const byId = new Map(rawResults.map((r: any) => [r.leadId, r]))
+  const orderedResults = pageIds.map(id => byId.get(id)).filter(Boolean)
+
+  return {
+    results: orderedResults,
+    totalCount,
+    page,
+    limit,
+    totalPages: Math.ceil(totalCount / limit) || 1,
+    stage: stageKey,
+    source: filterBySource ? sourceFilter : 'ALL',
+  }
+}

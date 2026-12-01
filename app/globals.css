@@ -255,3 +255,79 @@
 .journey-scroll::-webkit-scrollbar-thumb:hover {
   background: #64748b;
 }
+
+/* ============================================================
+   3D Conversion & Sales Funnel Infographic — Animations
+   ============================================================ */
+
+@keyframes funnelBandDropIn {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes funnelCalloutSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes subFunnelRevealIn {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes subFunnelBarGrow {
+  from {
+    opacity: 0;
+    transform: scaleX(0.18);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.animate-funnel-band {
+  transform-box: fill-box;
+  transform-origin: center top;
+  animation: funnelBandDropIn 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-funnel-callout {
+  animation: funnelCalloutSlideIn 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-subfunnel-in {
+  animation: subFunnelRevealIn 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-subfunnel-bar {
+  transform-origin: left center;
+  animation: subFunnelBarGrow 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-funnel-band,
+  .animate-funnel-callout,
+  .animate-subfunnel-in,
+  .animate-subfunnel-bar {
+    animation: none !important;
+  }
+}
