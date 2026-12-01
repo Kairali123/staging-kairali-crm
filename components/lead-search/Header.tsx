@@ -19,7 +19,7 @@ export function Header({ activeFilter, onFilterChange }: HeaderProps) {
             <Search className="h-6 w-6 text-white" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-white">Lead Search Dashboard</h1>
+            <h1 className="text-2xl font-bold text-white">Lead Lifecycle &amp; Journey Dashboard</h1>
             <p className="text-blue-100 text-sm">Search and access lead details effortlessly</p>
           </div>
         </div>

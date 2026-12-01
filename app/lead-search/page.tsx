@@ -116,6 +116,7 @@ interface LeadJourney {
   finalStatus: string
   leadStatus?: "Converted" | "Cold" | "Followup" | "New"
   latestDisposition?: string
+  latestRemarks?: string
   tatMinutes?: number | null
   tatLabel?: string
   tatStage?: "1st Call" | "Assigned" | "Waiting" | ""
@@ -2745,7 +2746,7 @@ export default function LeadSearchPage() {
         <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-3">
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-2xl font-bold text-slate-800 tracking-tight">Lead Search Dashboard</h1>
+              <h1 className="text-2xl font-bold text-slate-800 tracking-tight">Lead Lifecycle &amp; Journey Dashboard</h1>
               {companyFilter !== "ALL" && (
                 <Badge variant="outline" className={`text-xs font-bold px-2.5 py-0.5 ${getCompanyBadgeStyle(companyFilter)}`}>
                   <Building2 className="h-3 w-3 mr-1" /> {companyFilter}
@@ -2998,6 +2999,45 @@ export default function LeadSearchPage() {
               </div>
             </CardContent>
           </Card>
+        )}
+
+        {/* Instant Quick Search & Filter Loader Banner */}
+        {(isSearching || isLoadingDate) && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="relative overflow-hidden rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 via-indigo-50/80 to-white px-4 py-3 shadow-xs animate-in fade-in duration-150"
+          >
+            <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-600 via-indigo-500 to-purple-600 animate-pulse" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="h-7 w-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs">
+                  <RefreshCcw className="h-4 w-4 animate-spin" />
+                </div>
+                <div>
+                  <p className="text-xs sm:text-sm font-extrabold text-slate-900">
+                    {isSearching
+                      ? `Searching Lead Lifecycle${searchQuery.trim() ? ` for "${searchQuery.trim()}"` : ""}...`
+                      : `Loading ${getPresetDisplayName(datePreset)} Lifecycle Data...`}
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    Fetching live status across Master Buffer, KServe AI Voice &amp; Sales FMS
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-bold text-blue-700 bg-blue-100/80 border border-blue-200 px-2.5 py-0.5 rounded-full animate-pulse">
+                Syncing Live...
+              </span>
+            </div>
+
+            {isSearching && results.length === 0 && (
+              <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="h-9 rounded-lg bg-slate-200/70 animate-pulse" />
+                <div className="h-9 rounded-lg bg-slate-200/70 animate-pulse" />
+                <div className="h-9 rounded-lg bg-slate-200/70 animate-pulse" />
+              </div>
+            )}
+          </div>
         )}
 
         {/* Compact Animated Header KPI Waterfall Strip (1st Unassigned -> Assigned -> Untouched [KServe + Sales Team] + Contacted [Converted + Cold + Under Follow-up]) */}

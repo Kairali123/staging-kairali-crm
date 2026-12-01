@@ -62,6 +62,18 @@ export interface ColdExitStageBreakdown {
   fromEPct: number
 }
 
+export interface ConsiderationSplitBreakdown {
+  total: number
+  intentCount: number
+  intentSharePct: number
+  evalCount: number
+  evalSharePct: number
+  purchaseCount: number
+  purchaseSharePct: number
+  salesColdCount: number
+  salesColdSharePct: number
+}
+
 export interface LeadFunnelSummary {
   totalLeads: number
   conversionRatePct: number
@@ -73,6 +85,7 @@ export interface LeadFunnelSummary {
     salesColdDeadPct?: number
     stageExits?: ColdExitStageBreakdown
   }
+  considerationBreakdown?: ConsiderationSplitBreakdown
   stages: FunnelStageSummary[]
 }
 
@@ -108,6 +121,7 @@ export interface FunnelPopupLead {
   finalStatus: string
   leadStatus?: "Converted" | "Cold" | "Followup" | "New"
   latestDisposition?: string
+  latestRemarks?: string
   tatMinutes?: number | null
   tatLabel?: string
   tatStage?: "1st Call" | "Assigned" | "Waiting" | ""
@@ -174,7 +188,7 @@ const STAGE_THEMES: Record<FunnelStageKey, StageVisualTheme> = {
   C: {
     key: "C",
     title: "Consideration",
-    crmSubtitle: "Sales Assigned",
+    crmSubtitle: "Sales Contacted (100% Split)",
     badgeBg: "#facc15",
     lineStroke: "#eab308",
     gradLight: "#fef08a",
@@ -360,11 +374,6 @@ export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<Funne
   const hasEval = /meeting|followup|follow-up|negoti|doctor\s*consult/.test(allDisps)
 
   const inF = isConv
-  const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEval)
-  const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasIntent)
-  const inC = inD || (!isDeleted && !isKserveNq && hasAssign && !isKserveOnly)
-  const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
-  const inA = true
 
   const kQual = (lead.kserveStatus || "").trim().toLowerCase()
   const kDone = isKserveOnly && Boolean(kQual && kQual !== "pending" && kQual !== "direct route")
@@ -375,6 +384,15 @@ export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<Funne
       latestDisp
     )
   const inX = hasAssign && !isDeleted && !inF && (hasHumanCall || kDone) && (isColdDisp || isKserveNq)
+  const isKserveOnlyNq = inX && isKserveNq && !hasHumanCall
+  const isSalesCold = inX && !isKserveOnlyNq
+
+  // Consideration (C) === Intent (D) + Evaluation (E) + Purchase (F) + Sales Cold (100%)
+  const inE = !inF && !inX && !isDeleted && hasAssign && hasHumanCall && hasEval
+  const inD = !inF && !inX && !inE && !isDeleted && hasAssign && hasHumanCall
+  const inC = inD || inE || inF || isSalesCold
+  const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
+  const inA = true
 
   return { A: inA, B: inB, C: inC, D: inD, E: inE, F: inF, X: inX }
 }
@@ -405,13 +423,25 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
     if (flags.X) {
       const isKserveOnly = (lead.assignedTo || "").trim().toLowerCase() === "kserve"
       const hasHuman = (lead.totalFollowups || 0) > 0
-      if (isKserveOnly && !hasHuman) kserveNotQualified += 1
-      else salesColdDead += 1
+      const allDisps = [
+        lead.finalStatus || "",
+        lead.latestDisposition || "",
+        ...(lead.followups || []).map(f => f?.disposition || ""),
+      ]
+        .join(" ")
+        .toLowerCase()
+      const hadEval = /meeting|followup|follow-up|negoti|doctor\s*consult/.test(allDisps)
+      const hadIntent = /first\s*contact|sales\s*pitch|call\s*back|callback/.test(allDisps)
 
-      if (flags.E) fromE += 1
-      else if (flags.D) fromD += 1
-      else if (flags.C) fromC += 1
-      else fromB += 1
+      if (isKserveOnly && !hasHuman) {
+        kserveNotQualified += 1
+        fromB += 1
+      } else {
+        salesColdDead += 1
+        if (hadEval) fromE += 1
+        else if (hadIntent) fromD += 1
+        else fromC += 1
+      }
     }
     for (const k of ["A", "B", "C", "D", "E", "F", "X"] as FunnelStageKey[]) {
       if (flags[k]) {
@@ -426,9 +456,9 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
   const descriptions: Record<FunnelStageKey, string> = {
     A: "All incoming enquiries matching your active search/filter",
     B: "Actionable enquiries passing buffer & AI voice qualification",
-    C: "Qualified leads handed off to a Sales Queue or Sales Executive",
-    D: "Leads reached with First Contact - Sales Pitch disposition",
-    E: "Leads in active evaluation with Meeting - Followup - Negotiation disposition",
+    C: "Sales-contacted leads (= Intent + Evaluation + Purchase + Sales Cold = 100%)",
+    D: "Active sales-contacted leads in First Contact - Sales Pitch stage",
+    E: "Active leads in Meeting - Followup - Negotiation / Doctor Consultation",
     F: "Closed-won leads with confirmed conversion, booking, or order value",
     X: "Leads exiting the funnel as Cold, Dead, Not Interested, Invalid/Junk, or KServe Non-Qualified before Purchase",
   }
@@ -460,18 +490,17 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
           ? totalLeads > 0
             ? 100
             : 0
-          : k === "X"
-          ? roundPct2(count, totalLeads)
-          : roundPct1(count, totalLeads),
+          : roundPct2(count, totalLeads),
       pctOfPrev: idx === 0 ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, prevCount),
       sources,
     }
   })
 
   const totalCold = stageCounts.X
+  const cTot = stageCounts.C
   return {
     totalLeads,
-    conversionRatePct: roundPct1(stageCounts.F, totalLeads),
+    conversionRatePct: roundPct2(stageCounts.F, totalLeads),
     coldRatePct: roundPct2(totalCold, totalLeads),
     coldBreakdown: {
       kserveNotQualified,
@@ -488,6 +517,17 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
         fromE,
         fromEPct: roundPct2(fromE, totalLeads),
       },
+    },
+    considerationBreakdown: {
+      total: cTot,
+      intentCount: stageCounts.D,
+      intentSharePct: roundPct2(stageCounts.D, cTot),
+      evalCount: stageCounts.E,
+      evalSharePct: roundPct2(stageCounts.E, cTot),
+      purchaseCount: stageCounts.F,
+      purchaseSharePct: roundPct2(stageCounts.F, cTot),
+      salesColdCount: salesColdDead,
+      salesColdSharePct: roundPct2(salesColdDead, cTot),
     },
     stages,
   }
@@ -535,6 +575,17 @@ function formatPopupDate(iso?: string | null) {
   } catch {
     return iso
   }
+}
+
+function resolvePopupRemark(lead: FunnelPopupLead): string {
+  const direct = (lead.latestRemarks || "").trim()
+  if (direct) return direct
+  const fups = Array.isArray(lead.followups) ? lead.followups : []
+  for (let i = fups.length - 1; i >= 0; i--) {
+    const note = String(fups[i]?.callNotes || "").trim()
+    if (note) return note
+  }
+  return ""
 }
 
 function getCompanyPill(company?: string) {
@@ -695,12 +746,17 @@ export function LeadConversionFunnel({
         (l.leadId || "").toLowerCase().includes(q) ||
         (l.clientName || "").toLowerCase().includes(q) ||
         (l.mobile || "").toLowerCase().includes(q) ||
-        (l.salesPerson || l.assignedTo || "").toLowerCase().includes(q)
+        (l.salesPerson || l.assignedTo || "").toLowerCase().includes(q) ||
+        resolvePopupRemark(l).toLowerCase().includes(q)
     )
   }, [effectivePopupLeads, popupSearch])
 
   const popupTheme = popupState ? STAGE_THEMES[popupState.stageKey] : STAGE_THEMES.A
   const totalFunnelLeads = funnel?.totalLeads ?? 0
+  const considerationStage = useMemo(() => stages.find(s => s.key === "C") || null, [stages])
+  const intentStage = useMemo(() => stages.find(s => s.key === "D") || null, [stages])
+  const evalStage = useMemo(() => stages.find(s => s.key === "E") || null, [stages])
+  const purchaseStage = useMemo(() => stages.find(s => s.key === "F") || null, [stages])
   const coldStage = useMemo(() => stages.find(s => s.key === "X") || null, [stages])
   const coldCount = coldStage?.count ?? 0
   const coldPct = coldStage?.pctOfTotal ?? funnel?.coldRatePct ?? 0
@@ -708,6 +764,15 @@ export function LeadConversionFunnel({
   const coldSales = funnel?.coldBreakdown?.salesColdDead ?? Math.max(0, coldCount - coldKserveNq)
   const coldKserveNqPct = funnel?.coldBreakdown?.kserveNotQualifiedPct ?? roundPct2(coldKserveNq, totalFunnelLeads)
   const coldSalesPct = funnel?.coldBreakdown?.salesColdDeadPct ?? roundPct2(coldSales, totalFunnelLeads)
+  const cTotal = funnel?.considerationBreakdown?.total ?? considerationStage?.count ?? 0
+  const cIntent = funnel?.considerationBreakdown?.intentCount ?? intentStage?.count ?? 0
+  const cIntentSharePct = funnel?.considerationBreakdown?.intentSharePct ?? roundPct2(cIntent, cTotal)
+  const cEval = funnel?.considerationBreakdown?.evalCount ?? evalStage?.count ?? 0
+  const cEvalSharePct = funnel?.considerationBreakdown?.evalSharePct ?? roundPct2(cEval, cTotal)
+  const cPurchase = funnel?.considerationBreakdown?.purchaseCount ?? purchaseStage?.count ?? 0
+  const cPurchaseSharePct = funnel?.considerationBreakdown?.purchaseSharePct ?? roundPct2(cPurchase, cTotal)
+  const cSalesCold = funnel?.considerationBreakdown?.salesColdCount ?? coldSales
+  const cSalesColdSharePct = funnel?.considerationBreakdown?.salesColdSharePct ?? roundPct2(cSalesCold, cTotal)
   const exitB = funnel?.coldBreakdown?.stageExits?.fromB ?? coldKserveNq
   const exitBPct = funnel?.coldBreakdown?.stageExits?.fromBPct ?? roundPct2(exitB, totalFunnelLeads)
   const exitC = funnel?.coldBreakdown?.stageExits?.fromC ?? 0
@@ -1418,10 +1483,51 @@ export function LeadConversionFunnel({
                     )
                   })}
                 </div>
+                {/* Consideration = Intent + Evaluation + Purchase + Sales Cold (100% Exact Split Strip) */}
+                {funnel && cTotal > 0 && (
+                  <div className="mt-2.5 px-3 py-1.5 rounded-xl bg-amber-50/70 border border-amber-200/90 flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => handleStageClick("C")}
+                      className="font-extrabold text-amber-950 hover:underline cursor-pointer"
+                    >
+                      Consideration ({cTotal.toLocaleString("en-IN")} · 100%)
+                    </button>
+                    <span className="font-bold text-slate-400">=</span>
+                    <button
+                      type="button"
+                      onClick={() => handleStageClick("D")}
+                      className="px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 font-bold cursor-pointer"
+                    >
+                      Intent: {cIntent.toLocaleString("en-IN")} ({cIntentSharePct}%)
+                    </button>
+                    <span className="font-bold text-slate-400">+</span>
+                    <button
+                      type="button"
+                      onClick={() => handleStageClick("E")}
+                      className="px-2 py-0.5 rounded-md bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 font-bold cursor-pointer"
+                    >
+                      Evaluation: {cEval.toLocaleString("en-IN")} ({cEvalSharePct}%)
+                    </button>
+                    <span className="font-bold text-slate-400">+</span>
+                    <button
+                      type="button"
+                      onClick={() => handleStageClick("F")}
+                      className="px-2 py-0.5 rounded-md bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-800 font-bold cursor-pointer"
+                    >
+                      Purchase: {cPurchase.toLocaleString("en-IN")} ({cPurchaseSharePct}%)
+                    </button>
+                    <span className="font-bold text-slate-400">+</span>
+                    <button
+                      type="button"
+                      onClick={() => handleStageClick("X")}
+                      className="px-2 py-0.5 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 font-bold cursor-pointer"
+                    >
+                      Sales Cold: {cSalesCold.toLocaleString("en-IN")} ({cSalesColdSharePct}%)
+                    </button>
+                  </div>
+                )}
               </div>
-
-              {/* ================================================================= */}
-              {/* RIGHT: SOURCE-WISE SUB-FUNNEL PANEL (ON CLICK OF ANY STAGE)       */}
               {/* ================================================================= */}
               {selectedStage && (
                 <div
@@ -1487,6 +1593,24 @@ export function LeadConversionFunnel({
                         <Eye className="h-3.5 w-3.5 mr-1" /> View All {selectedStage.count.toLocaleString("en-IN")} Leads
                       </Button>
                     </div>
+
+                    {selectedStage.key === "C" && cTotal > 0 && (
+                      <div className="pt-1.5 border-t border-slate-200/80 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                        <span className="font-bold text-slate-600">100% Split:</span>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                          Intent: {cIntent.toLocaleString("en-IN")} ({cIntentSharePct}%)
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-bold">
+                          Evaluation: {cEval.toLocaleString("en-IN")} ({cEvalSharePct}%)
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-800 font-bold">
+                          Purchase: {cPurchase.toLocaleString("en-IN")} ({cPurchaseSharePct}%)
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800 font-bold">
+                          Sales Cold: {cSalesCold.toLocaleString("en-IN")} ({cSalesColdSharePct}%)
+                        </span>
+                      </div>
+                    )}
 
                     {selectedStage.key === "X" && (
                       <div className="pt-1.5 border-t border-slate-200/80 space-y-1.5 text-[11px]">
@@ -1617,7 +1741,7 @@ export function LeadConversionFunnel({
         >
           <DialogContent
             showCloseButton={false}
-            className="w-[95vw] max-w-4xl sm:max-w-4xl max-h-[86vh] flex flex-col p-0 rounded-2xl shadow-2xl border border-slate-700 bg-white overflow-hidden"
+            className="w-[96vw] max-w-5xl sm:max-w-5xl max-h-[86vh] flex flex-col p-0 rounded-2xl shadow-2xl border border-slate-700 bg-white overflow-hidden"
           >
             {/* Compact Dark/Stage Gradient Header */}
             <div
@@ -1700,11 +1824,14 @@ export function LeadConversionFunnel({
                         <th className="px-3 py-2.5 whitespace-nowrap">Buffer Arrival</th>
                         <th className="px-3 py-2.5 whitespace-nowrap">Assigned / Sales Person</th>
                         <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                        <th className="px-3 py-2.5 whitespace-nowrap">Remarks</th>
                         <th className="px-3 py-2.5 whitespace-nowrap text-right">Quick View</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {filteredPopupLeads.map(lead => (
+                      {filteredPopupLeads.map(lead => {
+                        const remarkText = resolvePopupRemark(lead)
+                        return (
                         <tr key={lead.leadId} className="hover:bg-indigo-50/40 transition-colors">
                           <td className="px-3 py-2 font-mono text-[11px] text-slate-700 max-w-[130px] truncate" title={lead.leadId}>
                             {lead.leadId}
@@ -1756,6 +1883,15 @@ export function LeadConversionFunnel({
                               </span>
                             ) : null}
                           </td>
+                          <td className="px-3 py-2 min-w-[190px] max-w-[260px]" title={remarkText || undefined}>
+                            {remarkText ? (
+                              <p className="text-[11px] text-slate-700 leading-snug line-clamp-2 break-words">
+                                {remarkText}
+                              </p>
+                            ) : (
+                              <span className="text-slate-400 text-[11px]">—</span>
+                            )}
+                          </td>
                           <td className="px-3 py-2 whitespace-nowrap text-right">
                             <div className="inline-flex items-center gap-1">
                               <button
@@ -1777,7 +1913,8 @@ export function LeadConversionFunnel({
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>

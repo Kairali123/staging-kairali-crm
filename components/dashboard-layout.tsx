@@ -246,7 +246,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const leadManagementSubMenu = [
     { name: "Leads Assignment", href: "/leads/assign", icon: Shuffle, permission: "leads.assign" },
     { name: "Morning Lead Allocation", href: "/morning-lead-allocation", icon: Clock3, permission: "leads.view" },
-    { name: "Lead Search Dashboard", href: "/lead-search", icon: Search, permission: "lead_search.view" },
+    { name: "Lead Lifecycle & Journey Dashboard", href: "/lead-search", icon: Search, permission: "lead_search.view" },
     { name: "Good Lead Leakage", href: "/good-lead-leakage", icon: Search, permission: "good_lead_leakage.view" },
     { name: "K-Serve Lead Lost", href: "/voicecall/kserve-lead-lost", icon: PhoneCall, permission: "voicecall_kserve_lead_lost.view" },
     { name: "DialShree Lead Lost", href: "/dialShree/lead-lost", icon: PhoneCall, permission: "dialshree_lead_lost.view" },
@@ -551,7 +551,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   if (hasLeadManagementPermission()) {
     if (hasLeadsAssignPermission()) searchableItems.push({ name: "Leads Assignment", href: "/leads/assign", description: "Leads Assignment", icon: Shuffle })
     if (hasLeadsAssignPermission()) searchableItems.push({ name: "Morning Lead Allocation", href: "/morning-lead-allocation", description: "Daily pending AppSheet allocation", icon: Clock3 })
-    if (hasLeadSearchPermission()) searchableItems.push({ name: "Lead Search Dashboard", href: "/lead-search", description: "Lead Search Dashboard", icon: Search })
+    if (hasLeadSearchPermission()) searchableItems.push({ name: "Lead Lifecycle & Journey Dashboard", href: "/lead-search", description: "Lead Lifecycle & Journey Dashboard", icon: Search })
     if (hasGoodLeadLeakagePermission()) searchableItems.push({ name: "Good Lead Leakage", href: "/good-lead-leakage", description: "Good lead leakage report", icon: Search })
     if (hasKserveLeadLostPermission()) searchableItems.push({ name: "K-Serve Lead Lost", href: "/voicecall/kserve-lead-lost", description: "K-Serve lead lost tracker", icon: PhoneCall })
     if (hasDialShreeLeadLostPermission()) searchableItems.push({ name: "DialShree Lead Lost", href: "/dialShree/lead-lost", description: "DialShree lead lost tracker", icon: PhoneCall })
@@ -1182,7 +1182,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       "Doctor Consultation": "text-teal-600",
       "Booking PI Review Tracker": "text-indigo-600",
       "Doctor Consultation Report": "text-teal-600",
-      "Lead Search Dashboard": "text-blue-500",
+      "Lead Lifecycle & Journey Dashboard": "text-blue-500",
       "Client Database": "text-blue-600",
       "Client Database Upload": "text-indigo-600",
       "KServe Lead Lost": "text-rose-600",

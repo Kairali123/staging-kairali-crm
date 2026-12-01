@@ -136,6 +136,7 @@ interface BulkLeadEnrichment {
   actLatest: Map<string, any>
   callTotals: Map<string, number>
   firstCallDates: Map<string, string>
+  latestRemarks: Map<string, string>
 }
 
 export function normalizeMobile10(mob?: string | null): string {
@@ -346,6 +347,24 @@ function buildLeadIdWithFollowupsWhere(ids: string[]): { clause: string; params:
   return { clause: parts.join(' OR '), params }
 }
 
+function extractCleanSalesRemark(callNotes?: any, remarksHistory?: any): string {
+  const cn = safeStr(callNotes).trim()
+  const rh = safeStr(remarksHistory).trim()
+  if (cn && cn.length > 3 && !/^(tc|na|n\/a|nil|-|--)$/i.test(cn)) {
+    return cn
+  }
+  if (rh) {
+    const firstLine = rh
+      .split(/\r?\n/)
+      .map(s => s.trim())
+      .find(Boolean)
+    if (firstLine) {
+      return firstLine.replace(/^Remark\s*:\s*[^:]+:\s*[^:]+:\s*/i, '').trim() || firstLine
+    }
+  }
+  return cn
+}
+
 async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLeadEnrichment> {
   const kserve = new Map<string, any>()
   const fmsConnected = new Map<string, any>()
@@ -354,9 +373,10 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
   const actLatest = new Map<string, any>()
   const callTotals = new Map<string, number>()
   const firstCallDates = new Map<string, string>()
+  const latestRemarks = new Map<string, string>()
 
   if (!leadIds.length) {
-    return { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates }
+    return { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks }
   }
 
   const recordFirstCall = (key: string, rawDate: any) => {
@@ -405,7 +425,7 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
                   Timestamp,
                   Date_Time
                 ) AS callDate,
-                Order_Sales_Saved_Staus, Lead_Conversion, Conversion_Amount, Call_Notes
+                Order_Sales_Saved_Staus, Lead_Conversion, Conversion_Amount, Call_Notes, Remarks_History
            FROM lead_fms
           WHERE (${clause})
           ORDER BY sl_no DESC`,
@@ -469,6 +489,8 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
     callTotals.set(baseId, set.size)
   }
 
+  const fallbackRemarks = new Map<string, string>()
+
   for (const r of allFmsRows) {
     const sl = Number(r.sl_no || 0)
     if (sl && seenFmsSl.has(sl)) continue
@@ -481,7 +503,9 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
     const realAgent = resolveDialshreeAgent(r.doer, r.agent_Id, r.Assign_To_MR_Main_Agent_Name, r.Transfer_To, r.sheet_name)
     const disp = safeStr(r.Full_Disposition).trim()
     const connected = isConnectedDisposition(disp)
-    const enriched = { ...r, realAgent, isConnected: connected }
+    const remark = extractCleanSalesRemark(r.Call_Notes, r.Remarks_History)
+    const isSalesSheet = /^(main|followup)$/i.test(safeStr(r.from_sheet).trim())
+    const enriched = { ...r, realAgent, isConnected: connected, cleanRemark: remark }
     const dedupKey = safeStr(r.timeIdKey).trim() || `fms:${sl || `${r.callDate}|${disp}`}`
 
     for (const k of targetKeys) {
@@ -489,6 +513,13 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
       if (disp && !fmsLatest.has(k)) fmsLatest.set(k, enriched)
       if (connected && realAgent && !fmsConnected.has(k)) {
         fmsConnected.set(k, enriched)
+      }
+      if (remark) {
+        if ((isSalesSheet || connected) && !latestRemarks.has(k)) {
+          latestRemarks.set(k, remark)
+        } else if (!fallbackRemarks.has(k)) {
+          fallbackRemarks.set(k, remark)
+        }
       }
       recordFirstCall(k, r.callDate)
     }
@@ -511,18 +542,30 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
     const realAgent = resolveDialshreeAgent(r.doer, r.agent_Id, r.Assign_To_MR_Main_Agent_Name, r.Transfer_To, r.sheet_name)
     const disp = safeStr(r.Full_Disposition).trim()
     const connected = isConnectedDisposition(disp)
-    const enriched = { ...r, realAgent, isConnected: connected }
+    const remark = extractCleanSalesRemark(r.Call_Notes, '')
+    const enriched = { ...r, realAgent, isConnected: connected, cleanRemark: remark }
     const dedupKey = safeStr(r.timeIdKey).trim() || `act:${sl || `${r.callDate}|${disp}`}`
 
     for (const k of targetKeys) {
       addCallRecordForLead(k, dedupKey)
       if (disp && !actLatest.has(k)) actLatest.set(k, enriched)
       if (connected && realAgent && !actConnected.has(k)) actConnected.set(k, enriched)
+      if (remark) {
+        if (connected && !latestRemarks.has(k)) {
+          latestRemarks.set(k, remark)
+        } else if (!fallbackRemarks.has(k)) {
+          fallbackRemarks.set(k, remark)
+        }
+      }
       recordFirstCall(k, r.callDate)
     }
   }
 
-  return { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates }
+  for (const [k, rem] of fallbackRemarks.entries()) {
+    if (!latestRemarks.has(k)) latestRemarks.set(k, rem)
+  }
+
+  return { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks }
 }
 
 async function loadFollowups(pool: any, leadId: string) {
@@ -653,7 +696,7 @@ function newestPerLead(rows: any[]) {
 
 async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
   const leadIds = rows.map(r => String(r.lead_id))
-  const { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates } =
+  const { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks } =
     await loadBulkEnrichment(pool, leadIds)
 
   const results = []
@@ -835,6 +878,18 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
     // Issue 2: Assigned To must always reflect where this exact lead is sent in staging_buffer_new.Assign_To_MR_Main
     const assignedToDisplay = rawAssignedTo
 
+    const fuRemark =
+      (lastConnectedFu && extractCleanSalesRemark(lastConnectedFu.callNotes, '')) ||
+      (lastFu && extractCleanSalesRemark(lastFu.callNotes, '')) ||
+      ''
+    const resolvedLatestRemarks =
+      isDeletedLead
+        ? assignReason
+        : fuRemark ||
+          latestRemarks.get(leadId) ||
+          safeStr(row.conversation_summary).trim() ||
+          ''
+
     results.push({
       leadId,
       clientName: safeStr(row.Name_of_Client),
@@ -868,6 +923,7 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       finalStatus,
       leadStatus,
       latestDisposition,
+      latestRemarks: resolvedLatestRemarks,
       tatMinutes,
       tatLabel,
       tatStage,
@@ -1539,6 +1595,18 @@ export interface ColdExitStageBreakdown {
   fromEPct: number
 }
 
+export interface ConsiderationSplitBreakdown {
+  total: number
+  intentCount: number
+  intentSharePct: number
+  evalCount: number
+  evalSharePct: number
+  purchaseCount: number
+  purchaseSharePct: number
+  salesColdCount: number
+  salesColdSharePct: number
+}
+
 export interface LeadFunnelSummary {
   totalLeads: number
   conversionRatePct: number
@@ -1550,6 +1618,7 @@ export interface LeadFunnelSummary {
     salesColdDeadPct: number
     stageExits: ColdExitStageBreakdown
   }
+  considerationBreakdown: ConsiderationSplitBreakdown
   stages: FunnelStageSummary[]
 }
 
@@ -1591,20 +1660,20 @@ export const FUNNEL_STAGE_META: Array<{
   {
     key: 'C',
     title: 'Consideration',
-    crmSubtitle: 'Sales Assigned',
-    description: 'Qualified leads assigned to a Sales Queue or Sales Executive',
+    crmSubtitle: 'Sales Contacted (100% Split)',
+    description: 'Sales-contacted leads (= Intent + Evaluation + Purchase + Sales Cold)',
   },
   {
     key: 'D',
     title: 'Intent',
     crmSubtitle: 'First Contact - Sales Pitch',
-    description: 'Leads reached with First Contact - Sales Pitch / initial sales pitch disposition',
+    description: 'Active sales-contacted leads in First Contact / Sales Pitch stage',
   },
   {
     key: 'E',
     title: 'Evaluation',
     crmSubtitle: 'Meeting - Followup - Negotiation',
-    description: 'Leads in active evaluation with Meeting - Followup - Negotiation / Doctor Consultation disposition',
+    description: 'Active leads in Meeting - Followup - Negotiation / Doctor Consultation',
   },
   {
     key: 'F',
@@ -1933,16 +2002,8 @@ async function loadClassifiedFunnelDataset(
       fmsConvSet.has(leadId) ||
       /convert|order|book|paid|won|enrolled|admission/.test(latestDisp)
 
-    // Strict nested funnel hierarchy (A >= B >= C >= D >= E >= F):
-    // Stage D (Intent) = First Contact - Sales Pitch (plus leads progressing to Evaluation / Purchase)
-    // Stage E (Evaluation) = Meeting - Followup - Negotiation (plus leads progressing to Purchase)
     // Stage F (Purchase) = Converted / Won
     const inF = isConv
-    const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEval)
-    const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasIntent)
-    const inC = inD || (!isDeleted && !isKserveNq && hasAssign && !isKserveOnly)
-    const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
-    const inA = true
 
     // Stage X (Cold / Dead): Funnel Leak-Out / Drop-off (matches Header KPI Cold count 100%)
     const isDispColdDead =
@@ -1956,14 +2017,27 @@ async function loadClassifiedFunnelDataset(
       (hasHumanFollowup || kserveCompleted) &&
       (isDispColdDead || isKserveNq)
 
-    if (inX) {
-      if (isKserveNq && !hasHumanFollowup) kserveNotQualifiedCount += 1
-      else salesColdDeadCount += 1
+    const isKserveOnlyNq = inX && isKserveNq && !hasHumanFollowup
+    const isSalesCold = inX && !isKserveOnlyNq
 
-      if (inE) exitFromE += 1
-      else if (inD) exitFromD += 1
-      else if (inC) exitFromC += 1
-      else exitFromB += 1
+    // Exact 100% Partition of Consideration (C):
+    // Consideration (C) === Intent (D) + Evaluation (E) + Purchase (F) + Sales Cold
+    const inE = !inF && !inX && !isDeleted && hasAssign && hasHumanFollowup && hasEval
+    const inD = !inF && !inX && !inE && !isDeleted && hasAssign && hasHumanFollowup
+    const inC = inD || inE || inF || isSalesCold
+    const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
+    const inA = true
+
+    if (inX) {
+      if (isKserveOnlyNq) {
+        kserveNotQualifiedCount += 1
+        exitFromB += 1
+      } else {
+        salesColdDeadCount += 1
+        if (hasEval) exitFromE += 1
+        else if (hasIntent) exitFromD += 1
+        else exitFromC += 1
+      }
     }
 
     const flags: Record<FunnelStageKey, boolean> = {
@@ -2025,18 +2099,17 @@ async function loadClassifiedFunnelDataset(
           ? totalLeads > 0
             ? 100
             : 0
-          : meta.key === 'X'
-          ? roundPct2(count, totalLeads)
-          : roundPct1(count, totalLeads),
+          : roundPct2(count, totalLeads),
       pctOfPrev: idx === 0 ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, prevCount),
       sources,
     }
   })
 
   const totalColdCount = stageCounts.X
+  const considerationTotal = stageCounts.C
   const summary: LeadFunnelSummary = {
     totalLeads,
-    conversionRatePct: roundPct1(stageCounts.F, totalLeads),
+    conversionRatePct: roundPct2(stageCounts.F, totalLeads),
     coldRatePct: roundPct2(totalColdCount, totalLeads),
     coldBreakdown: {
       kserveNotQualified: kserveNotQualifiedCount,
@@ -2053,6 +2126,17 @@ async function loadClassifiedFunnelDataset(
         fromE: exitFromE,
         fromEPct: roundPct2(exitFromE, totalLeads),
       },
+    },
+    considerationBreakdown: {
+      total: considerationTotal,
+      intentCount: stageCounts.D,
+      intentSharePct: roundPct2(stageCounts.D, considerationTotal),
+      evalCount: stageCounts.E,
+      evalSharePct: roundPct2(stageCounts.E, considerationTotal),
+      purchaseCount: stageCounts.F,
+      purchaseSharePct: roundPct2(stageCounts.F, considerationTotal),
+      salesColdCount: salesColdDeadCount,
+      salesColdSharePct: roundPct2(salesColdDeadCount, considerationTotal),
     },
     stages,
   }
