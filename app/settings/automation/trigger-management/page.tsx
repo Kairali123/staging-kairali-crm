@@ -7,12 +7,14 @@ import { useAuth } from '@/hooks/use-auth'
 import type { Dashboard } from '@/lib/trigger-monitor/model'
 import type { FnRow } from '@/lib/trigger-monitor/fns'
 
-type Data = Dashboard & { functions: FnRow[]; oauthReady: boolean; cronConfigured: boolean; googleSetup: { ready: boolean; missing: string[]; callbackUrl: string | null } }
+type Data = Dashboard & { functions: FnRow[]; alertEmails: string[]; tokenDays: number; oauthReady: boolean; cronConfigured: boolean; googleSetup: { ready: boolean; missing: string[]; callbackUrl: string | null } }
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 disabled:opacity-50'
 const primary = 'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50'
 const stamp = (s?: string) => (s ? new Date(s).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—')
 const secs = (ms?: number) => (ms === undefined ? '—' : `${(ms / 1000).toFixed(1)}s`)
-const badge: Record<string, string> = { Failed: 'bg-red-100 text-red-800', Healthy: 'bg-emerald-100 text-emerald-800', Idle: 'bg-slate-100 text-slate-700' }
+const badge: Record<string, string> = { Failed: 'bg-red-100 text-red-800', Missed: 'bg-orange-100 text-orange-800', Healthy: 'bg-emerald-100 text-emerald-800', Idle: 'bg-slate-100 text-slate-700' }
+const statusLabel = (s: string) => (s === 'Missed' ? 'Stopped running?' : s)
+const every = (ms?: number | null) => (!ms ? '—' : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1).replace(/\.0$/, '')} h`)
 async function request(url: string, body?: unknown) {
   const res = await fetch(url, { cache: 'no-store', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
   const data = await res.json(); if (!res.ok) throw Error(data.error || 'Request failed'); return data
@@ -31,7 +33,7 @@ export default function TriggerManagement() {
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState(() => params.get('connection') === 'success' ? 'Google account connected. Its triggers are being loaded; this can take a minute.' : params.get('connection') === 'failed' ? 'Google connection failed. Sign in with the same account you added and allow all requested access.' : '')
   const [tab, setTab] = useState<'dashboard' | 'projects'>('dashboard'), [email, setEmail] = useState(''), [account, setAccount] = useState('all'), [query, setQuery] = useState(''), [status, setStatus] = useState('all')
-  const [selected, setSelected] = useState<string | null>(params.get('trigger')), [assignee, setAssignee] = useState(''), [scriptInput, setScriptInput] = useState('')
+  const [selected, setSelected] = useState<string | null>(params.get('trigger')), [assignee, setAssignee] = useState(''), [scriptInput, setScriptInput] = useState(''), [note, setNote] = useState(''), [snoozeHours, setSnoozeHours] = useState(4), [snoozeReason, setSnoozeReason] = useState(''), [alertList, setAlertList] = useState<string | null>(null)
   const [projectEmail, setProjectEmail] = useState(''), [scriptId, setScriptId] = useState(''), [projectName, setProjectName] = useState('')
   const refresh = useCallback(async () => { try { setData(await request('/api/trigger-monitor')); setError('') } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load dashboard') } }, [])
   useEffect(() => {
@@ -84,7 +86,7 @@ export default function TriggerManagement() {
 
     <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">{([
       ['Active triggers', data ? active.length : '—', `${all.length} seen in 30 days · ${data?.accounts.length || 0} accounts`, Activity],
-      ['Failing triggers', data ? all.filter(t => t.status === 'Failed').length : '—', 'Latest run failed or timed out', AlertTriangle],
+      ['Needs attention', data ? all.filter(t => (t.status === 'Failed' || t.status === 'Missed') && !t.snoozed).length : '—', `${all.filter(t => t.status === 'Failed' && !t.snoozed).length} failing · ${all.filter(t => t.status === 'Missed' && !t.snoozed).length} stopped · ${all.filter(t => t.snoozed).length} snoozed`, AlertTriangle],
       ['Success (24h)', ok + failed ? `${(ok / (ok + failed) * 100).toFixed(1)}%` : '—', `${ok} successful runs`, CheckCircle2],
       ['Failures (24h)', ok + failed ? `${(failed / (ok + failed) * 100).toFixed(1)}%` : '—', `${failed} failed / timed-out runs`, Clock3],
     ] as const).map(([label, value, sub, Icon], i) => <div key={label} className={`rounded-xl border border-slate-200 border-t-4 bg-white p-4 shadow-sm ${i === 1 || i === 3 ? 'border-t-red-500' : 'border-t-indigo-500'}`}>
@@ -105,7 +107,7 @@ export default function TriggerManagement() {
         <div className="flex flex-wrap gap-3">
           <input className={`${control} min-w-0 flex-1`} aria-label="Search triggers" placeholder="Project, function, sheet or email…" value={query} onChange={e => setQuery(e.target.value)} />
           <select aria-label="Account filter" className={control} value={account} onChange={e => setAccount(e.target.value)}><option value="all">All accounts</option>{data?.accounts.map(a => <option key={a.email}>{a.email}</option>)}</select>
-          <select aria-label="Status filter" className={control} value={status} onChange={e => setStatus(e.target.value)}>{['all', 'Failed', 'Healthy', 'Idle'].map(s => <option key={s} value={s}>{s === 'all' ? 'All statuses' : s}</option>)}</select>
+          <select aria-label="Status filter" className={control} value={status} onChange={e => setStatus(e.target.value)}>{['all', 'Failed', 'Missed', 'Healthy', 'Idle'].map(s => <option key={s} value={s}>{s === 'all' ? 'All statuses' : statusLabel(s)}</option>)}</select>
         </div></section>
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"><table className="w-full min-w-[1000px] text-left text-sm">
         <thead className="bg-indigo-50 text-xs uppercase text-slate-600"><tr>{['Project / Function', 'Sheet', 'Account', 'Status', 'Passed / Failed (24h)', 'Last run', 'Actions'].map(h => <th key={h} className="p-4">{h}</th>)}</tr></thead>
@@ -113,7 +115,7 @@ export default function TriggerManagement() {
           <td className="p-4"><div className="font-semibold">{t.projectName}</div><div className="mt-1 font-mono text-xs text-slate-500">{t.functionName}</div></td>
           <td className="p-4 text-xs">{t.sheetName || <span className="text-slate-400">—</span>}</td>
           <td className="p-4 text-xs">{t.email}</td>
-          <td className="p-4"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge[t.status]}`}>{t.status}</span>{t.status === 'Failed' && <div className="mt-1 text-xs text-red-700">{t.consecutiveFailures} in a row</div>}{t.acknowledgedAt && <div className="mt-1 text-xs text-slate-500">Acknowledged</div>}</td>
+          <td className="p-4"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge[t.status]}`}>{statusLabel(t.status)}</span>{t.status === 'Failed' && <div className="mt-1 text-xs text-red-700">{t.consecutiveFailures} in a row</div>}<div className="mt-1 flex flex-wrap gap-1">{t.slow && <span className="rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">Slow</span>}{t.snoozed && <span className="rounded bg-slate-200 px-1.5 text-[11px] font-semibold text-slate-700">Snoozed</span>}{t.acknowledgedAt && <span className="text-xs text-slate-500">Acknowledged</span>}</div></td>
           <td className="p-4">{t.successRate === null ? '—' : `${t.successRate.toFixed(1)}% passed`}<div className="text-xs text-slate-500">{t.ok24} passed · {t.fail24} failed</div></td>
           <td className="p-4 text-xs">{stamp(t.lastRunAt)}{t.running && <div className="mt-1 text-indigo-700">Running now</div>}</td>
           <td className="p-4"><button className="font-semibold text-indigo-700" onClick={() => { setSelected(t.key); setAssignee(t.assignee || '') }}>Details</button></td>
@@ -126,8 +128,8 @@ export default function TriggerManagement() {
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{detail.projectName} → <span className="font-mono">{detail.functionName}</span></h2><button className={control} onClick={() => setSelected(null)}>Close</button></div>
         <div className="mt-4 grid gap-4 md:grid-cols-3">{([
           ['Account (trigger runs as)', detail.email], ['Sheet', detail.sheetName || (detail.scriptId ? 'No sheet (standalone script) or not visible to this account' : 'Unknown — add the Script ID below')], ['Sheet owner', detail.sheetOwner || '—'],
-          ['Trigger type', detail.processType === 'TIME_DRIVEN' ? 'Time-driven' : detail.processType === 'TRIGGER' ? 'Event (edit / form submit / etc.)' : detail.processType], ['First seen', stamp(detail.firstSeen)], ['Consecutive failures', String(detail.consecutiveFailures)],
-          ['Last success', stamp(detail.lastSuccessAt)], ['Last failure', stamp(detail.lastFailureAt)], ['Script ID', detail.scriptId || '—'],
+          ['Trigger type', detail.processType === 'TIME_DRIVEN' ? 'Time-driven' : detail.processType === 'TRIGGER' ? 'Event (edit / form submit / etc.)' : detail.processType], ['Usually runs every', every(detail.intervalMs)], ['Consecutive failures', String(detail.consecutiveFailures)],
+          ['Last success', stamp(detail.lastSuccessAt)], ['Last failure', stamp(detail.lastFailureAt)], ['Last run', stamp(detail.lastRunAt)],
         ] as const).map(([k, v]) => <div key={k}><p className="text-xs text-slate-500">{k}</p><p className="mt-1 break-words text-sm">{v}</p></div>)}</div>
         <div className="my-5 flex flex-wrap gap-5"><GoogleLink url={detail.sheetUrl}>Open sheet</GoogleLink><GoogleLink url={detail.scriptUrl}>Open script</GoogleLink><GoogleLink url={detail.logsUrl}>Execution logs (exact error)</GoogleLink></div>
         {!detail.scriptId && <form className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-4" onSubmit={e => {
@@ -153,6 +155,23 @@ export default function TriggerManagement() {
           <button disabled={busy} className={primary}>Assign developer</button>
           <button disabled={busy || detail.status !== 'Failed'} type="button" className={control} onClick={() => perform(async () => { await request('/api/trigger-monitor', { action: 'acknowledge', key: detail.key }); setNotice('Acknowledged. It stays Failed until the next successful run.') })}>Acknowledge failure</button>
         </form>
+        {detail.slow && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">⏱ Recent runs are close to Google&apos;s {Math.round(detail.limitMs / 60000)}-minute run limit (or timed out). Split the work into smaller batches before it starts failing.</p>}
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border p-3">
+          <span className="text-sm font-semibold">{detail.snoozed ? `Snoozed until ${stamp(detail.snoozedUntil)}${detail.snoozeReason ? ` — ${detail.snoozeReason}` : ''}` : 'Snooze alerts'}</span>
+          {detail.snoozed
+            ? <button disabled={busy} className={control} onClick={() => perform(async () => { await request('/api/trigger-monitor', { action: 'snooze', key: detail.key, hours: 0 }); setNotice('Snooze removed.') })}>Unsnooze</button>
+            : <>
+              <select aria-label="Snooze duration" className={control} value={snoozeHours} onChange={e => setSnoozeHours(Number(e.target.value))}>{[[1, '1 hour'], [4, '4 hours'], [24, '1 day'], [72, '3 days'], [168, '7 days']].map(([h, l]) => <option key={h} value={h}>{l}</option>)}</select>
+              <input aria-label="Snooze reason" placeholder="Reason (optional)" value={snoozeReason} onChange={e => setSnoozeReason(e.target.value)} className={`${control} min-w-0 flex-1`} />
+              <button disabled={busy} className={control} onClick={() => perform(async () => { await request('/api/trigger-monitor', { action: 'snooze', key: detail.key, hours: snoozeHours, reason: snoozeReason }); setSnoozeReason(''); setNotice('Snoozed. No alerts for this trigger until the snooze ends.') })}>Snooze</button>
+            </>}
+        </div>
+        <h3 className="mb-2 mt-6 font-semibold">Fix notes</h3>
+        <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void perform(async () => { await request('/api/trigger-monitor', { action: 'note', key: detail.key, text: note }); setNote(''); setNotice('Note saved.') }) }}>
+          <input aria-label="Fix note" maxLength={1000} placeholder="What was wrong and how it was fixed…" value={note} onChange={e => setNote(e.target.value)} className={`${control} min-w-0 flex-1`} />
+          <button disabled={busy || !note.trim()} className={primary}>Add note</button>
+        </form>
+        {!!detail.notes?.length && <ul className="mt-3 space-y-2">{detail.notes.map(n => <li key={n.at} className="rounded-lg bg-slate-50 p-3 text-sm"><p className="whitespace-pre-wrap">{n.text}</p><p className="mt-1 text-xs text-slate-500">{n.by} · {stamp(n.at)}</p></li>)}</ul>}
         <h3 className="mb-2 mt-6 font-semibold">Latest runs</h3>
         <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th className="p-2">Started (IST)</th><th className="p-2">Result</th><th className="p-2">Duration</th></tr></thead>
           <tbody>{detail.recent.map(r => <tr key={r.at} className="border-t"><td className="p-2">{stamp(r.at)}</td><td className={`p-2 font-semibold ${r.ok ? 'text-emerald-700' : 'text-red-700'}`}>{r.status === 'COMPLETED' ? 'Completed' : r.status === 'TIMED_OUT' ? 'Timed out' : 'Failed'}</td><td className="p-2">{secs(r.durationMs)}</td></tr>)}</tbody></table></div>
@@ -170,12 +189,18 @@ export default function TriggerManagement() {
     {tab === 'projects' && <div className="space-y-5">
       <section className="rounded-xl border bg-white p-5"><h2 className="mb-1 font-semibold">Google accounts</h2>
         {data?.accounts.map(a => <div key={a.email} className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
-          <div><p className="break-all text-sm font-semibold">{a.email}</p><p className="text-xs text-slate-500">Last trigger sync: {stamp(a.processSyncedAt)}</p>{a.syncError && <p className="text-xs text-red-700">{a.syncError}</p>}{a.scanError && <p className="text-xs text-red-700">{a.scanError}</p>}</div>
+          <div><p className="break-all text-sm font-semibold">{a.email}</p><p className="text-xs text-slate-500">Last trigger sync: {stamp(a.processSyncedAt)}</p>{a.connected && a.connectedAt && data.tokenDays > 0 && Date.parse(data.generatedAt) > Date.parse(a.connectedAt) + (data.tokenDays - 1) * 86400000 && <p className="text-xs font-semibold text-orange-700">🔑 Connection expires around {stamp(new Date(Date.parse(a.connectedAt) + data.tokenDays * 86400000).toISOString())} — click Reconnect</p>}{a.syncError && <p className="text-xs text-red-700">{a.syncError}</p>}{a.scanError && <p className="text-xs text-red-700">{a.scanError}</p>}</div>
           <div className="flex flex-wrap gap-2">
             <button disabled={busy || !data.oauthReady} className={primary} onClick={() => connect(a.email)}>{a.connected ? 'Reconnect' : 'Connect Google'}</button>
             <button disabled={busy || !a.connected} className={control} onClick={() => perform(async () => { const r = await request('/api/trigger-monitor', { action: 'sync', email: a.email }); setNotice(`${r.runs} runs read.${r.partial ? ' Older runs were skipped.' : ''}`); setTab('dashboard') })}>Sync now</button>
             {a.connected && <button disabled={busy} className={control} onClick={() => { if (window.confirm('Disconnect this account? Its triggers stop updating.')) void perform(async () => { await request('/api/trigger-monitor', { action: 'disconnect', email: a.email }); setNotice('Disconnected. Google access can also be removed at myaccount.google.com/permissions.') }) }}>Disconnect</button>}
           </div></div>)}
+        <form className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4" onSubmit={e => { e.preventDefault(); const emails = (alertList ?? data?.alertEmails.join(', ') ?? '').split(/[,;\s]+/).map(x => x.trim()).filter(Boolean); void perform(async () => { await request('/api/trigger-monitor', { action: 'alerts', emails }); setAlertList(null); setNotice('Alert emails saved.') }) }}>
+          <label htmlFor="alert-emails" className="text-sm font-semibold">Alert emails</label>
+          <input id="alert-emails" placeholder="dev1@kairali.com, dev2@kairali.com" value={alertList ?? data?.alertEmails.join(', ') ?? ''} onChange={e => setAlertList(e.target.value)} className={`${control} min-w-0 flex-1`} />
+          <button disabled={busy} className={primary}>Save</button>
+          <button type="button" className="text-xs font-medium text-indigo-700 underline" onClick={() => openGuide('guide-alerts')}>Who gets alerts?</button>
+        </form>
         <p className="mt-3 text-xs text-slate-500">Last background sync: {stamp(data?.heartbeat)}{data && !data.cronConfigured && <span className="text-red-700"> · CRON_SECRET missing — background sync will not run</span>}</p>
       </section>
 
@@ -225,14 +250,23 @@ export default function TriggerManagement() {
           <li>Or open the sheet → <b>Extensions → Apps Script → Project Settings</b> (gear icon) → copy <b>Script ID</b>.</li>
           <li>It is saved for every trigger of that project. If Google reports a different project name, the ID is wrong — nothing is linked.</li>
         </ol></section>
-        <section id="guide-help" className="scroll-mt-20"><h3>5. Common problems</h3><ul>
+        <section id="guide-alerts" className="scroll-mt-20"><h3>5. Alerts, snooze and notes</h3><ul>
+          <li><b>Instant email</b> (checked every 15 minutes) when a trigger <b>starts failing</b> or <b>stops running</b>. One email per problem, not one per failed run.</li>
+          <li>It goes to the trigger&apos;s <b>assigned developer</b>; if nobody is assigned, to the <b>Alert emails</b> list in Accounts &amp; Projects.</li>
+          <li><b className="text-orange-700">Stopped running?</b> — a trigger that normally runs every few minutes/hours has missed about 3 of its usual runs. Check it was not deleted or lost permission.</li>
+          <li><b>Slow</b> — recent runs are close to Google&apos;s run-time limit (6 min for Gmail, 30 min for company accounts). Fix it before it times out.</li>
+          <li><b>Snooze</b> (in Details) hides a known problem from the top of the list and stops its alerts for 1 hour to 7 days.</li>
+          <li><b>Fix notes</b> (in Details) record what went wrong and how it was fixed, so the next person finds the answer quickly.</li>
+          <li>The account owner is also emailed when their Google connection stops working or is about to expire, with a reminder to Reconnect.</li>
+        </ul></section>
+        <section id="guide-help" className="scroll-mt-20"><h3>6. Common problems</h3><ul>
           <li><b>&quot;Turn ON Google Apps Script API&quot;</b> — the account owner opens script.google.com/home/usersettings and switches it ON, then clicks Sync now.</li>
           <li><b>&quot;Permission missing or expired&quot;</b> — click <b>Reconnect</b>. While the Google app is in Testing mode, access expires every 7 days.</li>
-          <li><b>Connect button is disabled</b> — server setup is incomplete (see section 6).</li>
-          <li><b>&quot;Access blocked&quot; / &quot;not a test user&quot;</b> — add the account under Test users in Google Cloud (section 6).</li>
+          <li><b>Connect button is disabled</b> — server setup is incomplete (see section 7).</li>
+          <li><b>&quot;Access blocked&quot; / &quot;not a test user&quot;</b> — add the account under Test users in Google Cloud (section 7).</li>
           <li><b>A trigger is missing</b> — it appears after it runs at least once under a connected account.</li>
         </ul></section>
-        <section id="guide-admin" className="scroll-mt-20"><h3>6. One-time admin setup (Google Cloud + Vercel)</h3><ol>
+        <section id="guide-admin" className="scroll-mt-20"><h3>7. One-time admin setup (Google Cloud + Vercel)</h3><ol>
           <li>Google Cloud project → <b>Library</b>: enable <b>Google Apps Script API</b> and <b>Google Drive API</b>.</li>
           <li><b>OAuth consent screen</b>: Audience <b>External</b>; add every account under <b>Test users</b>; under Data access add the scopes <code>drive.metadata.readonly</code>, <code>script.processes</code>, <code>script.projects.readonly</code>.</li>
           <li><b>Clients → Create client → Web application</b>; redirect URI: <code className="break-all">{data?.googleSetup.callbackUrl || '<app url>/api/trigger-monitor/callback'}</code></li>

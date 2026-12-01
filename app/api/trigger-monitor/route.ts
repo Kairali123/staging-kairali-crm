@@ -17,14 +17,18 @@ const command=z.discriminatedUnion('action',[
  z.object({action:z.literal('assign'),key:z.string().max(700),assignee:z.union([emailSchema,z.literal('')])}),
  z.object({action:z.literal('acknowledge'),key:z.string().max(700)}),
  z.object({action:z.literal('disconnect'),email:emailSchema}),
+ z.object({action:z.literal('note'),key:z.string().max(700),text:z.string().trim().min(1).max(1000)}),
+ z.object({action:z.literal('snooze'),key:z.string().max(700),hours:z.number().int().min(0).max(168),reason:z.string().trim().max(200).default('')}),
+ z.object({action:z.literal('alerts'),emails:z.array(emailSchema).max(20)}),
 ])
 export async function GET(req: NextRequest) {
  if(!administrator(req))return NextResponse.json({error:'Super administrator access required'},{status:403,headers:privateHeaders})
- try{const googleSetup=googleConnectionSetup(),state=await readMonitor();return NextResponse.json({...dashboard(state),functions:fnDashboard(state).rows,oauthReady:googleSetup.ready,googleSetup,cronConfigured:Boolean(process.env.CRON_SECRET)},{headers:privateHeaders})}
+ try{const googleSetup=googleConnectionSetup(),state=await readMonitor();return NextResponse.json({...dashboard(state),functions:fnDashboard(state).rows,alertEmails:state.alertEmails||[],tokenDays:Number(process.env.TRIGGER_MONITOR_TOKEN_DAYS??7),oauthReady:googleSetup.ready,googleSetup,cronConfigured:Boolean(process.env.CRON_SECRET)},{headers:privateHeaders})}
  catch{return NextResponse.json({error:'Monitoring storage unavailable. Provision the existing email_trigger_state table and check database access.'},{status:503,headers:privateHeaders})}
 }
 export async function POST(req: NextRequest) {
- if(!administrator(req)||!sameOrigin(req))return NextResponse.json({error:'Administrator and same-origin request required'},{status:403,headers:privateHeaders})
+ const admin=administrator(req)
+ if(!admin||!sameOrigin(req))return NextResponse.json({error:'Administrator and same-origin request required'},{status:403,headers:privateHeaders})
  try {
   const raw=await req.text();if(raw.length>8000)return NextResponse.json({error:'Request too large'},{status:413})
   const parsed=command.safeParse(JSON.parse(raw));if(!parsed.success)return NextResponse.json({error:'Invalid monitoring configuration'},{status:400})
@@ -37,6 +41,13 @@ export async function POST(req: NextRequest) {
     // Linked from a trigger's details: bind that function now, so the link holds even before Google confirms it.
     const p=s.projects.find(p=>p.key===key)!;if(c.functionName)p.functions=Array.from(new Set([...(p.functions||[]),c.functionName]))
     return {saved:true}}
+   if(c.action==='alerts') {s.alertEmails=[...new Set(c.emails)];return {saved:true}}
+   if(c.action==='note'||c.action==='snooze') {
+    const f=s.fns?.find(f=>f.key===c.key);if(!f)throw Error('Trigger not found')
+    if(c.action==='note'){f.notes=[{at:new Date().toISOString(),by:String(admin.name||admin.email||admin.username||'Admin'),text:c.text},...(f.notes||[])].slice(0,30);return {saved:true}}
+    if(c.hours){f.snoozedUntil=new Date(Date.now()+c.hours*3600000).toISOString();f.snoozeReason=c.reason||undefined}else{delete f.snoozedUntil;delete f.snoozeReason}
+    return {saved:true}
+   }
    if(c.action==='connector') {const p=s.projects.find(p=>p.key===c.key);if(!p)throw Error('Project not found');const token=randomBytes(32).toString('base64url');p.connectorHash=hash(token);return {token}}
    if(c.action==='disconnect') {const a=s.accounts.find(a=>a.email===c.email);if(a){delete a.refreshToken;delete a.connectedAt;delete a.scanCursor}for(const p of s.projects.filter(p=>p.email===c.email))delete p.connectorHash;return {saved:true}}
    const t=s.triggers.find(t=>t.key===c.key)||s.fns?.find(f=>f.key===c.key);if(!t)throw Error('Trigger not found')

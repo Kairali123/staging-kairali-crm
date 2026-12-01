@@ -13,11 +13,11 @@ export const reasons = {
   unknown: ['Execution outcome unknown', 'Check the execution log and monitoring connector. Missing telemetry is not proof of success.'],
 } as const
 export type Reason = keyof typeof reasons
-export type Account = { email: string; addedAt: string; connectedAt?: string; refreshToken?: string; lastScan?: string; scanError?: string; scanCursor?: string; processSyncedAt?: string; syncError?: string }
+export type Account = { email: string; addedAt: string; connectedAt?: string; refreshToken?: string; lastScan?: string; scanError?: string; scanCursor?: string; processSyncedAt?: string; syncError?: string; alertedSyncError?: string; expiryWarnedFor?: string }
 export type Project = { key: string; email: string; scriptId: string; name: string; discoveredAt: string; connectorHash?: string; lastInventory?: string; inventoryAt?: string; sheetId?: string; sheetName?: string; sheetOwner?: string; functions?: string[]; mappedAt?: string; mapError?: string }
 export type MonitoredTrigger = { key: string; projectKey: string; triggerId: string; handler: string; type: string; sheetId?: string; sheetName?: string; sheetOwner?: string; createdAt?: string; firstSeen: string; lastSeen: string; removedAt?: string; assignee?: string; acknowledgedAt?: string }
 export type Execution = { key: string; triggerKey: string; runId: string; startedAt: string; finishedAt?: string; durationMs?: number; status: 'Running' | 'Success' | 'Failed'; reason: Reason }
-export type MonitorState = { version: 1; accounts: Account[]; projects: Project[]; triggers: MonitoredTrigger[]; executions: Execution[]; truncatedBefore?: string; heartbeat?: string; fns?: FnStat[]; seenRuns?: Record<string, Record<string, string>> }
+export type MonitorState = { version: 1; accounts: Account[]; projects: Project[]; triggers: MonitoredTrigger[]; executions: Execution[]; truncatedBefore?: string; heartbeat?: string; fns?: FnStat[]; seenRuns?: Record<string, Record<string, string>>; alertEmails?: string[] }
 export const initialEmails = ['sysadmin@kairali.com', 'sunaj.kairali@gmail.com', 'dme2@kairalipharma.com']
 export function emptyState(): MonitorState { return { version: 1, accounts: initialEmails.map(email => ({ email, addedAt: new Date().toISOString() })), projects: [], triggers: [], executions: [] } }
 const date = z.string().datetime()
