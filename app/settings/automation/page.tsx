@@ -4,7 +4,6 @@ import React, { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks/use-auth'
-import { DashboardLayout } from '@/components/dashboard-layout'
 import { AUTOMATION_MODULES, type AutomationModule } from '@/lib/automation-modules'
 import {
   Mail,
@@ -66,7 +65,6 @@ export default function AutomationHubPage() {
   }
 
   return (
-    <DashboardLayout>
       <div className="min-h-screen bg-slate-50/60 pb-16">
         {/* Top Header & Breadcrumb */}
         <div className="bg-white border-b border-slate-200">
@@ -246,6 +244,5 @@ export default function AutomationHubPage() {
           </div>
         </div>
       </div>
-    </DashboardLayout>
   )
 }
