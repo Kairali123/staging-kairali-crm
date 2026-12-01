@@ -323,11 +323,98 @@
   animation: subFunnelBarGrow 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes funnelExitDashRun {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-exit-dash {
+  stroke-dasharray: 6 4;
+  animation: funnelExitDashRun 1.35s linear infinite;
+}
+
+@keyframes funnelPendingDashRun {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-pending-dash {
+  stroke-dasharray: 4 3;
+  animation: funnelPendingDashRun 1.2s linear infinite;
+}
+
+@keyframes funnelSheenSweep {
+  0% {
+    transform: translateX(-340px);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  62% {
+    opacity: 0.85;
+  }
+  85%,
+  100% {
+    transform: translateX(420px);
+    opacity: 0;
+  }
+}
+
+.animate-cone-sheen {
+  animation: funnelSheenSweep 5.2s ease-in-out infinite;
+}
+
+@keyframes funnelDotPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.85);
+    opacity: 0;
+  }
+}
+
+.animate-funnel-ping {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: funnelDotPulse 2.4s ease-out infinite;
+}
+
+@keyframes funnelTitleShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.animate-funnel-shimmer-bar {
+  background-size: 200% 100%;
+  animation: funnelTitleShimmer 3.2s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-funnel-band,
   .animate-funnel-callout,
   .animate-subfunnel-in,
-  .animate-subfunnel-bar {
+  .animate-subfunnel-bar,
+  .animate-exit-dash,
+  .animate-pending-dash,
+  .animate-cone-sheen,
+  .animate-funnel-ping,
+  .animate-funnel-shimmer-bar {
     animation: none !important;
   }
 }

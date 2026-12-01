@@ -984,10 +984,26 @@ export function LeadConversionFunnel({
               {/* LEFT / CENTER: EXACT 3D CONE FUNNEL (A -> F) + COLD/DEAD BRANCH   */}
               {/* ================================================================= */}
               <div className={`${selectedStage ? "xl:col-span-7" : "max-w-6xl mx-auto w-full"} transition-all duration-300`}>
-                <div className="text-center mb-1">
-                  <h3 className="text-lg sm:text-xl font-extrabold text-[#0f2537] tracking-tight leading-snug">
-                    Business Lead Conversion &amp; Sales Funnel Infographic
-                  </h3>
+                <div className="text-center mb-1.5 flex flex-col items-center">
+                  <div className="inline-flex items-center gap-2.5 flex-wrap justify-center">
+                    <h3 className="text-lg sm:text-xl font-extrabold text-[#0f2537] tracking-tight leading-snug">
+                      Business Lead Conversion &amp; Sales Funnel Infographic
+                    </h3>
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 shadow-2xs">
+                      <span className="relative flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                      </span>
+                      Live Flow
+                    </span>
+                  </div>
+                  <div
+                    className="mt-1 h-1 w-48 sm:w-64 rounded-full animate-funnel-shimmer-bar opacity-85"
+                    style={{
+                      backgroundImage:
+                        "linear-gradient(90deg, #dc2626, #f97316, #eab308, #22c55e, #0284c7, #7e22ce, #dc2626)",
+                    }}
+                  />
                 </div>
 
                 <div className="relative w-full overflow-x-auto">
@@ -1050,6 +1066,18 @@ export function LeadConversionFunnel({
                       <filter id="badgeDropShadow" x="-20%" y="-20%" width="140%" height="140%">
                         <feDropShadow dx="0" dy="2" stdDeviation="2.5" floodColor="#0f172a" floodOpacity="0.16" />
                       </filter>
+
+                      {/* Diagonal 3D Specular Glass Sheen Gradient + Cone Clip Silhouette */}
+                      <linearGradient id="coneLiveSheenGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+                        <stop offset="45%" stopColor="#ffffff" stopOpacity="0.22" />
+                        <stop offset="55%" stopColor="#ffffff" stopOpacity="0.26" />
+                        <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+                      </linearGradient>
+
+                      <clipPath id="mainConeSilhouetteClip">
+                        <path d="M 300 56 Q 575 74 850 56 L 800 124 L 750 190 L 700 256 C 680 282, 666 302, 656 322 L 630 390 L 592 472 L 542 436 L 520 390 L 494 322 C 484 302, 470 282, 450 256 L 400 190 L 350 124 Z" />
+                      </clipPath>
                     </defs>
 
                     {/* Subtle Right-Side Angled 3D Shadow Silhouette (tucked cleanly beside cone) */}
@@ -1122,6 +1150,66 @@ export function LeadConversionFunnel({
                       )
                     })}
 
+                    {/* Continuous Sweeping 3D Glass Sheen + Cascading Pipeline Particles Inside Cone */}
+                    <g clipPath="url(#mainConeSilhouetteClip)" style={{ pointerEvents: "none" }}>
+                      <polygon
+                        points="430,40 520,40 410,485 320,485"
+                        fill="url(#coneLiveSheenGrad)"
+                        className="animate-cone-sheen"
+                      />
+                      {[
+                        { path: "M 505 64 C 525 180, 548 300, 574 448", dur: "3.4s", begin: "0s" },
+                        { path: "M 575 68 L 578 456", dur: "2.9s", begin: "1.1s" },
+                        { path: "M 648 64 C 626 180, 604 300, 584 452", dur: "3.6s", begin: "2.1s" },
+                      ].map((stream, sIdx) => (
+                        <circle key={`cascade-${sIdx}`} r="3.2" fill="#ffffff" opacity="0.65">
+                          <animateMotion
+                            dur={stream.dur}
+                            begin={stream.begin}
+                            repeatCount="indefinite"
+                            path={stream.path}
+                          />
+                        </circle>
+                      ))}
+                    </g>
+
+                    {/* Conversion Tip Pulse Ring at Bottom of Purchase (F) + Live Intake Droplets Above Top Rim */}
+                    <g style={{ pointerEvents: "none" }}>
+                      <circle
+                        cx="590"
+                        cy="468"
+                        r="8"
+                        fill="none"
+                        stroke="#9333ea"
+                        strokeWidth="2"
+                        className="animate-funnel-ping"
+                      />
+                      {[
+                        { x1: 445, x2: 472, color: "#ef4444", dur: "2.2s", begin: "0s" },
+                        { x1: 510, x2: 525, color: "#f97316", dur: "2.5s", begin: "0.5s" },
+                        { x1: 575, x2: 575, color: "#eab308", dur: "2.0s", begin: "1.0s" },
+                        { x1: 640, x2: 625, color: "#22c55e", dur: "2.4s", begin: "1.5s" },
+                        { x1: 705, x2: 678, color: "#0284c7", dur: "2.3s", begin: "0.8s" },
+                      ].map((drop, dIdx) => (
+                        <circle key={`intake-${dIdx}`} r="3.5" fill={drop.color} opacity="0.85">
+                          <animateMotion
+                            dur={drop.dur}
+                            begin={drop.begin}
+                            repeatCount="indefinite"
+                            path={`M ${drop.x1} 12 Q ${(drop.x1 + drop.x2) / 2} 34 ${drop.x2} 56`}
+                          />
+                          <animate
+                            attributeName="opacity"
+                            values="0;0.9;0.9;0"
+                            keyTimes="0;0.2;0.82;1"
+                            dur={drop.dur}
+                            begin={drop.begin}
+                            repeatCount="indefinite"
+                          />
+                        </circle>
+                      ))}
+                    </g>
+
                     {/* 3D Hollow Top Opening Rim of Cone (Above Stage A) */}
                     <ellipse
                       cx="575"
@@ -1153,7 +1241,7 @@ export function LeadConversionFunnel({
                         y2="61"
                         stroke="#e11d48"
                         strokeWidth="1.8"
-                        strokeDasharray="3 3"
+                        className="animate-pending-dash"
                       />
                       <circle cx="846" cy="61" r="3.5" fill="#e11d48" stroke="#ffffff" strokeWidth="1.3" />
                       <g transform="translate(866, 50)">
@@ -1199,7 +1287,7 @@ export function LeadConversionFunnel({
                         y2="200"
                         stroke="#d97706"
                         strokeWidth="1.8"
-                        strokeDasharray="3 3"
+                        className="animate-pending-dash"
                       />
                       <circle cx="750" cy="200" r="3.5" fill="#d97706" stroke="#ffffff" strokeWidth="1.3" />
                       <g transform="translate(768, 190)">
@@ -1337,7 +1425,7 @@ export function LeadConversionFunnel({
                           count: exitE,
                           pct: exitEPct,
                         },
-                      ].map(ex => {
+                      ].map((ex, exIdx) => {
                         const hasFlow = ex.count > 0
                         return (
                           <g key={`exit-${ex.stage}`}>
@@ -1346,10 +1434,21 @@ export function LeadConversionFunnel({
                               fill="none"
                               stroke="#be123c"
                               strokeWidth={isColdSelected || isColdHovered ? 2.5 : hasFlow ? 2 : 1.3}
-                              strokeDasharray="5 4"
-                              opacity={hasFlow ? (isColdSelected || isColdHovered ? 0.96 : 0.8) : 0.35}
+                              strokeDasharray={hasFlow ? undefined : "5 4"}
+                              className={hasFlow ? "animate-exit-dash" : undefined}
+                              opacity={hasFlow ? (isColdSelected || isColdHovered ? 0.96 : 0.82) : 0.35}
                               markerEnd="url(#coldExitArrow)"
                             />
+                            {hasFlow && (
+                              <circle r="3" fill="#e11d48" stroke="#ffffff" strokeWidth="1" style={{ pointerEvents: "none" }}>
+                                <animateMotion
+                                  dur={`${2.4 + exIdx * 0.25}s`}
+                                  begin={`${exIdx * 0.45}s`}
+                                  repeatCount="indefinite"
+                                  path={ex.path}
+                                />
+                              </circle>
+                            )}
                             <circle
                               cx={ex.ox}
                               cy={ex.oy}
@@ -1624,7 +1723,7 @@ export function LeadConversionFunnel({
                           onMouseEnter={() => setHoveredStageKey(band.key)}
                           onMouseLeave={() => setHoveredStageKey(null)}
                         >
-                          {/* Horizontal Colored Pointer Line from Circle to Cone Band */}
+                          {/* Horizontal Colored Pointer Line from Circle to Cone Band + Traveling Signal Bead */}
                           <line
                             x1="84"
                             y1={band.cy}
@@ -1633,8 +1732,43 @@ export function LeadConversionFunnel({
                             stroke={th.lineStroke}
                             strokeWidth={isSelected || isHovered ? 3.6 : 2.6}
                           />
+                          <circle
+                            cy={band.cy}
+                            r="3"
+                            fill="#ffffff"
+                            stroke={th.lineStroke}
+                            strokeWidth="1.6"
+                            style={{ pointerEvents: "none" }}
+                          >
+                            <animate
+                              attributeName="cx"
+                              from="88"
+                              to={String(band.dotX - 6)}
+                              dur={`${2.5 + idx * 0.18}s`}
+                              begin={`${idx * 0.35}s`}
+                              repeatCount="indefinite"
+                            />
+                            <animate
+                              attributeName="opacity"
+                              values="0;0.95;0.95;0"
+                              keyTimes="0;0.15;0.85;1"
+                              dur={`${2.5 + idx * 0.18}s`}
+                              begin={`${idx * 0.35}s`}
+                              repeatCount="indefinite"
+                            />
+                          </circle>
 
-                          {/* Terminal Pointer Dot Inside the 3D Cone */}
+                          {/* Terminal Pointer Dot + Soft Halo Ping Inside the 3D Cone */}
+                          <circle
+                            cx={band.dotX}
+                            cy={band.cy}
+                            r="7.5"
+                            fill="none"
+                            stroke={th.lineStroke}
+                            strokeWidth="1.5"
+                            className="animate-funnel-ping"
+                            style={{ animationDelay: `${idx * 320}ms`, pointerEvents: "none" }}
+                          />
                           <circle
                             cx={band.dotX}
                             cy={band.cy}
