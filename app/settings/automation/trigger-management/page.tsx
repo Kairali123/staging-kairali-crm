@@ -20,7 +20,7 @@ async function request(url: string, body?: unknown) {
 function GoogleLink({ url, children }: { url?: string | null; children: React.ReactNode }) {
   return url
     ? <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-indigo-700 hover:underline">{children}<ExternalLink size={13} /></a>
-    : <span className="text-sm text-slate-400">{children}: register script ID</span>
+    : <span className="text-sm text-slate-400">{children}: add Script ID below</span>
 }
 
 export default function TriggerManagement() {
@@ -29,7 +29,7 @@ export default function TriggerManagement() {
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState(() => params.get('connection') === 'success' ? 'Google account connected. Its triggers are being loaded; this can take a minute.' : params.get('connection') === 'failed' ? 'Google connection failed. Sign in with the same account you added and allow all requested access.' : '')
   const [tab, setTab] = useState<'dashboard' | 'projects'>('dashboard'), [email, setEmail] = useState(''), [account, setAccount] = useState('all'), [query, setQuery] = useState(''), [status, setStatus] = useState('all')
-  const [selected, setSelected] = useState<string | null>(params.get('trigger')), [assignee, setAssignee] = useState('')
+  const [selected, setSelected] = useState<string | null>(params.get('trigger')), [assignee, setAssignee] = useState(''), [scriptInput, setScriptInput] = useState('')
   const [projectEmail, setProjectEmail] = useState(''), [scriptId, setScriptId] = useState(''), [projectName, setProjectName] = useState('')
   const refresh = useCallback(async () => { try { setData(await request('/api/trigger-monitor')); setError('') } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load dashboard') } }, [])
   useEffect(() => {
@@ -114,11 +114,30 @@ export default function TriggerManagement() {
       {detail && <section className="rounded-xl border border-indigo-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{detail.projectName} → <span className="font-mono">{detail.functionName}</span></h2><button className={control} onClick={() => setSelected(null)}>Close</button></div>
         <div className="mt-4 grid gap-4 md:grid-cols-3">{([
-          ['Account (trigger runs as)', detail.email], ['Sheet', detail.sheetName || 'Unknown — register this script ID in Accounts & Projects'], ['Sheet owner', detail.sheetOwner || '—'],
+          ['Account (trigger runs as)', detail.email], ['Sheet', detail.sheetName || (detail.scriptId ? 'No sheet (standalone script) or not visible to this account' : 'Unknown — add the Script ID below')], ['Sheet owner', detail.sheetOwner || '—'],
           ['Trigger type', detail.processType === 'TIME_DRIVEN' ? 'Time-driven' : detail.processType === 'TRIGGER' ? 'Event (edit / form submit / etc.)' : detail.processType], ['First seen', stamp(detail.firstSeen)], ['Consecutive failures', String(detail.consecutiveFailures)],
           ['Last success', stamp(detail.lastSuccessAt)], ['Last failure', stamp(detail.lastFailureAt)], ['Script ID', detail.scriptId || '—'],
         ] as const).map(([k, v]) => <div key={k}><p className="text-xs text-slate-500">{k}</p><p className="mt-1 break-words text-sm">{v}</p></div>)}</div>
         <div className="my-5 flex flex-wrap gap-5"><GoogleLink url={detail.sheetUrl}>Open sheet</GoogleLink><GoogleLink url={detail.scriptUrl}>Open script</GoogleLink><GoogleLink url={detail.logsUrl}>Execution logs (exact error)</GoogleLink></div>
+        {!detail.scriptId && <form className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-4" onSubmit={e => {
+          e.preventDefault()
+          // Accept a Script ID or any script editor / executions URL (…/projects/<id>/…).
+          const id = scriptInput.match(/\/projects\/([\w-]{10,200})/)?.[1] || scriptInput.trim()
+          void perform(async () => {
+            const r = await request('/api/trigger-monitor', { action: 'project', email: detail.email, scriptId: id, name: detail.projectName, functionName: detail.functionName, key: detail.key })
+            setScriptInput('')
+            setNotice(r.linked
+              ? `Script linked${r.sheetName ? ` · Sheet: ${r.sheetName}` : ''}. Open script / sheet links now work for every trigger of "${detail.projectName}".${r.mapError ? ` Google could not verify it yet: ${r.mapError}` : ''}`
+              : `Saved, but Google reports this script as "${r.title}", not "${detail.projectName}". Check the Script ID and try again.`)
+          })
+        }}>
+          <p className="text-sm font-semibold text-amber-900">Link this project&apos;s script (one time)</p>
+          <p className="mt-1 text-xs text-amber-800">Open <strong>Execution logs</strong> above → click this project → copy the browser URL and paste it here (or Project Settings → Script ID). Saved for every trigger of this project.</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <input required aria-label="Script ID or script URL" placeholder="Script ID or script editor URL" value={scriptInput} onChange={e => setScriptInput(e.target.value)} className={`${control} min-w-0 flex-1 font-mono`} />
+            <button disabled={busy || !scriptInput.trim()} className={primary}>Save Script ID</button>
+          </div>
+        </form>}
         <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void perform(async () => { await request('/api/trigger-monitor', { action: 'assign', key: detail.key, assignee }); setNotice('Developer assignment saved.') }) }}>
           <input aria-label="Assigned developer email" type="email" placeholder="Developer email" value={assignee} onChange={e => setAssignee(e.target.value)} className={control} />
           <button disabled={busy} className={primary}>Assign developer</button>

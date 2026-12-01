@@ -12,7 +12,7 @@ const command=z.discriminatedUnion('action',[
  z.object({action:z.literal('account'),email:emailSchema}),
  z.object({action:z.literal('scan'),email:emailSchema}),
  z.object({action:z.literal('sync'),email:emailSchema}),
- z.object({action:z.literal('project'),email:emailSchema,scriptId:googleId,name:z.string().trim().min(1).max(200)}),
+ z.object({action:z.literal('project'),email:emailSchema,scriptId:googleId,name:z.string().trim().min(1).max(200),functionName:z.string().regex(/^[\w$]{1,150}$/).optional(),key:z.string().max(700).optional()}),
  z.object({action:z.literal('connector'),key:z.string().max(500)}),
  z.object({action:z.literal('assign'),key:z.string().max(700),assignee:z.union([emailSchema,z.literal('')])}),
  z.object({action:z.literal('acknowledge'),key:z.string().max(700)}),
@@ -33,7 +33,10 @@ export async function POST(req: NextRequest) {
   if(c.action==='sync'){try{return NextResponse.json(await syncProcesses(c.email,60),{headers:privateHeaders})}catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Sync failed'},{status:502,headers:privateHeaders})}}
   const result=await monitorTransaction(s=>{
    if(c.action==='account') {if(!s.accounts.some(a=>a.email===c.email)){if(s.accounts.length>=50)throw Error('Maximum 50 accounts');s.accounts.push({email:c.email,addedAt:new Date().toISOString()})}return {saved:true}}
-   if(c.action==='project') {if(!s.accounts.some(a=>a.email===c.email))throw Error('Add the account first');const key=projectKey(c.email,c.scriptId);if(!s.projects.some(p=>p.key===key)){if(s.projects.length>=1000)throw Error('Maximum 1000 projects');s.projects.push({key,email:c.email,scriptId:c.scriptId,name:c.name,discoveredAt:new Date().toISOString()})}return {saved:true}}
+   if(c.action==='project') {if(!s.accounts.some(a=>a.email===c.email))throw Error('Add the account first');const key=projectKey(c.email,c.scriptId);if(!s.projects.some(p=>p.key===key)){if(s.projects.length>=1000)throw Error('Maximum 1000 projects');s.projects.push({key,email:c.email,scriptId:c.scriptId,name:c.name,discoveredAt:new Date().toISOString()})}
+    // Linked from a trigger's details: bind that function now, so the link holds even before Google confirms it.
+    const p=s.projects.find(p=>p.key===key)!;if(c.functionName)p.functions=Array.from(new Set([...(p.functions||[]),c.functionName]))
+    return {saved:true}}
    if(c.action==='connector') {const p=s.projects.find(p=>p.key===c.key);if(!p)throw Error('Project not found');const token=randomBytes(32).toString('base64url');p.connectorHash=hash(token);return {token}}
    if(c.action==='disconnect') {const a=s.accounts.find(a=>a.email===c.email);if(a){delete a.refreshToken;delete a.connectedAt;delete a.scanCursor}for(const p of s.projects.filter(p=>p.email===c.email))delete p.connectorHash;return {saved:true}}
    const t=s.triggers.find(t=>t.key===c.key)||s.fns?.find(f=>f.key===c.key);if(!t)throw Error('Trigger not found')
@@ -42,7 +45,14 @@ export async function POST(req: NextRequest) {
    return {saved:true}
   })
   // A newly registered script: learn its title, sheet and functions right away (best effort; cron retries).
-  if(c.action==='project')await mapProject(c.email,c.scriptId).catch(()=>{})
+  if(c.action==='project'){
+   await mapProject(c.email,c.scriptId).catch(()=>{})
+   if(c.key){
+    // Tell the user whether the trigger now resolves to this script (Google may report a different title).
+    const state=await readMonitor(),row=fnDashboard(state).rows.find(r=>r.key===c.key),p=state.projects.find(p=>p.key===projectKey(c.email,c.scriptId))
+    return NextResponse.json({...result,linked:row?.scriptId===c.scriptId,title:p?.name,sheetName:p?.sheetName,mapError:p?.mapError},{headers:privateHeaders})
+   }
+  }
   return NextResponse.json(result,{headers:privateHeaders})
  }catch{return NextResponse.json({error:'Operation could not be completed. Check account/project registration and storage, then retry.'},{status:400,headers:privateHeaders})}
 }

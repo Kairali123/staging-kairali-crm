@@ -103,7 +103,7 @@ export async function mapProject(email: string, scriptId: string) {
     await monitorTransaction(s=>{
       const p=s.projects.find(x=>x.key===key);if(!p)return
       if(project.title)p.name=project.title
-      p.functions=Array.from(new Set(runs.map(r=>r.functionName).filter((f):f is string=>Boolean(f))))
+      p.functions=Array.from(new Set([...(p.functions||[]),...runs.map(r=>r.functionName).filter((f):f is string=>Boolean(f))]))
       if(project.parentId){p.sheetId=project.parentId;if(sheet?.name)p.sheetName=sheet.name;const owner=sheet?.owners?.[0]?.emailAddress;if(owner)p.sheetOwner=owner.toLowerCase()}
       p.mappedAt=new Date().toISOString();p.mapError=undefined
     })
