@@ -293,6 +293,19 @@ function Pagination({ total, page, perPage, onPage, onPerPage }: {
     );
 }
 
+/** Plain-language reason a lead is Retry Pending / Critical Lost; "" for Received. */
+function leadReason(lead: ReconciledLead): string {
+    if (lead.status === "FOUND") return "";
+    const d = lead.deciding;
+    const why = !d
+        ? "Lead was sent to DialShree, but no call log has been received for it yet."
+        : `${lead.callCount} call log${lead.callCount === 1 ? "" : "s"} received, but the latest call (${fmtDateTime(d.call_start_time)}) ended with outcome "${d.outcome || "blank"}", which is not a final disposition — and no later call with a final outcome has happened.`;
+    const age = lead.retryStage === "CRITICAL_LOST"
+        ? `72+ hours have passed since it was sent (${lead.daysPending} day${lead.daysPending === 1 ? "" : "s"}), so it is marked CRITICAL LOST.`
+        : "Less than 72 hours since it was sent, so it is still RETRY PENDING.";
+    return `${why} ${age}`;
+}
+
 // ─── Call Logs Modal ──────────────────────────────────────────────────────────
 
 function CallLogsModal({
@@ -400,13 +413,6 @@ function CallLogsModal({
                 <div style={{ padding: "16px 20px", overflowY: "auto", flex: 1 }}>
                     {lead.status !== "FOUND" && (() => {
                         const critical = lead.retryStage === "CRITICAL_LOST";
-                        const d = lead.deciding;
-                        const why = !d
-                            ? "Lead was sent to DialShree, but no call log has been received for it yet."
-                            : `${lead.callCount} call log${lead.callCount === 1 ? "" : "s"} received, but the latest call (${fmtDateTime(d.call_start_time)}) ended with outcome "${d.outcome || "blank"}", which is not a final disposition — and no later call with a final outcome has happened.`;
-                        const age = critical
-                            ? `72+ hours have passed since it was sent (${lead.daysPending} day${lead.daysPending === 1 ? "" : "s"}), so it is marked CRITICAL LOST.`
-                            : "Less than 72 hours since it was sent, so it is still RETRY PENDING.";
                         return (
                             <div style={{
                                 marginBottom: 14, padding: "10px 14px", borderRadius: 8, fontSize: 12.5, lineHeight: 1.5,
@@ -414,7 +420,7 @@ function CallLogsModal({
                                 border: `1px solid ${critical ? "#fecaca" : "#fde68a"}`,
                                 color: critical ? "#991b1b" : "#92400e",
                             }}>
-                                <strong>Why {critical ? "Critical Lost" : "Retry Pending"}:</strong> {why} {age}
+                                <strong>Why {critical ? "Critical Lost" : "Retry Pending"}:</strong> {leadReason(lead)}
                             </div>
                         );
                     })()}
@@ -767,7 +773,7 @@ export default function DialShreeLeadLostPage() {
             setError(e.message || "Failed to export");
             return;
         }
-        const headers = ["Lead ID", "Client Name", "Mobile", "Company", "Data Source", "Sent Date", "No. of Days", "Status", "Call Count", "Outcome", "Call Status"];
+        const headers = ["Lead ID", "Client Name", "Mobile", "Company", "Data Source", "Sent Date", "No. of Days", "Status", "Call Count", "Outcome", "Call Status", "Reason"];
         const rows = allLeads.map(l => [
             l.id,
             l.name_of_client,
@@ -779,7 +785,8 @@ export default function DialShreeLeadLostPage() {
             l.status === "FOUND" ? "RECEIVED" : (l.retryStage === "CRITICAL_LOST" ? "CRITICAL LOST" : "RETRY PENDING"),
             l.callCount,
             l.deciding ? l.deciding.outcome : "",
-            l.deciding ? l.deciding.call_status : ""
+            l.deciding ? l.deciding.call_status : "",
+            leadReason(l)
         ]);
         const csvContent = [headers.join(","), ...rows.map(e => e.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
         const url = URL.createObjectURL(new Blob(["﻿" + csvContent], { type: "text/csv;charset=utf-8;" }));
