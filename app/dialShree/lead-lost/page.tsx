@@ -398,6 +398,26 @@ function CallLogsModal({
 
                 {/* Body */}
                 <div style={{ padding: "16px 20px", overflowY: "auto", flex: 1 }}>
+                    {lead.status !== "FOUND" && (() => {
+                        const critical = lead.retryStage === "CRITICAL_LOST";
+                        const d = lead.deciding;
+                        const why = !d
+                            ? "Lead was sent to DialShree, but no call log has been received for it yet."
+                            : `${lead.callCount} call log${lead.callCount === 1 ? "" : "s"} received, but the latest call (${fmtDateTime(d.call_start_time)}) ended with outcome "${d.outcome || "blank"}", which is not a final disposition — and no later call with a final outcome has happened.`;
+                        const age = critical
+                            ? `72+ hours have passed since it was sent (${lead.daysPending} day${lead.daysPending === 1 ? "" : "s"}), so it is marked CRITICAL LOST.`
+                            : "Less than 72 hours since it was sent, so it is still RETRY PENDING.";
+                        return (
+                            <div style={{
+                                marginBottom: 14, padding: "10px 14px", borderRadius: 8, fontSize: 12.5, lineHeight: 1.5,
+                                background: critical ? "#fef2f2" : "#fffbeb",
+                                border: `1px solid ${critical ? "#fecaca" : "#fde68a"}`,
+                                color: critical ? "#991b1b" : "#92400e",
+                            }}>
+                                <strong>Why {critical ? "Critical Lost" : "Retry Pending"}:</strong> {why} {age}
+                            </div>
+                        );
+                    })()}
                     {loading && (
                         <div style={{ padding: 40, textAlign: "center", color: "#64748b" }}>
                             <div style={{
