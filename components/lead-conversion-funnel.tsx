@@ -324,6 +324,13 @@ function roundPct1(n: number, d: number): number {
   return Math.round(raw * 10) / 10
 }
 
+function roundPct2(n: number, d: number): number {
+  if (!d || n <= 0) return 0
+  const raw = (n / d) * 100
+  if (raw > 0 && raw < 0.01) return 0.01
+  return Math.round(raw * 100) / 100
+}
+
 export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<FunnelStageKey, boolean> {
   const rawAssigned = (lead.assignedTo || "").trim()
   const hasAssign = Boolean(rawAssigned)
@@ -448,7 +455,14 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
       crmSubtitle: STAGE_THEMES[k].crmSubtitle,
       description: descriptions[k],
       count,
-      pctOfTotal: k === "A" ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, totalLeads),
+      pctOfTotal:
+        k === "A"
+          ? totalLeads > 0
+            ? 100
+            : 0
+          : k === "X"
+          ? roundPct2(count, totalLeads)
+          : roundPct1(count, totalLeads),
       pctOfPrev: idx === 0 ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, prevCount),
       sources,
     }
@@ -458,21 +472,21 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
   return {
     totalLeads,
     conversionRatePct: roundPct1(stageCounts.F, totalLeads),
-    coldRatePct: roundPct1(totalCold, totalLeads),
+    coldRatePct: roundPct2(totalCold, totalLeads),
     coldBreakdown: {
       kserveNotQualified,
-      kserveNotQualifiedPct: roundPct1(kserveNotQualified, totalCold),
+      kserveNotQualifiedPct: roundPct2(kserveNotQualified, totalLeads),
       salesColdDead,
-      salesColdDeadPct: roundPct1(salesColdDead, totalCold),
+      salesColdDeadPct: roundPct2(salesColdDead, totalLeads),
       stageExits: {
         fromB,
-        fromBPct: roundPct1(fromB, totalCold),
+        fromBPct: roundPct2(fromB, totalLeads),
         fromC,
-        fromCPct: roundPct1(fromC, totalCold),
+        fromCPct: roundPct2(fromC, totalLeads),
         fromD,
-        fromDPct: roundPct1(fromD, totalCold),
+        fromDPct: roundPct2(fromD, totalLeads),
         fromE,
-        fromEPct: roundPct1(fromE, totalCold),
+        fromEPct: roundPct2(fromE, totalLeads),
       },
     },
     stages,
@@ -686,21 +700,22 @@ export function LeadConversionFunnel({
   }, [effectivePopupLeads, popupSearch])
 
   const popupTheme = popupState ? STAGE_THEMES[popupState.stageKey] : STAGE_THEMES.A
+  const totalFunnelLeads = funnel?.totalLeads ?? 0
   const coldStage = useMemo(() => stages.find(s => s.key === "X") || null, [stages])
   const coldCount = coldStage?.count ?? 0
   const coldPct = coldStage?.pctOfTotal ?? funnel?.coldRatePct ?? 0
   const coldKserveNq = funnel?.coldBreakdown?.kserveNotQualified ?? 0
   const coldSales = funnel?.coldBreakdown?.salesColdDead ?? Math.max(0, coldCount - coldKserveNq)
-  const coldKserveNqPct = funnel?.coldBreakdown?.kserveNotQualifiedPct ?? roundPct1(coldKserveNq, coldCount)
-  const coldSalesPct = funnel?.coldBreakdown?.salesColdDeadPct ?? roundPct1(coldSales, coldCount)
+  const coldKserveNqPct = funnel?.coldBreakdown?.kserveNotQualifiedPct ?? roundPct2(coldKserveNq, totalFunnelLeads)
+  const coldSalesPct = funnel?.coldBreakdown?.salesColdDeadPct ?? roundPct2(coldSales, totalFunnelLeads)
   const exitB = funnel?.coldBreakdown?.stageExits?.fromB ?? coldKserveNq
-  const exitBPct = funnel?.coldBreakdown?.stageExits?.fromBPct ?? roundPct1(exitB, coldCount)
+  const exitBPct = funnel?.coldBreakdown?.stageExits?.fromBPct ?? roundPct2(exitB, totalFunnelLeads)
   const exitC = funnel?.coldBreakdown?.stageExits?.fromC ?? 0
-  const exitCPct = funnel?.coldBreakdown?.stageExits?.fromCPct ?? roundPct1(exitC, coldCount)
+  const exitCPct = funnel?.coldBreakdown?.stageExits?.fromCPct ?? roundPct2(exitC, totalFunnelLeads)
   const exitD = funnel?.coldBreakdown?.stageExits?.fromD ?? 0
-  const exitDPct = funnel?.coldBreakdown?.stageExits?.fromDPct ?? roundPct1(exitD, coldCount)
+  const exitDPct = funnel?.coldBreakdown?.stageExits?.fromDPct ?? roundPct2(exitD, totalFunnelLeads)
   const exitE = funnel?.coldBreakdown?.stageExits?.fromE ?? 0
-  const exitEPct = funnel?.coldBreakdown?.stageExits?.fromEPct ?? roundPct1(exitE, coldCount)
+  const exitEPct = funnel?.coldBreakdown?.stageExits?.fromEPct ?? roundPct2(exitE, totalFunnelLeads)
   const isColdSelected = selectedStageKey === "X"
   const isColdHovered = hoveredStageKey === "X"
 
@@ -964,7 +979,7 @@ export function LeadConversionFunnel({
                         fontWeight="800"
                         letterSpacing="0.06em"
                       >
-                        FUNNEL EXIT SHARE %
+                        STAGE EXIT % OF TOTAL
                       </text>
 
                       {/* 4 Stage Leak-Out Arrows (B, C, D, E) + Share % Pill Right Under Each Arrow */}
@@ -1034,7 +1049,7 @@ export function LeadConversionFunnel({
                               stroke="#ffffff"
                               strokeWidth="1.5"
                             />
-                            {/* Share of Cold % + Count Badge Directly Underneath the Arrow */}
+                            {/* Stage Exit Count & % of Total Leads Badge Directly Underneath Each Arrow */}
                             <g
                               transform={`translate(${ex.pillX}, ${ex.pillY})`}
                               opacity={hasFlow || loading ? 1 : 0.58}
@@ -1044,7 +1059,7 @@ export function LeadConversionFunnel({
                                 y="0"
                                 rx="6"
                                 ry="6"
-                                width="110"
+                                width="114"
                                 height="18"
                                 fill={hasFlow ? "#fff1f2" : "#f8fafc"}
                                 stroke={hasFlow ? "#fda4af" : "#cbd5e1"}
@@ -1052,7 +1067,7 @@ export function LeadConversionFunnel({
                               />
                               <circle cx="9" cy="9" r="3.5" fill={ex.dotColor} />
                               <text
-                                x="59"
+                                x="61"
                                 y="12.5"
                                 textAnchor="middle"
                                 fill={hasFlow ? "#881337" : "#64748b"}
@@ -1061,7 +1076,7 @@ export function LeadConversionFunnel({
                               >
                                 {loading && !funnel
                                   ? `${ex.stage}: ...`
-                                  : `${ex.stage}: ${ex.pct}% (${ex.count.toLocaleString("en-IN")})`}
+                                  : `${ex.stage}: ${ex.count.toLocaleString("en-IN")} (${ex.pct}%)`}
                               </text>
                             </g>
                           </g>
@@ -1490,18 +1505,18 @@ export function LeadConversionFunnel({
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                          <span className="font-bold text-slate-500">Exit Share:</span>
+                          <span className="font-bold text-slate-500">Exit % of Total:</span>
                           <span className="px-1.5 py-0.5 rounded bg-orange-50 border border-orange-200 text-orange-800 font-bold">
-                            B: {exitBPct}% ({exitB.toLocaleString("en-IN")})
+                            B: {exitB.toLocaleString("en-IN")} ({exitBPct}%)
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 font-bold">
-                            C: {exitCPct}% ({exitC.toLocaleString("en-IN")})
+                            C: {exitC.toLocaleString("en-IN")} ({exitCPct}%)
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
-                            D: {exitDPct}% ({exitD.toLocaleString("en-IN")})
+                            D: {exitD.toLocaleString("en-IN")} ({exitDPct}%)
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-800 font-bold">
-                            E: {exitEPct}% ({exitE.toLocaleString("en-IN")})
+                            E: {exitE.toLocaleString("en-IN")} ({exitEPct}%)
                           </span>
                         </div>
                       </div>

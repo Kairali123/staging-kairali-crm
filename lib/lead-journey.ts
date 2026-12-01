@@ -1627,6 +1627,13 @@ function roundPct1(numerator: number, denominator: number): number {
   return Math.round(raw * 10) / 10
 }
 
+function roundPct2(numerator: number, denominator: number): number {
+  if (!denominator || numerator <= 0) return 0
+  const raw = (numerator / denominator) * 100
+  if (raw > 0 && raw < 0.01) return 0.01
+  return Math.round(raw * 100) / 100
+}
+
 function buildFunnelCacheKey(options: DateFilterOptions): string {
   const preset = options.preset || 'today'
   const s = (options.startDate || '').trim()
@@ -2013,7 +2020,14 @@ async function loadClassifiedFunnelDataset(
       crmSubtitle: meta.crmSubtitle,
       description: meta.description,
       count,
-      pctOfTotal: meta.key === 'A' ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, totalLeads),
+      pctOfTotal:
+        meta.key === 'A'
+          ? totalLeads > 0
+            ? 100
+            : 0
+          : meta.key === 'X'
+          ? roundPct2(count, totalLeads)
+          : roundPct1(count, totalLeads),
       pctOfPrev: idx === 0 ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, prevCount),
       sources,
     }
@@ -2023,21 +2037,21 @@ async function loadClassifiedFunnelDataset(
   const summary: LeadFunnelSummary = {
     totalLeads,
     conversionRatePct: roundPct1(stageCounts.F, totalLeads),
-    coldRatePct: roundPct1(totalColdCount, totalLeads),
+    coldRatePct: roundPct2(totalColdCount, totalLeads),
     coldBreakdown: {
       kserveNotQualified: kserveNotQualifiedCount,
-      kserveNotQualifiedPct: roundPct1(kserveNotQualifiedCount, totalColdCount),
+      kserveNotQualifiedPct: roundPct2(kserveNotQualifiedCount, totalLeads),
       salesColdDead: salesColdDeadCount,
-      salesColdDeadPct: roundPct1(salesColdDeadCount, totalColdCount),
+      salesColdDeadPct: roundPct2(salesColdDeadCount, totalLeads),
       stageExits: {
         fromB: exitFromB,
-        fromBPct: roundPct1(exitFromB, totalColdCount),
+        fromBPct: roundPct2(exitFromB, totalLeads),
         fromC: exitFromC,
-        fromCPct: roundPct1(exitFromC, totalColdCount),
+        fromCPct: roundPct2(exitFromC, totalLeads),
         fromD: exitFromD,
-        fromDPct: roundPct1(exitFromD, totalColdCount),
+        fromDPct: roundPct2(exitFromD, totalLeads),
         fromE: exitFromE,
-        fromEPct: roundPct1(exitFromE, totalColdCount),
+        fromEPct: roundPct2(exitFromE, totalLeads),
       },
     },
     stages,
