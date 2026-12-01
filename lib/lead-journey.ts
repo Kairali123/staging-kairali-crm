@@ -1268,14 +1268,14 @@ export const FUNNEL_STAGE_META: Array<{
   {
     key: 'D',
     title: 'Intent',
-    crmSubtitle: 'Contacted & Dialed',
-    description: 'Assigned leads with at least one sales outreach call or follow-up attempt',
+    crmSubtitle: 'First Contact - Sales Pitch',
+    description: 'Leads reached with First Contact - Sales Pitch / initial sales pitch disposition',
   },
   {
     key: 'E',
     title: 'Evaluation',
-    crmSubtitle: 'Pitch & Follow-up',
-    description: 'Connected prospects engaged in Sales Pitch, Meeting, Consultation, or Negotiation',
+    crmSubtitle: 'Meeting - Followup - Negotiation',
+    description: 'Leads in active evaluation with Meeting - Followup - Negotiation / Doctor Consultation disposition',
   },
   {
     key: 'F',
@@ -1335,7 +1335,8 @@ async function loadClassifiedFunnelDataset(
        MAX(CASE WHEN LOWER(COALESCE(sbn.Assign_To_MR_Main, '')) REGEXP 'data[[:space:]]*backup.*delete|deleted' THEN 1 ELSE 0 END) AS is_deleted,
        MAX(CASE WHEN LOWER(TRIM(COALESCE(sbn.Assign_To_MR_Main, ''))) = 'kserve' THEN 1 ELSE 0 END) AS is_kserve_only,
        MAX(CASE WHEN COALESCE(TRIM(sbn.Enquiry_Status_Last), '') != '' THEN 1 ELSE 0 END) AS has_sbn_status,
-       MAX(CASE WHEN LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'meet|pitch|negoti|follow|interest|hot|warm|consult|visit|quote|propos|call back|callback|transfer|convert|order|book|won' THEN 1 ELSE 0 END) AS has_sbn_engaged,
+       MAX(CASE WHEN LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'first[[:space:]]*contact|sales[[:space:]]*pitch|call[[:space:]]*back|callback' THEN 1 ELSE 0 END) AS has_sbn_intent,
+       MAX(CASE WHEN LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'meeting|followup|follow-up|negoti|doctor[[:space:]]*consult' THEN 1 ELSE 0 END) AS has_sbn_eval,
        MAX(CASE
          WHEN COALESCE(sbn.Converted_Amount, 0) > 0
            OR COALESCE(TRIM(sbn.Converted_Date), '') != ''
@@ -1350,15 +1351,17 @@ async function loadClassifiedFunnelDataset(
 
   const rows: any[] = baseRows || []
   const allIds = rows.map(r => String(r.lead_id).trim()).filter(Boolean)
+  const leadIdSet = new Set<string>(allIds)
   const kserveIds = rows
     .filter(r => Number(r.is_kserve_only) === 1 && Number(r.is_deleted) === 0)
     .map(r => String(r.lead_id).trim())
     .filter(Boolean)
 
-  const fmsCallSet = new Set<string>()
-  const fmsEngagedSet = new Set<string>()
+  const fmsIntentSet = new Set<string>()
+  const fmsEvalSet = new Set<string>()
   const fmsConvSet = new Set<string>()
-  const faCallSet = new Set<string>()
+  const faIntentSet = new Set<string>()
+  const faEvalSet = new Set<string>()
   const kserveNonQualSet = new Set<string>()
 
   if (allIds.length > 0) {
@@ -1372,14 +1375,17 @@ async function loadClassifiedFunnelDataset(
       kserveChunks.push(kserveIds.slice(i, i + 1500))
     }
 
-    const [fmsChunkResults, faChunkResults, avrChunkResults] = await Promise.all([
+    const startBound = String(params[0] || '2026-01-01 00:00:00')
+
+    const [fmsChunkResults, salesSheetFollowupRes, faChunkResults, avrChunkResults] = await Promise.all([
       Promise.all(
         chunks.map(chunk =>
           pool
             .query(
               `SELECT
                  lead_id,
-                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'meet|pitch|negoti|follow|interest|hot|warm|consult|visit|quote|propos|call back|callback|transfer|convert|order|book|won' THEN 1 ELSE 0 END) AS has_engaged,
+                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'first[[:space:]]*contact|sales[[:space:]]*pitch|call[[:space:]]*back|callback' THEN 1 ELSE 0 END) AS has_intent,
+                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'meeting|followup|follow-up|negoti|doctor[[:space:]]*consult' THEN 1 ELSE 0 END) AS has_eval,
                  MAX(CASE
                    WHEN COALESCE(Conversion_Amount, 0) > 0
                      OR LOWER(COALESCE(Full_Disposition, '')) REGEXP 'convert|order|book|won|paid'
@@ -1394,10 +1400,34 @@ async function loadClassifiedFunnelDataset(
             .catch(() => [[]])
         )
       ),
+      // Also capture Sales Team follow-up rows stored with /1, /2, -DC-, @ suffixes in Main/FollowUp sheets
+      pool
+        .query(
+          `SELECT
+             lead_id,
+             Full_Disposition,
+             Conversion_Amount,
+             Lead_Conversion,
+             Order_Sales_Saved_Staus
+            FROM lead_fms
+           WHERE from_sheet IN ('Main', 'FollowUp')
+             AND created_at >= ?`,
+          [startBound]
+        )
+        .catch(() => [[]]),
       Promise.all(
         chunks.map(chunk =>
           pool
-            .query(`SELECT DISTINCT lead_id FROM followup_activity WHERE lead_id IN (?)`, [chunk])
+            .query(
+              `SELECT
+                 lead_id,
+                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'first[[:space:]]*contact|sales[[:space:]]*pitch|call[[:space:]]*back|callback' THEN 1 ELSE 0 END) AS has_intent,
+                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'meeting|followup|follow-up|negoti|doctor[[:space:]]*consult' THEN 1 ELSE 0 END) AS has_eval
+                FROM followup_activity
+               WHERE lead_id IN (?)
+               GROUP BY lead_id`,
+              [chunk]
+            )
             .catch(() => [[]])
         )
       ),
@@ -1422,16 +1452,40 @@ async function loadClassifiedFunnelDataset(
       for (const r of (res as any)[0] || []) {
         const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
         if (!baseId) continue
-        fmsCallSet.add(baseId)
-        if (Number(r.has_engaged) === 1) fmsEngagedSet.add(baseId)
+        if (Number(r.has_intent) === 1) fmsIntentSet.add(baseId)
+        if (Number(r.has_eval) === 1) fmsEvalSet.add(baseId)
         if (Number(r.is_conv) === 1) fmsConvSet.add(baseId)
+      }
+    }
+
+    for (const r of (salesSheetFollowupRes as any)[0] || []) {
+      const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+      if (!baseId || !leadIdSet.has(baseId)) continue
+      const disp = safeStr(r.Full_Disposition).toLowerCase()
+      const lc = safeStr(r.Lead_Conversion).toLowerCase()
+      const oss = safeStr(r.Order_Sales_Saved_Staus).toLowerCase()
+      if (/first\s*contact|sales\s*pitch|call\s*back|callback/.test(disp)) {
+        fmsIntentSet.add(baseId)
+      }
+      if (/meeting|followup|follow-up|negoti|doctor\s*consult/.test(disp)) {
+        fmsEvalSet.add(baseId)
+      }
+      if (
+        Number(r.Conversion_Amount || 0) > 0 ||
+        /convert|order|book|won|paid/.test(disp) ||
+        /convert|yes|won|order/.test(lc) ||
+        /convert|order|saved|won/.test(oss)
+      ) {
+        fmsConvSet.add(baseId)
       }
     }
 
     for (const res of faChunkResults) {
       for (const r of (res as any)[0] || []) {
         const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
-        if (baseId) faCallSet.add(baseId)
+        if (!baseId) continue
+        if (Number(r.has_intent) === 1) faIntentSet.add(baseId)
+        if (Number(r.has_eval) === 1) faEvalSet.add(baseId)
       }
     }
 
@@ -1465,14 +1519,19 @@ async function loadClassifiedFunnelDataset(
     const isDeleted = Number(r.is_deleted) === 1
     const isKserveOnly = Number(r.is_kserve_only) === 1
     const isKserveNq = isKserveOnly && kserveNonQualSet.has(leadId)
-    const hasCall = Number(r.has_sbn_status) === 1 || fmsCallSet.has(leadId) || faCallSet.has(leadId)
-    const hasEngaged = Number(r.has_sbn_engaged) === 1 || fmsEngagedSet.has(leadId)
+    const hasIntent =
+      Number(r.has_sbn_intent) === 1 || fmsIntentSet.has(leadId) || faIntentSet.has(leadId)
+    const hasEval =
+      Number(r.has_sbn_eval) === 1 || fmsEvalSet.has(leadId) || faEvalSet.has(leadId)
     const isConv = Number(r.is_sbn_conv) === 1 || fmsConvSet.has(leadId)
 
-    // Strict nested funnel hierarchy (A >= B >= C >= D >= E >= F)
+    // Strict nested funnel hierarchy (A >= B >= C >= D >= E >= F):
+    // Stage D (Intent) = First Contact - Sales Pitch (plus leads progressing to Evaluation / Purchase)
+    // Stage E (Evaluation) = Meeting - Followup - Negotiation (plus leads progressing to Purchase)
+    // Stage F (Purchase) = Converted / Won
     const inF = isConv
-    const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEngaged)
-    const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasCall)
+    const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEval)
+    const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasIntent)
     const inC = inD || (!isDeleted && !isKserveNq && hasAssign && !isKserveOnly)
     const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
     const inA = true

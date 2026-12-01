@@ -293,6 +293,119 @@ function getKserveStatusBadge(kserveStatus: string, kserveRoute: string) {
   return <Badge className="text-xs bg-blue-100 text-blue-700 border-blue-200">KServe: {kserveStatus || kserveRoute}</Badge>
 }
 
+function renderJourneyCallCard(fu: FollowUp, idx: number, prevCall: FollowUp | null) {
+  const callGap = prevCall ? calculateTat(prevCall.callDate, fu.callDate) : null
+  const dispLower = (fu.disposition || "").toLowerCase()
+  const isEvalDisp = /meeting|followup|follow-up|negoti|doctor\s*consult/.test(dispLower)
+  const isPitchDisp = /first\s*contact|sales\s*pitch/.test(dispLower)
+
+  return (
+    <div key={idx} className="space-y-2">
+      {callGap && (
+        <div className="flex items-center justify-center my-1.5">
+          <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-0.5 rounded-full flex items-center gap-1.5 shadow-xs">
+            <Clock className="h-3 w-3 text-amber-600" />
+            Time Gap from Previous Call: <strong className="text-amber-900">{callGap}</strong>
+          </span>
+        </div>
+      )}
+
+      <div className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 shadow-xs transition-all">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-2 pb-2 border-b border-slate-100">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge className="bg-slate-900 text-white font-bold text-xs px-2 py-0.5">
+              Call #{fu.callCount || idx + 1}
+            </Badge>
+            <span className="text-sm font-bold text-slate-800 flex items-center gap-1">
+              <User className="h-3.5 w-3.5 text-slate-400" />
+              {fu.agentName || "Agent"}
+              {fu.agentId && (
+                <span className="text-[10px] font-normal text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">
+                  ID: {fu.agentId}
+                </span>
+              )}
+            </span>
+            {fu.callType && (
+              <Badge variant="outline" className="text-[11px] font-medium bg-slate-50 text-slate-600 border-slate-200">
+                {fu.callType}
+              </Badge>
+            )}
+            {fu.source && <span className="text-[10px] text-slate-400">via {fu.source}</span>}
+          </div>
+
+          <span className="text-xs font-semibold text-slate-600 flex items-center gap-1 bg-slate-50 px-2 py-0.5 rounded border border-slate-100">
+            <Calendar className="h-3 w-3 text-slate-400" />
+            {formatDate(fu.callDate)}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap my-2">
+          <Badge
+            className={`text-xs font-bold ${
+              dispLower.includes("cold")
+                ? "bg-red-100 text-red-800 border-red-200"
+                : dispLower.includes("convert")
+                ? "bg-purple-100 text-purple-800 border-purple-200"
+                : isEvalDisp
+                ? "bg-sky-100 text-sky-800 border-sky-200"
+                : isPitchDisp
+                ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                : "bg-slate-100 text-slate-800 border-slate-200"
+            }`}
+          >
+            {fu.disposition || "No disposition"}
+          </Badge>
+
+          {fu.hangupReason && (
+            <Badge variant="outline" className="text-[11px] text-slate-600 border-slate-200">
+              Hangup by: <strong className="ml-1 text-slate-800">{fu.hangupReason}</strong>
+            </Badge>
+          )}
+
+          {fu.duration && fu.duration !== "00:00:00" && (
+            <Badge variant="outline" className="text-[11px] text-slate-600 border-slate-200 flex items-center gap-1">
+              <Clock className="h-3 w-3 text-slate-400" /> Duration: {fu.duration}
+            </Badge>
+          )}
+
+          {fu.priority && (
+            <Badge variant="outline" className="text-[11px] text-slate-600 border-slate-200">
+              Priority: {fu.priority}
+            </Badge>
+          )}
+
+          {fu.transferTo && (
+            <Badge className="text-xs font-bold bg-purple-100 text-purple-800 border-purple-200 flex items-center gap-1 shadow-xs">
+              <Share2 className="h-3 w-3 text-purple-600" />
+              Transferred to: {fu.transferTo}
+            </Badge>
+          )}
+
+          {fu.recordingUrl && (
+            <a
+              href={fu.recordingUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 rounded-full transition-colors ml-auto shadow-xs"
+            >
+              <Volume2 className="h-3 w-3 text-indigo-600" /> Listen Recording
+            </a>
+          )}
+        </div>
+
+        {fu.callNotes && (
+          <div className="mt-2.5 bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
+              Agent Call Remarks &amp; Conversation Notes:
+            </span>
+            <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed font-normal">{fu.callNotes}</p>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; onClose: () => void; onViewEnquiry?: () => void }) {
   const isDirect = lead.isDirectRoute ?? (!lead.stagingDate && !lead.kserveAgentName && !lead.kserveStatus)
   const isDeleted = Boolean(lead.isDeleted) || /data\s*backup.*delete|deleted/i.test(lead.assignedTo || "")
@@ -308,27 +421,39 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
   const tatBufferToAssign = calculateTat(lead.bufferArrival, lead.assignedDate)
   const tatBufferToStaging = calculateTat(lead.bufferArrival, lead.stagingDate || lead.assignedDate)
 
-  const firstCall = !isDeleted && !isKserveNotQualified ? lead.followups?.[0] : undefined
-  const lastCall = !isDeleted && !isKserveNotQualified ? lead.followups?.[lead.followups.length - 1] : undefined
+  const allFollowups = !isDeleted && !isKserveNotQualified ? lead.followups || [] : []
+  const isEvalDisposition = (d?: string) => /meeting|followup|follow-up|negoti|doctor\s*consult/i.test(d || "")
+  const intentFollowups = allFollowups.filter(fu => !isEvalDisposition(fu.disposition))
+  const evalFollowups = allFollowups.filter(fu => isEvalDisposition(fu.disposition))
+
+  const firstCall = allFollowups[0]
+  const lastCall = allFollowups[allFollowups.length - 1]
 
   const tatAssignToFirstCall = calculateTat(
     lead.assignedDate || lead.bufferArrival,
     firstCall?.callDate
   )
 
-  // Determine Lifecycle Stage: 1: Coming -> 2: Routed (or KServe Not Qualified End) -> 3: Assigned (or Deleted End) -> 4: Follow-up Active -> 5: Closed
+  const combinedStatusText = `${lead.finalStatus || ""} ${lead.latestDisposition || ""}`.toLowerCase()
+  const isConverted =
+    !isDeleted &&
+    !isKserveNotQualified &&
+    (lead.leadStatus === "Converted" ||
+      Boolean(lead.conversionAmount && lead.conversionAmount > 0) ||
+      Boolean(lead.convertedDate) ||
+      /convert|order|book|won|paid/.test(combinedStatusText))
+
   const isClosed =
     !isDeleted &&
     !isKserveNotQualified &&
-    Boolean(
-      lead.finalStatus?.toLowerCase().includes("convert") ||
-      lead.finalStatus?.toLowerCase().includes("cold") ||
-      lead.finalStatus?.toLowerCase().includes("lost") ||
-      lead.finalStatus?.toLowerCase().includes("not interest") ||
-      lead.convertedDate
-    )
+    (isConverted ||
+      Boolean(
+        combinedStatusText.includes("cold") ||
+        combinedStatusText.includes("lost") ||
+        combinedStatusText.includes("not interest")
+      ))
 
-  // Issue 7: Stage 4 Last Call -> Final Outcome Delay (always computed for every lead in Stage 4)
+  // Last Call -> Final Outcome Delay
   const nowIso = new Date().toISOString()
   let tatLastCallToOutcome = "—"
   if (
@@ -340,7 +465,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
   } else if (isClosed) {
     if (lead.convertedDate) {
       tatLastCallToOutcome = calculateTat(lastCall?.callDate || lead.assignedDate || lead.bufferArrival, lead.convertedDate)
-    } else if (lead.followups.length > 1 && firstCall?.callDate && lastCall?.callDate) {
+    } else if (allFollowups.length > 1 && firstCall?.callDate && lastCall?.callDate) {
       tatLastCallToOutcome = calculateTat(firstCall.callDate, lastCall.callDate)
     } else if (lastCall?.callDate) {
       tatLastCallToOutcome = calculateTat(lead.assignedDate || lead.bufferArrival, lastCall.callDate)
@@ -368,23 +493,32 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
     ? "KServe (Not Qualified)"
     : lead.currentHolder || lastCall?.agentName || lead.assignedTo || "Unassigned"
   const currentOwnerId = lastCall?.agentId || ""
-  const totalCallCount = isDeleted || isKserveNotQualified ? 0 : Math.max(lead.totalFollowups, lead.followups.length)
+  const totalCallCount = isDeleted || isKserveNotQualified ? 0 : Math.max(lead.totalFollowups, allFollowups.length)
 
   // Time elapsed since last call
   const timeSinceLastCall = lastCall?.callDate ? calculateTat(lastCall.callDate, nowIso) : "—"
 
-  const isFollowupActive = !isDeleted && !isKserveNotQualified && totalCallCount > 0 && !isClosed
-  const isAssigned = !isDeleted && !isKserveNotQualified && !isKserveOnly && Boolean(lead.assignedTo) && totalCallCount === 0 && !isClosed
+  const hasEvaluation =
+    !isDeleted &&
+    !isKserveNotQualified &&
+    (evalFollowups.length > 0 || isEvalDisposition(combinedStatusText))
+  const hasIntent =
+    !isDeleted &&
+    !isKserveNotQualified &&
+    (hasEvaluation || totalCallCount > 0 || /first\s*contact|sales\s*pitch|call\s*back|callback/.test(combinedStatusText))
+  const isAssigned = !isDeleted && !isKserveNotQualified && !isKserveOnly && Boolean(lead.assignedTo) && !hasIntent && !isClosed
   const isRouting = !isDeleted && !isKserveNotQualified && (isKserveOnly || (!lead.assignedTo && Boolean(lead.bufferArrival))) && !isClosed
 
-  // Current stage number for progress bar
+  // Current 6-Stage Funnel Number (1=A Awareness, 2=B Interest, 3=C Consideration, 4=D Intent, 5=E Evaluation, 6=F Purchase)
   const currentStageNumber = isKserveNotQualified
     ? 2
     : isDeleted
     ? 3
     : isClosed
+    ? 6
+    : hasEvaluation
     ? 5
-    : isFollowupActive
+    : hasIntent
     ? 4
     : isAssigned
     ? 3
@@ -407,9 +541,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
         showCloseButton={false}
         className="w-[96vw] max-w-6xl sm:max-w-6xl lg:max-w-7xl h-[92vh] max-h-[92vh] flex flex-col p-0 rounded-2xl shadow-2xl border border-slate-700 bg-white overflow-hidden"
       >
-        {/* Styles defined globally in app/globals.css — journey-scroll, animate-dash-flow, animate-pulse-soft */}
-
-        {/* Modal Fixed Header (Won't scroll away, stays docked at top) */}
+        {/* Modal Fixed Header */}
         <div className="flex-shrink-0 bg-gradient-to-r from-[#130b2e] via-[#1c1142] to-[#231649] text-white p-4 sm:p-5 border-b border-white/10 shadow-md">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1.5 flex-1 min-w-0">
@@ -419,15 +551,15 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 </h3>
                 {isDeleted ? (
                   <Badge className="bg-rose-500/20 text-rose-200 border border-rose-400/50 text-xs px-2.5 py-0.5 flex items-center gap-1.5 shadow-sm">
-                    <XCircle className="h-3.5 w-3.5 text-rose-300" /> Data Backup - Deleted (Ended at Stage 3)
+                    <XCircle className="h-3.5 w-3.5 text-rose-300" /> Data Backup - Deleted (Ended at C · Consideration)
                   </Badge>
                 ) : isKserveNotQualified ? (
                   <Badge className="bg-rose-500/20 text-rose-200 border border-rose-400/50 text-xs px-2.5 py-0.5 flex items-center gap-1.5 shadow-sm">
-                    <XCircle className="h-3.5 w-3.5 text-rose-300" /> KServe Not Qualified (Ended at Stage 2)
+                    <XCircle className="h-3.5 w-3.5 text-rose-300" /> KServe Not Qualified (Ended at B · Interest)
                   </Badge>
                 ) : isDirect ? (
-                  <Badge className="bg-amber-500/20 text-amber-300 border border-amber-400/40 text-xs px-2.5 py-0.5 flex items-center gap-1.5 shadow-sm">
-                    <Zap className="h-3.5 w-3.5 fill-amber-400 text-amber-400" /> Direct Route (Bypassed KServe)
+                  <Badge className="bg-orange-500/25 text-orange-200 border border-orange-400/50 text-xs px-2.5 py-0.5 flex items-center gap-1.5 shadow-sm">
+                    <Zap className="h-3.5 w-3.5 fill-orange-400 text-orange-400" /> Direct Route (Bypassed KServe)
                   </Badge>
                 ) : (
                   <Badge className="bg-purple-500/20 text-purple-200 border border-purple-400/50 text-xs px-2.5 py-0.5 flex items-center gap-1.5">
@@ -440,7 +572,6 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                   </Badge>
                 )}
               </div>
-              {/* Issue 1: Pipe | separators between ID, Phone, Category, Company */}
               <p className="text-xs text-slate-200 flex items-center gap-2 sm:gap-2.5 flex-wrap">
                 <span><strong className="text-white">ID:</strong> {lead.leadId}</span>
                 <span className="text-slate-400 font-light">|</span>
@@ -460,7 +591,6 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
               </p>
             </div>
 
-            {/* View Enquiry + Close Buttons */}
             <div className="flex items-center gap-2 flex-shrink-0">
               {onViewEnquiry && (
                 <button
@@ -484,181 +614,237 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             </div>
           </div>
 
-          {/* Issue 2: Connected Journey Lifecycle Pipeline */}
+          {/* Connected A -> F Funnel Color-Coded Lifecycle Pipeline */}
           <div className="mt-4 pt-3 border-t border-white/10">
             <div className="flex items-center justify-between text-xs mb-2.5 px-0.5 flex-wrap gap-2">
               <span className="font-bold text-white tracking-wide text-xs flex items-center gap-1.5">
-                <Activity className="h-4 w-4 text-indigo-300" /> Journey Lifecycle Pipeline
+                <Activity className="h-4 w-4 text-amber-300" /> Funnel Lifecycle Pipeline (Awareness → Purchase)
               </span>
               <span className={`text-xs font-bold ${isDeleted || isKserveNotQualified ? "text-rose-300" : "text-amber-300"}`}>
                 Current:{" "}
                 {isKserveNotQualified
-                  ? "Stage 2 · Ended (KServe Not Qualified)"
+                  ? "B · Interest — Ended (KServe Not Qualified)"
                   : isDeleted
-                  ? "Stage 3 · Ended (Data Backup - Deleted)"
+                  ? "C · Consideration — Ended (Data Backup - Deleted)"
                   : isClosed
-                  ? "Stage 5 · Closed"
-                  : isFollowupActive
-                  ? `Stage 4 · Active Follow-up (${totalCallCount} Calls)`
+                  ? `F · Purchase (${isConverted ? "Converted" : lead.finalStatus || "Closed"})`
+                  : hasEvaluation
+                  ? `E · Evaluation — Meeting / Negotiation (${evalFollowups.length || totalCallCount} Calls)`
+                  : hasIntent
+                  ? `D · Intent — First Contact / Sales Pitch (${intentFollowups.length || totalCallCount} Calls)`
                   : isKserveOnly
-                  ? "Stage 2 · KServe AI Voice Queue"
+                  ? "B · Interest — KServe AI Voice Queue"
                   : isAssigned
-                  ? "Stage 3 · Sales Assigned"
-                  : "Stage 1 · Buffer Arrival"}
+                  ? "C · Consideration — Sales Assigned"
+                  : "A · Awareness — Buffer Arrival"}
               </span>
             </div>
 
-            {/* Connected Pipeline Boxes with Horizontal Connector Lines (Stops at Stage 2 for KServe Not Qualified, Stage 3 for Deleted) */}
+            {/* 6 Color-Coded Funnel Stage Boxes: A (Red) -> B (Orange) -> C (Yellow) -> D (Green) -> E (Blue) -> F (Purple) */}
             <div className="flex items-center overflow-x-auto pb-1 journey-scroll">
-              {/* Step 1 */}
+              {/* Box A: Awareness (Red #d61f26) */}
               <div
                 onClick={() => toggleStage(1)}
-                className={`flex-1 min-w-[140px] px-3 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] ${
+                style={{
+                  background: activeStage === 1
+                    ? "linear-gradient(135deg, #ef4444, #991b1b)"
+                    : "linear-gradient(135deg, #dc2626, #991b1b)",
+                }}
+                className={`flex-1 min-w-[125px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
                   activeStage === 1
-                    ? "bg-indigo-600/80 border-2 border-indigo-300 text-white shadow-[0_0_16px_rgba(129,140,248,0.45)]"
-                    : currentStageNumber >= 1
-                    ? "bg-[#221d52]/90 border border-indigo-400/60 text-white"
-                    : "bg-white/5 border border-white/15 text-slate-400"
+                    ? "border-2 border-white shadow-[0_0_18px_rgba(239,68,68,0.65)] scale-[1.02]"
+                    : "border border-red-300/80 shadow-xs"
                 }`}
               >
-                <div className="flex items-center justify-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-indigo-300 flex-shrink-0" />
-                  <span className="font-bold text-xs">1. Ingested</span>
+                <div className="flex items-center justify-center gap-1">
+                  <span className="w-4 h-4 rounded-full bg-white text-[#b91c1c] text-[10px] font-black flex items-center justify-center flex-shrink-0">
+                    A
+                  </span>
+                  <span className="font-extrabold text-xs">Awareness</span>
                 </div>
-                <span className="text-[11px] text-slate-300 block truncate mt-0.5">
+                <span className="text-[10px] text-red-100 block truncate mt-0.5 font-medium">
                   Buffer Arrival
                 </span>
               </div>
 
-              {/* Connector 1 -> 2 */}
-              <div className={`h-[2px] w-4 sm:w-6 flex-shrink-0 ${isKserveNotQualified ? "bg-rose-400/80" : currentStageNumber >= 2 ? "bg-purple-400/80" : "bg-white/20"}`} />
+              {/* Connector A -> B */}
+              <div className="h-[3px] w-3 sm:w-4 flex-shrink-0 bg-[#f97316]" />
 
-              {/* Step 2 */}
+              {/* Box B: Interest (Orange #f5821f) */}
               <div
                 onClick={() => toggleStage(2)}
-                className={`flex-1 min-w-[140px] px-3 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] ${
-                  isKserveNotQualified
-                    ? "bg-rose-950/90 border-2 border-rose-400 text-white shadow-[0_0_16px_rgba(251,113,133,0.45)]"
-                    : activeStage === 2
-                    ? "bg-purple-700/85 border-2 border-purple-300 text-white shadow-[0_0_16px_rgba(192,132,252,0.5)]"
-                    : currentStageNumber === 2 && isKserveOnly
-                    ? "bg-purple-900/90 border-2 border-purple-400 text-white shadow-[0_0_16px_rgba(192,132,252,0.45)]"
-                    : currentStageNumber >= 2
-                    ? "bg-[#31125e]/90 border border-purple-400/70 text-white"
-                    : "bg-white/5 border border-white/15 text-slate-400"
+                style={{
+                  background: isKserveNotQualified
+                    ? "linear-gradient(135deg, #be123c, #881337)"
+                    : currentStageNumber >= 2 || activeStage === 2
+                    ? "linear-gradient(135deg, #fb923c, #c2410c)"
+                    : "linear-gradient(135deg, rgba(249,115,22,0.35), rgba(194,65,12,0.35))",
+                }}
+                className={`flex-1 min-w-[125px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                  activeStage === 2
+                    ? "border-2 border-white shadow-[0_0_18px_rgba(251,146,60,0.65)] scale-[1.02]"
+                    : isKserveNotQualified
+                    ? "border-2 border-rose-300 shadow-[0_0_16px_rgba(251,113,133,0.5)]"
+                    : "border border-orange-300/80 shadow-xs"
                 }`}
               >
-                <div className="flex items-center justify-center gap-1.5">
-                  {isKserveNotQualified ? (
-                    <XCircle className="h-4 w-4 text-rose-300 flex-shrink-0" />
-                  ) : currentStageNumber === 2 && isKserveOnly ? (
-                    <span className="h-3.5 w-3.5 rounded-full border-2 border-purple-300 flex items-center justify-center flex-shrink-0">
-                      <span className="h-1.5 w-1.5 rounded-full bg-purple-300 animate-pulse" />
-                    </span>
-                  ) : (
-                    <CheckCircle2 className="h-4 w-4 text-purple-300 flex-shrink-0" />
-                  )}
-                  <span className="font-bold text-xs">{isKserveNotQualified ? "2. Not Qualified (End)" : "2. Routed"}</span>
+                <div className="flex items-center justify-center gap-1">
+                  <span className="w-4 h-4 rounded-full bg-white text-[#c2410c] text-[10px] font-black flex items-center justify-center flex-shrink-0">
+                    B
+                  </span>
+                  <span className="font-extrabold text-xs">
+                    {isKserveNotQualified ? "Not Qual. (End)" : "Interest"}
+                  </span>
                 </div>
-                <span className="text-[11px] text-slate-300 block truncate mt-0.5">
+                <span className="text-[10px] text-orange-50 block truncate mt-0.5 font-medium">
                   {isKserveNotQualified ? "KServe Ended" : isDirect ? "Direct Bypass" : "KServe AI"}
                 </span>
               </div>
 
-              {/* Stage 3 ONLY appears when NOT KServe Not Qualified */}
+              {/* Stage C ONLY appears when NOT KServe Not Qualified */}
               {!isKserveNotQualified && (
                 <>
-                  {/* Connector 2 -> 3 */}
-                  <div className={`h-[2px] w-4 sm:w-6 flex-shrink-0 ${isDeleted ? "bg-rose-400/80" : currentStageNumber >= 3 ? "bg-indigo-400/80" : "bg-white/20"}`} />
+                  {/* Connector B -> C */}
+                  <div className={`h-[3px] w-3 sm:w-4 flex-shrink-0 ${currentStageNumber >= 3 ? "bg-[#facc15]" : "bg-yellow-400/35"}`} />
 
-                  {/* Step 3 */}
+                  {/* Box C: Consideration (Yellow / Gold #facc15) */}
                   <div
                     onClick={() => toggleStage(3)}
-                    className={`flex-1 min-w-[140px] px-3 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] ${
+                    style={{
+                      background: isDeleted
+                        ? "linear-gradient(135deg, #be123c, #881337)"
+                        : currentStageNumber >= 3 || activeStage === 3
+                        ? "linear-gradient(135deg, #fde047, #eab308)"
+                        : "linear-gradient(135deg, rgba(250,204,21,0.32), rgba(202,138,4,0.32))",
+                    }}
+                    className={`flex-1 min-w-[130px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-105 active:scale-[0.98] ${
                       isDeleted
-                        ? "bg-rose-950/90 border-2 border-rose-400 text-white shadow-[0_0_16px_rgba(251,113,133,0.45)]"
-                        : activeStage === 3
-                        ? "bg-indigo-600/85 border-2 border-indigo-300 text-white shadow-[0_0_16px_rgba(129,140,248,0.45)]"
-                        : currentStageNumber >= 3
-                        ? "bg-[#221d52]/90 border border-indigo-400/60 text-white"
-                        : "bg-white/5 border border-white/15 text-slate-400"
+                        ? "text-white border-2 border-rose-300 shadow-[0_0_16px_rgba(251,113,133,0.5)]"
+                        : currentStageNumber >= 3 || activeStage === 3
+                        ? "text-slate-950"
+                        : "text-yellow-100"
+                    } ${
+                      activeStage === 3
+                        ? "border-2 border-white shadow-[0_0_18px_rgba(250,204,21,0.65)] scale-[1.02]"
+                        : !isDeleted
+                        ? "border border-yellow-300/85 shadow-xs"
+                        : ""
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1.5">
-                      {isDeleted ? (
-                        <XCircle className="h-4 w-4 text-rose-300 flex-shrink-0" />
-                      ) : currentStageNumber >= 3 ? (
-                        <CheckCircle2 className="h-4 w-4 text-indigo-300 flex-shrink-0" />
-                      ) : (
-                        <span className="h-3.5 w-3.5 rounded-full border-2 border-slate-400 flex-shrink-0" />
-                      )}
-                      <span className="font-bold text-xs">{isDeleted ? "3. Deleted (End)" : "3. Assigned"}</span>
+                    <div className="flex items-center justify-center gap-1">
+                      <span
+                        className={`w-4 h-4 rounded-full text-[10px] font-black flex items-center justify-center flex-shrink-0 ${
+                          isDeleted ? "bg-white text-rose-700" : "bg-slate-900 text-[#fde047]"
+                        }`}
+                      >
+                        C
+                      </span>
+                      <span className="font-extrabold text-xs">
+                        {isDeleted ? "Deleted (End)" : "Consideration"}
+                      </span>
                     </div>
-                    <span className="text-[11px] text-slate-300 block truncate mt-0.5">
-                      {isDeleted ? "Data Backup - Deleted" : lead.assignedTo || "Pending"}
+                    <span
+                      className={`text-[10px] block truncate mt-0.5 font-semibold ${
+                        isDeleted
+                          ? "text-rose-100"
+                          : currentStageNumber >= 3 || activeStage === 3
+                          ? "text-slate-800"
+                          : "text-yellow-100/85"
+                      }`}
+                    >
+                      {isDeleted ? "Data Backup" : lead.assignedTo || "Sales Pending"}
                     </span>
                   </div>
                 </>
               )}
 
-              {/* Stages 4 & 5 ONLY appear when NOT KServe Not Qualified AND NOT Data Backup - Deleted */}
+              {/* Stages D, E, F ONLY appear when NOT KServe Not Qualified AND NOT Data Backup - Deleted */}
               {!isKserveNotQualified && !isDeleted && (
                 <>
-                  {/* Connector 3 -> 4 */}
-                  <div className={`h-[2px] w-4 sm:w-6 flex-shrink-0 ${currentStageNumber >= 4 ? "bg-amber-400/90" : "bg-white/20"}`} />
+                  {/* Connector C -> D */}
+                  <div className={`h-[3px] w-3 sm:w-4 flex-shrink-0 ${currentStageNumber >= 4 ? "bg-[#22c55e]" : "bg-emerald-400/35"}`} />
 
-                  {/* Step 4 */}
+                  {/* Box D: Intent (Green #2ea44f — First Contact - Sales Pitch) */}
                   <div
                     onClick={() => toggleStage(4)}
-                    className={`flex-1 min-w-[140px] px-3 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] ${
-                      activeStage === 4 || currentStageNumber === 4
-                        ? "bg-gradient-to-b from-amber-700/70 to-amber-950/85 border-2 border-amber-400 text-white shadow-[0_0_18px_rgba(251,191,36,0.45)]"
-                        : currentStageNumber > 4
-                        ? "bg-amber-950/60 border border-amber-400/50 text-amber-100"
-                        : "bg-white/5 border border-white/15 text-slate-400"
+                    style={{
+                      background:
+                        currentStageNumber >= 4 || activeStage === 4
+                          ? "linear-gradient(135deg, #22c55e, #15803d)"
+                          : "linear-gradient(135deg, rgba(34,197,94,0.34), rgba(21,128,61,0.34))",
+                    }}
+                    className={`flex-1 min-w-[130px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                      activeStage === 4
+                        ? "border-2 border-white shadow-[0_0_18px_rgba(34,197,94,0.65)] scale-[1.02]"
+                        : "border border-emerald-300/80 shadow-xs"
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1.5">
-                      {currentStageNumber === 4 ? (
-                        <span className="h-4 w-4 rounded-full border-2 border-amber-300 flex items-center justify-center flex-shrink-0">
-                          <span className="h-2 w-2 rounded-full bg-amber-300" />
-                        </span>
-                      ) : currentStageNumber > 4 ? (
-                        <CheckCircle2 className="h-4 w-4 text-amber-300 flex-shrink-0" />
-                      ) : (
-                        <span className="h-3.5 w-3.5 rounded-full border-2 border-slate-400/70 flex-shrink-0" />
-                      )}
-                      <span className="font-bold text-xs">4. Follow-up</span>
+                    <div className="flex items-center justify-center gap-1">
+                      <span className="w-4 h-4 rounded-full bg-white text-[#15803d] text-[10px] font-black flex items-center justify-center flex-shrink-0">
+                        D
+                      </span>
+                      <span className="font-extrabold text-xs">Intent</span>
                     </div>
-                    <span className="text-[11px] text-slate-300 block truncate mt-0.5">
-                      {`${totalCallCount} Calls Dialed`}
+                    <span className="text-[10px] text-emerald-50 block truncate mt-0.5 font-medium">
+                      First Contact · {intentFollowups.length} Call{intentFollowups.length === 1 ? "" : "s"}
                     </span>
                   </div>
 
-                  {/* Connector 4 -> 5 */}
-                  <div className={`h-[2px] w-4 sm:w-6 flex-shrink-0 ${isClosed ? "bg-emerald-400/90" : "bg-white/20"}`} />
+                  {/* Connector D -> E */}
+                  <div className={`h-[3px] w-3 sm:w-4 flex-shrink-0 ${currentStageNumber >= 5 ? "bg-[#0284c7]" : "bg-sky-400/35"}`} />
 
-                  {/* Step 5 */}
+                  {/* Box E: Evaluation (Blue #0284c7 — Meeting - Followup - Negotiation) */}
                   <div
                     onClick={() => toggleStage(5)}
-                    className={`flex-1 min-w-[140px] px-3 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] ${
+                    style={{
+                      background:
+                        currentStageNumber >= 5 || activeStage === 5
+                          ? "linear-gradient(135deg, #0ea5e9, #0369a1)"
+                          : "linear-gradient(135deg, rgba(14,165,233,0.34), rgba(3,105,161,0.34))",
+                    }}
+                    className={`flex-1 min-w-[132px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
                       activeStage === 5
-                        ? "bg-emerald-600/80 border-2 border-emerald-300 text-white shadow-[0_0_16px_rgba(52,211,153,0.45)]"
-                        : isClosed
-                        ? "bg-emerald-950/90 border-2 border-emerald-400 text-emerald-100 shadow-[0_0_16px_rgba(52,211,153,0.35)]"
-                        : "bg-white/5 border border-white/15 text-slate-300"
+                        ? "border-2 border-white shadow-[0_0_18px_rgba(56,189,248,0.65)] scale-[1.02]"
+                        : "border border-sky-300/80 shadow-xs"
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1.5">
-                      {isClosed ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-300 flex-shrink-0" />
-                      ) : (
-                        <span className="h-3.5 w-3.5 rounded-full border-2 border-indigo-300/60 flex-shrink-0" />
-                      )}
-                      <span className="font-bold text-xs">5. Closing</span>
+                    <div className="flex items-center justify-center gap-1">
+                      <span className="w-4 h-4 rounded-full bg-white text-[#0369a1] text-[10px] font-black flex items-center justify-center flex-shrink-0">
+                        E
+                      </span>
+                      <span className="font-extrabold text-xs">Evaluation</span>
                     </div>
-                    <span className="text-[11px] text-slate-300 block truncate mt-0.5">
-                      {isClosed ? lead.finalStatus : "In Progress"}
+                    <span className="text-[10px] text-sky-50 block truncate mt-0.5 font-medium">
+                      Meeting/Followup · {evalFollowups.length}
+                    </span>
+                  </div>
+
+                  {/* Connector E -> F */}
+                  <div className={`h-[3px] w-3 sm:w-4 flex-shrink-0 ${currentStageNumber >= 6 ? "bg-[#a855f7]" : "bg-purple-400/35"}`} />
+
+                  {/* Box F: Purchase (Purple #6d3b9e — Converted / Closing) */}
+                  <div
+                    onClick={() => toggleStage(6)}
+                    style={{
+                      background:
+                        currentStageNumber >= 6 || activeStage === 6
+                          ? "linear-gradient(135deg, #9333ea, #581c87)"
+                          : "linear-gradient(135deg, rgba(147,51,234,0.36), rgba(88,28,135,0.36))",
+                    }}
+                    className={`flex-1 min-w-[125px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                      activeStage === 6
+                        ? "border-2 border-white shadow-[0_0_18px_rgba(168,85,247,0.65)] scale-[1.02]"
+                        : "border border-purple-300/80 shadow-xs"
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-1">
+                      <span className="w-4 h-4 rounded-full bg-white text-[#6b21a8] text-[10px] font-black flex items-center justify-center flex-shrink-0">
+                        F
+                      </span>
+                      <span className="font-extrabold text-xs">Purchase</span>
+                    </div>
+                    <span className="text-[10px] text-purple-100 block truncate mt-0.5 font-medium">
+                      {isConverted ? "Converted ✓" : isClosed ? lead.finalStatus : "In Progress"}
                     </span>
                   </div>
                 </>
@@ -666,7 +852,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             </div>
           </div>
 
-          {/* Issue 3: Single-Line Inline Metrics Bar matching screenshot */}
+          {/* Single-Line Inline Metrics Bar */}
           <div className="mt-3 rounded-xl bg-white/[0.07] border border-white/15 px-3.5 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <span className="w-7 h-7 rounded-full bg-indigo-500/25 border border-indigo-400/30 flex items-center justify-center flex-shrink-0">
@@ -702,14 +888,14 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             <div className="hidden lg:block w-px h-5 bg-white/15 flex-shrink-0" />
 
             <div className="flex items-center gap-2 min-w-0">
-              <span className="w-7 h-7 rounded-full bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center flex-shrink-0">
-                <TrendingUp className="h-3.5 w-3.5 text-emerald-300" />
+              <span className="w-7 h-7 rounded-full bg-purple-500/25 border border-purple-400/30 flex items-center justify-center flex-shrink-0">
+                <TrendingUp className="h-3.5 w-3.5 text-purple-300" />
               </span>
               <span className="text-xs text-slate-200 truncate">
                 Final Outcome:{" "}
                 <strong className={`text-sm font-extrabold ml-0.5 ${isDeleted || isKserveNotQualified ? "text-rose-300" : "text-emerald-300"}`}>
                   {isKserveNotQualified
-                    ? "Not Qualified (Ended at Stage 2)"
+                    ? "Not Qualified (Ended at B · Interest)"
                     : lead.finalStatus || (isKserveOnly ? "KServe Pending" : "Follow-up Open")}
                 </strong>
               </span>
@@ -717,10 +903,8 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
           </div>
         </div>
 
-        {/* Modal Scrollable Body — Accordion Stages */}
+        {/* Modal Scrollable Body — 6 Color-Coded Accordion Stages (A -> F) */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/70 journey-scroll">
-
-          {/* Stuck Alert */}
           {lead.stuckAlert?.isStuck && (
             <div className={`mb-4 p-4 rounded-xl flex gap-3 items-start border shadow-sm ${
               lead.stuckAlert.severity === "high"
@@ -740,11 +924,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             </div>
           )}
 
-          {/* Accordion Stage Cards Controller */}
           <div className="flex items-center justify-between text-xs text-slate-500 mb-3 px-1 flex-wrap gap-2">
             <span className="font-semibold flex items-center gap-1.5 text-slate-600">
               <Info className="h-4 w-4 text-indigo-500" />
-              <span>By default sabhi stages minimized hain. Kisi bhi stage ya <strong className="text-slate-800">[+]</strong> par click karke maximize karein (ek time pe ek stage open hoga).</span>
+              <span>By default sabhi stages minimized hain. Kisi bhi stage ya <strong className="text-slate-800">[+]</strong> par click karke maximize karein (Awareness → Purchase).</span>
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -762,38 +945,34 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             </div>
           </div>
 
-          {/* Accordion Stages Container */}
           <div className="space-y-3">
             {/* ========================================================= */}
-            {/* STAGE 1: BUFFER ARRIVAL (LEAD INGESTION)                 */}
+            {/* STAGE A: AWARENESS — BUFFER ARRIVAL (RED #d61f26)         */}
             {/* ========================================================= */}
-            <div className={`rounded-xl border transition-all duration-200 overflow-hidden shadow-xs ${
+            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#d61f26] ${
               activeStage === 1
-                ? "bg-white border-blue-400 ring-2 ring-blue-100 shadow-md"
-                : "bg-white border-slate-200 hover:border-slate-300"
+                ? "bg-white border-red-400 ring-2 ring-red-100 shadow-md"
+                : "bg-white border-red-200/80 hover:border-red-300"
             }`}>
-              {/* Header (Clickable) */}
               <div 
                 onClick={() => toggleStage(1)}
-                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none hover:bg-slate-50/80 transition-colors"
+                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none bg-red-50/35 hover:bg-red-50/65 transition-colors"
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-white flex-shrink-0 font-bold text-xs shadow-xs ${
-                    activeStage === 1 ? "bg-blue-600 ring-4 ring-blue-100" : "bg-blue-500"
-                  }`}>
-                    <FileText className="h-4 w-4" />
+                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#d61f26]">
+                    A
                   </div>
-                  <Badge className="bg-blue-100 text-blue-800 border-blue-200 text-[11px] font-bold w-[68px] justify-center py-0.5 mt-0.5 flex-shrink-0">
-                    Stage 1
+                  <Badge className="bg-[#d61f26] text-white border-red-700 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
+                    Awareness
                   </Badge>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-sm font-bold text-slate-900">
-                        Buffer Arrival (Lead Ingestion)
+                        Awareness — Buffer Arrival (Lead Ingestion)
                       </h4>
                       <span className="text-slate-300">|</span>
                       <span className="text-xs text-slate-600 inline-flex items-center gap-1 font-medium">
-                        <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                        <Calendar className="h-3.5 w-3.5 text-red-500" />
                         {formatDate(lead.bufferArrival)}
                       </span>
                     </div>
@@ -814,7 +993,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border transition-all ${
                       activeStage === 1
                         ? "bg-slate-100 text-slate-700 border-slate-300"
-                        : "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 shadow-xs"
+                        : "bg-red-50 text-red-700 border-red-200 hover:bg-red-100 shadow-xs"
                     }`}
                   >
                     {activeStage === 1 ? (
@@ -832,12 +1011,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 </div>
               </div>
 
-              {/* Body (Expanded Only When activeStage === 1) */}
               {activeStage === 1 && (
-                <div className="p-4 sm:p-5 border-t border-slate-100 bg-gradient-to-b from-blue-50/30 to-white space-y-4">
+                <div className="p-4 sm:p-5 border-t border-red-100 bg-gradient-to-b from-red-50/30 to-white space-y-4">
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                      <span className="text-slate-400 font-medium block mb-0.5">Arrival Date & Time:</span>
+                      <span className="text-slate-400 font-medium block mb-0.5">Arrival Date &amp; Time:</span>
                       <span className="font-bold text-slate-800">{formatDate(lead.bufferArrival)}</span>
                     </div>
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
@@ -872,11 +1050,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     )}
                   </div>
 
-                  {/* Delay to Stage 2/3 */}
                   <div className="flex items-center justify-center pt-2">
-                    <span className="text-xs font-bold text-blue-800 bg-blue-100/80 border border-blue-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
-                      <Clock className="h-3.5 w-3.5 text-blue-600" />
-                      Delay from Ingestion to Sales Assignment: <strong className="text-blue-950 underline">{tatBufferToAssign}</strong>
+                    <span className="text-xs font-bold text-red-800 bg-red-50 border border-red-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                      <Clock className="h-3.5 w-3.5 text-red-600" />
+                      Delay from Ingestion to Sales Assignment: <strong className="text-red-950 underline">{tatBufferToAssign}</strong>
                     </span>
                   </div>
                 </div>
@@ -884,50 +1061,43 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             </div>
 
             {/* ========================================================= */}
-            {/* STAGE 2: ROUTING DECISION (DIRECT BYPASS VS KSERVE)       */}
+            {/* STAGE B: INTEREST — ROUTING & QUALIFICATION (ORANGE)      */}
             {/* ========================================================= */}
-            <div className={`rounded-xl border transition-all duration-200 overflow-hidden shadow-xs ${
+            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#f5821f] ${
               activeStage === 2
                 ? isKserveNotQualified
                   ? "bg-white border-rose-400 ring-2 ring-rose-100 shadow-md"
-                  : "bg-white border-amber-400 ring-2 ring-amber-100 shadow-md"
-                : "bg-white border-slate-200 hover:border-slate-300"
+                  : "bg-white border-orange-400 ring-2 ring-orange-100 shadow-md"
+                : "bg-white border-orange-200/85 hover:border-orange-300"
             }`}>
-              {/* Header (Clickable) */}
               <div 
                 onClick={() => toggleStage(2)}
                 className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
-                  isKserveNotQualified ? "bg-rose-50/40 hover:bg-rose-50/70" : "hover:bg-slate-50/80"
+                  isKserveNotQualified ? "bg-rose-50/45 hover:bg-rose-50/70" : "bg-orange-50/40 hover:bg-orange-50/70"
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-white flex-shrink-0 font-bold text-xs shadow-xs ${
-                    isKserveNotQualified
-                      ? "bg-rose-600"
-                      : activeStage === 2 
-                      ? isDirect ? "bg-amber-500 ring-4 ring-amber-100" : "bg-purple-600 ring-4 ring-purple-100" 
-                      : isDirect ? "bg-amber-500" : "bg-purple-500"
+                  <div className={`w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs ${
+                    isKserveNotQualified ? "bg-rose-600" : "bg-[#f5821f]"
                   }`}>
-                    {isKserveNotQualified ? <XCircle className="h-4 w-4" /> : isDirect ? <Zap className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
+                    B
                   </div>
-                  <Badge className={`text-[11px] font-bold w-[68px] justify-center py-0.5 mt-0.5 flex-shrink-0 ${
+                  <Badge className={`text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0 ${
                     isKserveNotQualified
-                      ? "bg-rose-100 text-rose-800 border-rose-200"
-                      : isDirect 
-                      ? "bg-amber-100 text-amber-800 border-amber-200" 
-                      : "bg-purple-100 text-purple-800 border-purple-200"
+                      ? "bg-rose-600 text-white border-rose-700"
+                      : "bg-[#f5821f] text-white border-orange-600"
                   }`}>
-                    Stage 2
+                    Interest
                   </Badge>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-sm font-bold text-slate-900">
                         {isKserveNotQualified
-                          ? "KServe AI Voice — Not Qualified (Journey Ended)"
-                          : `Routing Decision: ${isDirect ? "Direct Route (Bypassed KServe)" : "KServe AI Voice"}`}
+                          ? "Interest — KServe AI Voice Not Qualified (Journey Ended)"
+                          : `Interest — Routing Decision (${isDirect ? "Direct Route" : "KServe AI Voice"})`}
                       </h4>
                       {isDirect ? (
-                        <Badge className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                        <Badge className="bg-orange-100 text-orange-900 border border-orange-300 text-[10px] font-bold">
                           ⚡ Skipped AI Calling
                         </Badge>
                       ) : (
@@ -947,7 +1117,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border transition-all ${
                       activeStage === 2
                         ? "bg-slate-100 text-slate-700 border-slate-300"
-                        : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 shadow-xs"
+                        : "bg-orange-50 text-orange-800 border-orange-200 hover:bg-orange-100 shadow-xs"
                     }`}
                   >
                     {activeStage === 2 ? (
@@ -965,30 +1135,26 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 </div>
               </div>
 
-              {/* Body (Expanded Only When activeStage === 2) */}
               {activeStage === 2 && (
-                <div className="p-4 sm:p-5 border-t border-slate-100 bg-gradient-to-b from-amber-50/20 to-white space-y-4">
+                <div className="p-4 sm:p-5 border-t border-orange-100 bg-gradient-to-b from-orange-50/30 to-white space-y-4">
                   {isDirect ? (
-                    /* DIRECT ROUTE HIGHWAY - VISUAL BRANCHING WITH TEDHE-MEDHE ANIMATED ARROW */
-                    <div className="p-4 rounded-xl border border-amber-300 bg-gradient-to-br from-amber-50/80 via-orange-50/50 to-amber-50/60 shadow-xs">
+                    <div className="p-4 rounded-xl border border-orange-300 bg-gradient-to-br from-orange-50/80 via-amber-50/50 to-orange-50/60 shadow-xs">
                       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
                         <div className="flex items-center gap-2">
                           <span className="flex h-2.5 w-2.5 relative">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500" />
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-orange-500" />
                           </span>
-                          <span className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-orange-900">
                             Direct Route Highway (AI Queue Bypassed)
                           </span>
                         </div>
-                        <Badge className="bg-amber-500 text-white font-bold text-xs shadow-xs flex items-center gap-1">
+                        <Badge className="bg-[#f5821f] text-white font-bold text-xs shadow-xs flex items-center gap-1">
                           <Zap className="h-3 w-3 fill-white" /> Bypassed KServe AI Voice
                         </Badge>
                       </div>
 
-                      {/* Visual Tedhe-Medhe Animated Highway */}
                       <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center py-1">
-                        {/* Left: KServe Skipped Node */}
                         <div className="md:col-span-4 border-2 border-dashed border-slate-300 bg-white/90 rounded-xl p-3 text-center opacity-75">
                           <Badge variant="outline" className="text-[10px] font-bold bg-slate-100 text-slate-600 border-slate-300 mb-1">
                             🚫 SKIPPED / NOT VISITED
@@ -1001,15 +1167,14 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                           </p>
                         </div>
 
-                        {/* Center: Tedhe-Medhe Curvy S-Curve Animated SVG Arrow */}
                         <div className="md:col-span-4 flex flex-col items-center justify-center px-1">
                           <div className="w-full relative flex items-center justify-center">
                             <svg className="w-full h-18 overflow-visible" viewBox="0 0 160 70" fill="none">
                               <defs>
                                 <linearGradient id="curveGradient2" x1="0%" y1="0%" x2="100%" y2="0%">
-                                  <stop offset="0%" stopColor="#3b82f6" />
-                                  <stop offset="50%" stopColor="#f59e0b" />
-                                  <stop offset="100%" stopColor="#10b981" />
+                                  <stop offset="0%" stopColor="#d61f26" />
+                                  <stop offset="50%" stopColor="#f5821f" />
+                                  <stop offset="100%" stopColor="#eab308" />
                                 </linearGradient>
                               </defs>
                               <path
@@ -1019,18 +1184,17 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                                 strokeLinecap="round"
                                 className="animate-dash-flow"
                               />
-                              <polygon points="144,28 156,36 142,42" fill="#10b981" />
+                              <polygon points="144,28 156,36 142,42" fill="#eab308" />
                             </svg>
                           </div>
-                          <div className="bg-amber-100 border border-amber-300 px-3 py-1 rounded-full shadow-xs text-center -mt-2">
-                            <span className="text-[11px] font-extrabold text-amber-900 flex items-center justify-center gap-1">
-                              <Clock className="h-3 w-3 text-amber-600" />
-                              Routing Delay TAT: <span className="underline decoration-amber-500">{tatBufferToAssign}</span>
+                          <div className="bg-orange-100 border border-orange-300 px-3 py-1 rounded-full shadow-xs text-center -mt-2">
+                            <span className="text-[11px] font-extrabold text-orange-900 flex items-center justify-center gap-1">
+                              <Clock className="h-3 w-3 text-orange-600" />
+                              Routing Delay TAT: <span className="underline decoration-orange-500">{tatBufferToAssign}</span>
                             </span>
                           </div>
                         </div>
 
-                        {/* Right: Direct to Sales Highway */}
                         <div className="md:col-span-4 bg-white border border-emerald-300 rounded-xl p-3 shadow-xs">
                           <div className="flex items-center gap-1.5 text-emerald-800 font-bold text-xs mb-1">
                             <Sparkles className="h-4 w-4 text-emerald-600" /> Direct to Sales Agent
@@ -1043,12 +1207,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       </div>
                     </div>
                   ) : (
-                    /* KSERVE ROUTE DETAILS */
-                    <div className="bg-white border border-purple-200 rounded-xl p-4 shadow-xs space-y-3">
+                    <div className="bg-white border border-orange-200 rounded-xl p-4 shadow-xs space-y-3">
                       <div className="flex items-center justify-between flex-wrap gap-2">
                         <div className="flex items-center gap-2">
-                          <Bot className="h-4 w-4 text-purple-600" />
-                          <span className="font-bold text-xs text-purple-900">KServe AI Voice Processing Details</span>
+                          <Bot className="h-4 w-4 text-orange-600" />
+                          <span className="font-bold text-xs text-orange-950">KServe AI Voice Processing Details</span>
                         </div>
                         {getKserveStatusBadge(lead.kserveStatus, lead.kserveRoute)}
                       </div>
@@ -1063,23 +1226,22 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                         </div>
                         <div>
                           <span className="text-slate-400 font-medium block">Processing TAT:</span>
-                          <span className="font-bold text-purple-700">{tatBufferToStaging}</span>
+                          <span className="font-bold text-orange-700">{tatBufferToStaging}</span>
                         </div>
                       </div>
                     </div>
                   )}
 
-                  {/* Delay to Sales Assignment (or Journey End notice for KServe Not Qualified) */}
                   <div className="flex items-center justify-center pt-1">
                     {isKserveNotQualified ? (
                       <span className="text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
                         <XCircle className="h-3.5 w-3.5 text-rose-600" />
-                        KServe Marked Not Qualified — Journey Ended at Stage 2
+                        KServe Marked Not Qualified — Journey Ended at B · Interest
                       </span>
                     ) : (
-                      <span className="text-xs font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
-                        <Clock className="h-3.5 w-3.5 text-indigo-600" />
-                        Delay to Sales Assignment: <strong className="text-indigo-950 underline">{tatBufferToAssign}</strong>
+                      <span className="text-xs font-bold text-orange-900 bg-orange-50 border border-orange-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                        <Clock className="h-3.5 w-3.5 text-orange-600" />
+                        Delay to Sales Assignment: <strong className="text-orange-950 underline">{tatBufferToAssign}</strong>
                       </span>
                     )}
                   </div>
@@ -1088,62 +1250,55 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             </div>
 
             {/* ========================================================= */}
-            {/* STAGE 3: SALES ASSIGNMENT (Hidden when KServe Not Qual.)  */}
+            {/* STAGE C: CONSIDERATION — SALES ASSIGNMENT (YELLOW #facc15)*/}
             {/* ========================================================= */}
             {!isKserveNotQualified && (
-            <div className={`rounded-xl border transition-all duration-200 overflow-hidden shadow-xs ${
+            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#eab308] ${
               activeStage === 3
-                ? "bg-white border-indigo-400 ring-2 ring-indigo-100 shadow-md"
-                : "bg-white border-slate-200 hover:border-slate-300"
+                ? "bg-white border-yellow-400 ring-2 ring-yellow-100 shadow-md"
+                : "bg-white border-yellow-300/80 hover:border-yellow-400"
             }`}>
-              {/* Header (Clickable) */}
               <div 
                 onClick={() => toggleStage(3)}
                 className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
-                  isDeleted ? "bg-rose-50/40 hover:bg-rose-50/70" : "hover:bg-slate-50/80"
+                  isDeleted ? "bg-rose-50/45 hover:bg-rose-50/70" : "bg-yellow-50/45 hover:bg-yellow-50/75"
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-white flex-shrink-0 font-bold text-xs shadow-xs ${
-                    isDeleted
-                      ? "bg-rose-600"
-                      : activeStage === 3
-                      ? "bg-indigo-600 ring-4 ring-indigo-100"
-                      : "bg-indigo-500"
+                  <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 font-black text-sm shadow-xs ${
+                    isDeleted ? "bg-rose-600 text-white" : "bg-[#facc15] text-slate-950 border border-yellow-500/40"
                   }`}>
-                    {isDeleted ? <XCircle className="h-4 w-4" /> : isKserveOnly ? <Bot className="h-4 w-4" /> : <User className="h-4 w-4" />}
+                    C
                   </div>
-                  <Badge className={`text-[11px] font-bold w-[68px] justify-center py-0.5 mt-0.5 flex-shrink-0 ${
+                  <Badge className={`text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0 ${
                     isDeleted
-                      ? "bg-rose-100 text-rose-800 border-rose-200"
-                      : "bg-indigo-100 text-indigo-800 border-indigo-200"
+                      ? "bg-rose-600 text-white border-rose-700"
+                      : "bg-[#facc15] text-slate-950 border-yellow-500"
                   }`}>
-                    Stage 3
+                    Consideration
                   </Badge>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-sm font-bold text-slate-900">
                         {isDeleted
-                          ? "Data Backup - Deleted (Journey Ended)"
+                          ? "Consideration — Data Backup - Deleted (Journey Ended)"
                           : isKserveOnly
-                          ? "KServe AI Routing (Awaiting Sales Handoff)"
-                          : "Sales Assignment"}
+                          ? "Consideration — KServe AI Routing (Awaiting Sales Handoff)"
+                          : "Consideration — Sales Assignment"}
                       </h4>
                       <Badge
                         variant="outline"
                         className={`text-[10px] font-bold ${
                           isDeleted
                             ? "text-rose-700 bg-rose-50 border-rose-200"
-                            : isKserveOnly
-                            ? "text-purple-700 bg-purple-50 border-purple-200"
-                            : "text-indigo-700 bg-indigo-50 border-indigo-200"
+                            : "text-amber-900 bg-yellow-100 border-yellow-300"
                         }`}
                       >
                         {isDeleted ? "✕ Deleted" : isKserveOnly ? `🤖 ${lead.assignedTo || "KServe"}` : `👤 ${lead.assignedTo || "Unassigned"}`}
                       </Badge>
                       <span className="text-slate-300">|</span>
                       <span className="text-xs text-slate-600 inline-flex items-center gap-1 font-medium">
-                        <Calendar className="h-3.5 w-3.5 text-slate-400" />
+                        <Calendar className="h-3.5 w-3.5 text-amber-500" />
                         {formatDate(lead.assignedDate)}
                       </span>
                     </div>
@@ -1151,7 +1306,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       {isDeleted ? (
                         <>Delete Reason: <strong className="text-rose-700">{lead.assignReason || "No actionable enquiry details"}</strong></>
                       ) : isKserveOnly ? (
-                        <>Sent to KServe: <strong className="text-purple-700">{formatDate(lead.assignedDate)}</strong> · Not yet transferred to a Sales Person</>
+                        <>Sent to KServe: <strong className="text-amber-800">{formatDate(lead.assignedDate)}</strong> · Not yet transferred to a Sales Person</>
                       ) : (
                         <>Assigned On: <strong className="text-slate-800">{formatDate(lead.assignedDate)}</strong> · 1st Call TAT: <strong className="text-slate-800">{tatAssignToFirstCall}</strong></>
                       )}
@@ -1166,7 +1321,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border transition-all ${
                       activeStage === 3
                         ? "bg-slate-100 text-slate-700 border-slate-300"
-                        : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 shadow-xs"
+                        : "bg-yellow-50 text-amber-900 border-yellow-300 hover:bg-yellow-100 shadow-xs"
                     }`}
                   >
                     {activeStage === 3 ? (
@@ -1184,14 +1339,13 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 </div>
               </div>
 
-              {/* Body (Expanded Only When activeStage === 3) */}
               {activeStage === 3 && (
-                <div className="p-4 sm:p-5 border-t border-slate-100 bg-gradient-to-b from-indigo-50/20 to-white space-y-4">
+                <div className="p-4 sm:p-5 border-t border-yellow-200/70 bg-gradient-to-b from-yellow-50/35 to-white space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                      <span className="text-slate-400 font-medium block mb-0.5">Assigned Sales Agent:</span>
+                      <span className="text-slate-400 font-medium block mb-0.5">Assigned Sales Agent / Queue:</span>
                       <span className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5">
-                        <User className="h-4 w-4 text-indigo-500" />
+                        <User className="h-4 w-4 text-amber-600" />
                         {lead.assignedTo || "Not yet assigned"}
                       </span>
                     </div>
@@ -1213,17 +1367,16 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     )}
                   </div>
 
-                  {/* Delay to 1st Call connector */}
                   {isDeleted ? (
                     <div className="flex items-center justify-center pt-1">
                       <span className="text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
                         <XCircle className="h-3.5 w-3.5 text-rose-600" />
-                        Data Backup - Deleted — Journey Ended at Stage 3
+                        Data Backup - Deleted — Journey Ended at C · Consideration
                       </span>
                     </div>
                   ) : firstCall ? (
                     <div className="flex items-center justify-center pt-1">
-                      <span className="text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                      <span className="text-xs font-bold text-amber-900 bg-yellow-50 border border-yellow-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
                         <Clock className="h-3.5 w-3.5 text-amber-600" />
                         Assignment → 1st Follow-up Call Delay: <strong className="text-amber-950 underline">{tatAssignToFirstCall}</strong>
                       </span>
@@ -1235,63 +1388,40 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             )}
 
             {/* ========================================================= */}
-            {/* STAGES 4 & 5: ONLY WHEN NOT DELETED & NOT KSERVE NOT QUAL */}
+            {/* STAGES D, E, F: ONLY WHEN NOT DELETED & NOT KSERVE NQ     */}
             {/* ========================================================= */}
             {!isKserveNotQualified && !isDeleted && (
             <>
-            <div className={`rounded-xl border transition-all duration-200 overflow-hidden shadow-xs ${
+            {/* ========================================================= */}
+            {/* STAGE D: INTENT — FIRST CONTACT - SALES PITCH (GREEN)     */}
+            {/* ========================================================= */}
+            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#2ea44f] ${
               activeStage === 4
-                ? "bg-white border-amber-400 ring-2 ring-amber-100 shadow-md"
-                : "bg-white border-slate-200 hover:border-slate-300"
+                ? "bg-white border-emerald-400 ring-2 ring-emerald-100 shadow-md"
+                : "bg-white border-emerald-200/85 hover:border-emerald-300"
             }`}>
-              {/* Header (Clickable) */}
               <div 
                 onClick={() => toggleStage(4)}
-                className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
-                  isDeleted
-                    ? "bg-slate-50/70 opacity-65"
-                    : currentStageNumber === 4
-                    ? "bg-amber-50/50 hover:bg-amber-50/80"
-                    : "hover:bg-slate-50/80"
-                }`}
+                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none bg-emerald-50/40 hover:bg-emerald-50/70 transition-colors"
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-white flex-shrink-0 font-bold text-xs shadow-xs ${
-                    isDeleted ? "bg-slate-400" : activeStage === 4 ? "bg-amber-600 ring-4 ring-amber-100" : "bg-amber-500"
-                  }`}>
-                    <PhoneCall className="h-4 w-4" />
+                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#2ea44f]">
+                    D
                   </div>
-                  <Badge className={`text-[11px] font-bold w-[68px] justify-center py-0.5 mt-0.5 flex-shrink-0 ${
-                    isDeleted ? "bg-slate-100 text-slate-600 border-slate-200" : "bg-amber-100 text-amber-800 border-amber-200"
-                  }`}>
-                    Stage 4
+                  <Badge className="bg-[#2ea44f] text-white border-emerald-700 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
+                    Intent
                   </Badge>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-sm font-bold text-slate-900">
-                        Sales Follow-up Active Hub
+                        Intent — First Contact - Sales Pitch
                       </h4>
-                      {isDeleted ? (
-                        <Badge variant="outline" className="text-[10px] font-bold bg-slate-100 text-slate-500 border-slate-200">
-                          Ended at Stage 3
-                        </Badge>
-                      ) : (
-                        <>
-                          <Badge className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
-                            📞 {totalCallCount} Calls Dialed
-                          </Badge>
-                          <Badge className="bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-semibold">
-                            {lastCall?.disposition || lead.latestDisposition || "In Follow-up"}
-                          </Badge>
-                        </>
-                      )}
+                      <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">
+                        📞 {intentFollowups.length} Initial / Pitch Call{intentFollowups.length === 1 ? "" : "s"}
+                      </Badge>
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-1">
-                      {isDeleted ? (
-                        <>Lead was deleted at Stage 3 (Data Backup - Deleted) — no follow-up calls required.</>
-                      ) : (
-                        <>Currently With: <strong className="text-slate-800">{currentOwner}</strong> · Last Call → Final Outcome Delay: <strong className="text-emerald-700">{tatLastCallToOutcome}</strong> · Last Contact: {lastCall ? formatDate(lastCall.callDate) : "Pending"}</>
-                      )}
+                      Currently With: <strong className="text-slate-800">{currentOwner}</strong> · 1st Call Delay: <strong className="text-emerald-700">{tatAssignToFirstCall}</strong> · Last Call → Final Outcome Delay: <strong className="text-emerald-800">{tatLastCallToOutcome}</strong>
                     </p>
                   </div>
                 </div>
@@ -1303,7 +1433,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border transition-all ${
                       activeStage === 4
                         ? "bg-slate-100 text-slate-700 border-slate-300"
-                        : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 shadow-xs"
+                        : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 shadow-xs"
                     }`}
                   >
                     {activeStage === 4 ? (
@@ -1321,15 +1451,12 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 </div>
               </div>
 
-              {/* Body (Expanded Only When activeStage === 4) */}
               {activeStage === 4 && (
-                <div className="p-4 sm:p-5 border-t border-slate-100 bg-gradient-to-b from-amber-50/20 to-white space-y-4">
-                  {/* ACTIVE OWNERSHIP & HEALTH DASHBOARD ("KIS KE PAAS HAI, KITNA BAAR CALL, STATUS, DELAY") */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 bg-gradient-to-br from-slate-50 to-amber-50/40 rounded-xl border border-slate-200 shadow-xs">
-                    {/* 1. Kis ke paas hai (Current Holder) */}
+                <div className="p-4 sm:p-5 border-t border-emerald-100 bg-gradient-to-b from-emerald-50/30 to-white space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 bg-gradient-to-br from-slate-50 to-emerald-50/45 rounded-xl border border-emerald-200/70 shadow-xs">
                     <div className="space-y-1">
                       <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 flex items-center gap-1">
-                        <User className="h-3 w-3 text-indigo-500" /> Currently With (Agent)
+                        <User className="h-3 w-3 text-emerald-600" /> Currently With (Agent)
                       </span>
                       <p className="text-sm font-extrabold text-slate-800 flex items-center gap-1">
                         {currentOwner}
@@ -1340,188 +1467,63 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                         )}
                       </p>
                       <span className="text-[11px] text-slate-500">
-                        {lead.assignedTo && lead.assignedTo !== currentOwner ? `Assigned to ${lead.assignedTo}` : "Active sales owner"}
+                        {lead.assignedTo && lead.assignedTo !== currentOwner ? `Queue: ${lead.assignedTo}` : "Active sales owner"}
                       </span>
                     </div>
 
-                    {/* 2. Kitna baar call ho gaya (Calls Dialed) */}
                     <div className="space-y-1">
                       <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 flex items-center gap-1">
-                        <Phone className="h-3 w-3 text-amber-500" /> Total Calls Dialed
+                        <Phone className="h-3 w-3 text-emerald-600" /> Pitch / Outreach Calls
                       </span>
                       <p className="text-sm font-extrabold text-slate-800">
-                        {totalCallCount} Attempt{totalCallCount === 1 ? "" : "s"}
+                        {intentFollowups.length} of {totalCallCount} Total Call{totalCallCount === 1 ? "" : "s"}
                       </p>
-                      <span className="text-[11px] text-slate-500">
-                        {lastCall?.callCount ? `Latest: Call #${lastCall.callCount}` : "All follow-ups tracked"}
-                      </span>
+                      <span className="text-[11px] text-slate-500">First Contact - Sales Pitch stage</span>
                     </div>
 
-                    {/* 3. Latest Status / Disposition */}
                     <div className="space-y-1">
                       <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 flex items-center gap-1">
-                        <Tag className="h-3 w-3 text-blue-500" /> Latest Disposition
+                        <Tag className="h-3 w-3 text-emerald-600" /> Latest Disposition
                       </span>
                       <div>
-                        <Badge className="text-xs font-bold bg-blue-100 text-blue-800 border-blue-200">
-                          {lastCall?.disposition || lead.latestDisposition || "Open"}
+                        <Badge className="text-xs font-bold bg-emerald-100 text-emerald-800 border-emerald-200">
+                          {intentFollowups[intentFollowups.length - 1]?.disposition || lastCall?.disposition || lead.latestDisposition || "Pending"}
                         </Badge>
                       </div>
-                      {lastCall?.hangupReason && (
-                        <span className="text-[10px] text-slate-500 block">
-                          Hangup: <strong>{lastCall.hangupReason}</strong>
-                        </span>
-                      )}
                     </div>
 
-                    {/* 4. Follow-up Delay / Time Gap */}
                     <div className="space-y-1">
                       <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 flex items-center gap-1">
                         <Clock className="h-3 w-3 text-rose-500" /> Delay Since Last Call
                       </span>
-                      <p className="text-sm font-extrabold text-rose-700">
-                        {timeSinceLastCall}
-                      </p>
+                      <p className="text-sm font-extrabold text-rose-700">{timeSinceLastCall}</p>
                       <span className="text-[11px] text-slate-500">
                         {tatAssignToFirstCall !== "—" ? `1st Call Delay: ${tatAssignToFirstCall}` : "No delay recorded"}
                       </span>
                     </div>
                   </div>
 
-                  {/* CALL LOG: BEAUTIFULLY ARRANGED CHRONOLOGICAL CARDS */}
-                  {lead.followups.length === 0 ? (
+                  {intentFollowups.length === 0 ? (
                     <div className="text-center py-6 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                      <PhoneCall className="h-8 w-8 text-slate-300 mx-auto mb-2" />
-                      <p className="text-xs font-semibold text-slate-600">No follow-up calls logged yet.</p>
-                      <p className="text-[11px] text-slate-400 mt-0.5">Assigned to {currentOwner}. Pending first outreach call.</p>
+                      <PhoneCall className="h-7 w-7 text-slate-300 mx-auto mb-1.5" />
+                      <p className="text-xs font-semibold text-slate-600">
+                        {evalFollowups.length > 0
+                          ? `Lead progressed directly into Evaluation (${evalFollowups.length} Meeting/Followup/Negotiation call${evalFollowups.length === 1 ? "" : "s"} logged in Stage E below).`
+                          : "No First Contact - Sales Pitch calls logged yet."}
+                      </p>
                     </div>
                   ) : (
-                    <div className="space-y-3 pt-2">
+                    <div className="space-y-3 pt-1">
                       <div className="flex items-center justify-between text-xs text-slate-500 font-semibold px-1">
-                        <span>Call History Timeline ({lead.followups.length} recorded interactions)</span>
-                        <span className="text-[11px] text-slate-400">Oldest to Newest (Chronological)</span>
+                        <span>Intent Call History — First Contact / Sales Pitch ({intentFollowups.length} calls)</span>
+                        <span className="text-[11px] text-slate-400">Oldest to Newest</span>
                       </div>
-
-                      {lead.followups.map((fu, idx) => {
-                        const prevCall = idx > 0 ? lead.followups[idx - 1] : null
-                        const callGap = prevCall ? calculateTat(prevCall.callDate, fu.callDate) : null
-
-                        return (
-                          <div key={idx} className="space-y-2">
-                            {/* Inter-call delay connector */}
-                            {callGap && (
-                              <div className="flex items-center justify-center my-1.5">
-                                <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-0.5 rounded-full flex items-center gap-1.5 shadow-xs">
-                                  <Clock className="h-3 w-3 text-amber-600" />
-                                  Time Gap between Call #{idx} and Call #{idx + 1}: <strong className="text-amber-900">{callGap}</strong>
-                                </span>
-                              </div>
-                            )}
-
-                            {/* Call Card */}
-                            <div className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 shadow-xs transition-all">
-                              {/* Card Top Row */}
-                              <div className="flex items-center justify-between flex-wrap gap-2 mb-2 pb-2 border-b border-slate-100">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <Badge className="bg-slate-900 text-white font-bold text-xs px-2 py-0.5">
-                                    Call #{fu.callCount || idx + 1}
-                                  </Badge>
-                                  <span className="text-sm font-bold text-slate-800 flex items-center gap-1">
-                                    <User className="h-3.5 w-3.5 text-slate-400" />
-                                    {fu.agentName || "Agent"}
-                                    {fu.agentId && (
-                                      <span className="text-[10px] font-normal text-slate-500 bg-slate-100 px-1.5 py-0.2 rounded">
-                                        ID: {fu.agentId}
-                                      </span>
-                                    )}
-                                  </span>
-                                  {fu.callType && (
-                                    <Badge variant="outline" className="text-[11px] font-medium bg-slate-50 text-slate-600 border-slate-200">
-                                      {fu.callType}
-                                    </Badge>
-                                  )}
-                                  {fu.source && (
-                                    <span className="text-[10px] text-slate-400">
-                                      via {fu.source}
-                                    </span>
-                                  )}
-                                </div>
-
-                                <span className="text-xs font-semibold text-slate-600 flex items-center gap-1 bg-slate-50 px-2 py-0.5 rounded border border-slate-100">
-                                  <Calendar className="h-3 w-3 text-slate-400" />
-                                  {formatDate(fu.callDate)}
-                                </span>
-                              </div>
-
-                              {/* Card Badges Row */}
-                              <div className="flex items-center gap-2 flex-wrap my-2">
-                                <Badge className={`text-xs font-bold ${
-                                  fu.disposition.toLowerCase().includes("cold")
-                                    ? "bg-red-100 text-red-800 border-red-200"
-                                    : fu.disposition.toLowerCase().includes("meet") || fu.disposition.toLowerCase().includes("convert")
-                                    ? "bg-emerald-100 text-emerald-800 border-emerald-200"
-                                    : "bg-blue-100 text-blue-800 border-blue-200"
-                                }`}>
-                                  {fu.disposition || "No disposition"}
-                                </Badge>
-
-                                {fu.hangupReason && (
-                                  <Badge variant="outline" className="text-[11px] text-slate-600 border-slate-200">
-                                    Hangup by: <strong className="ml-1 text-slate-800">{fu.hangupReason}</strong>
-                                  </Badge>
-                                )}
-
-                                {fu.duration && fu.duration !== "00:00:00" && (
-                                  <Badge variant="outline" className="text-[11px] text-slate-600 border-slate-200 flex items-center gap-1">
-                                    <Clock className="h-3 w-3 text-slate-400" /> Duration: {fu.duration}
-                                  </Badge>
-                                )}
-
-                                {fu.priority && (
-                                  <Badge variant="outline" className="text-[11px] text-slate-600 border-slate-200">
-                                    Priority: {fu.priority}
-                                  </Badge>
-                                )}
-
-                                {fu.transferTo && (
-                                  <Badge className="text-xs font-bold bg-purple-100 text-purple-800 border-purple-200 flex items-center gap-1 shadow-xs">
-                                    <Share2 className="h-3 w-3 text-purple-600" />
-                                    Transferred to: {fu.transferTo}
-                                  </Badge>
-                                )}
-
-                                {/* Call Recording Button */}
-                                {fu.recordingUrl && (
-                                  <a
-                                    href={fu.recordingUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 rounded-full transition-colors ml-auto shadow-xs"
-                                  >
-                                    <Volume2 className="h-3 w-3 text-indigo-600" /> Listen Recording
-                                  </a>
-                                )}
-                              </div>
-
-                              {/* Remarks / Call Notes */}
-                              {fu.callNotes && (
-                                <div className="mt-2.5 bg-slate-50 rounded-lg p-2.5 border border-slate-100">
-                                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-0.5">
-                                    Agent Call Remarks & Conversation Notes:
-                                  </span>
-                                  <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed font-normal">
-                                    {fu.callNotes}
-                                  </p>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )
-                      })}
+                      {intentFollowups.map((fu, idx) =>
+                        renderJourneyCallCard(fu, idx, idx > 0 ? intentFollowups[idx - 1] : null)
+                      )}
                     </div>
                   )}
 
-                  {/* Issue 7: Delay to Final Outcome (Always shown for every lead in Stage 4) */}
                   <div className="flex items-center justify-center pt-2">
                     <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
                       <Clock className="h-3.5 w-3.5 text-emerald-600" />
@@ -1533,57 +1535,35 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             </div>
 
             {/* ========================================================= */}
-            {/* STAGE 5: FINAL OUTCOME & CLOSING STATUS                   */}
+            {/* STAGE E: EVALUATION — MEETING / FOLLOWUP / NEGOTIATION    */}
             {/* ========================================================= */}
-            <div className={`rounded-xl border transition-all duration-200 overflow-hidden shadow-xs ${
+            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#0284c7] ${
               activeStage === 5
-                ? isClosed && lead.finalStatus?.toLowerCase().includes("convert")
-                  ? "bg-emerald-50/60 border-emerald-400 ring-2 ring-emerald-100 shadow-md"
-                  : "bg-white border-slate-400 ring-2 ring-slate-100 shadow-md"
-                : "bg-white border-slate-200 hover:border-slate-300"
+                ? "bg-white border-sky-400 ring-2 ring-sky-100 shadow-md"
+                : "bg-white border-sky-200/85 hover:border-sky-300"
             }`}>
-              {/* Header (Clickable) */}
               <div 
                 onClick={() => toggleStage(5)}
-                className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
-                  isDeleted ? "bg-slate-50/70 opacity-65" : "hover:bg-slate-50/80"
-                }`}
+                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none bg-sky-50/40 hover:bg-sky-50/70 transition-colors"
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-white flex-shrink-0 font-bold text-xs shadow-xs ${
-                    isDeleted
-                      ? "bg-slate-400"
-                      : activeStage === 5
-                      ? isClosed && lead.finalStatus?.toLowerCase().includes("convert")
-                        ? "bg-emerald-600 ring-4 ring-emerald-100"
-                        : "bg-slate-700 ring-4 ring-slate-100"
-                      : isClosed && lead.finalStatus?.toLowerCase().includes("convert")
-                      ? "bg-emerald-600"
-                      : "bg-slate-500"
-                  }`}>
-                    <TrendingUp className="h-4 w-4" />
+                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#0284c7]">
+                    E
                   </div>
-                  <Badge className={`text-[11px] font-bold w-[68px] justify-center py-0.5 mt-0.5 flex-shrink-0 ${
-                    isDeleted ? "bg-slate-100 text-slate-600 border-slate-200" : "bg-emerald-100 text-emerald-800 border-emerald-200"
-                  }`}>
-                    Stage 5
+                  <Badge className="bg-[#0284c7] text-white border-sky-700 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
+                    Evaluation
                   </Badge>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <h4 className="text-sm font-bold text-slate-900">
-                        {isDeleted ? "Closing Stage (Ended at Stage 3)" : isClosed ? "Final Closing & Journey Outcome" : "Current Closing Status"}
+                        Evaluation — Meeting - Followup - Negotiation
                       </h4>
-                      <Badge className={`text-[10px] font-bold px-2 py-0.5 ${isDeleted ? "bg-rose-100 text-rose-700 border-rose-200" : getFinalStatusColor(lead.finalStatus)}`}>
-                        {isDeleted ? "Data Backup - Deleted" : lead.finalStatus || "Follow-up In Progress"}
+                      <Badge className="bg-sky-100 text-sky-900 border border-sky-300 text-[10px] font-bold">
+                        🤝 {evalFollowups.length} Evaluation Follow-up{evalFollowups.length === 1 ? "" : "s"}
                       </Badge>
-                      {lead.conversionAmount && lead.conversionAmount > 0 && (
-                        <Badge className="bg-emerald-600 text-white text-[10px] font-extrabold">
-                          ₹{lead.conversionAmount.toLocaleString("en-IN")}
-                        </Badge>
-                      )}
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-1">
-                      Total Pipeline TAT: <strong className="text-slate-800">{totalJourneyTat}</strong> · {isDeleted ? "Journey terminated at Stage 3" : lead.convertedDate ? `Closed on: ${formatDate(lead.convertedDate)}` : "Pending final outcome"}
+                      Last Call → Final Outcome Delay: <strong className="text-sky-800">{tatLastCallToOutcome}</strong> · {evalFollowups.length > 0 ? `Latest Eval: ${formatDate(evalFollowups[evalFollowups.length - 1].callDate)}` : "Awaiting Meeting / Follow-up / Negotiation"}
                     </p>
                   </div>
                 </div>
@@ -1595,7 +1575,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border transition-all ${
                       activeStage === 5
                         ? "bg-slate-100 text-slate-700 border-slate-300"
-                        : "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 shadow-xs"
+                        : "bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100 shadow-xs"
                     }`}
                   >
                     {activeStage === 5 ? (
@@ -1613,12 +1593,109 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 </div>
               </div>
 
-              {/* Body (Expanded Only When activeStage === 5) */}
               {activeStage === 5 && (
-                <div className="p-4 sm:p-5 border-t border-slate-100 bg-gradient-to-b from-slate-50/30 to-white space-y-4">
+                <div className="p-4 sm:p-5 border-t border-sky-100 bg-gradient-to-b from-sky-50/30 to-white space-y-4">
+                  {evalFollowups.length === 0 ? (
+                    <div className="text-center py-6 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      <PhoneCall className="h-7 w-7 text-slate-300 mx-auto mb-1.5" />
+                      <p className="text-xs font-semibold text-slate-600">
+                        No Meeting - Followup - Negotiation interactions recorded yet.
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        When sales enters Meeting-Followup-Negotiation or Doctor Consultation, those follow-ups appear here.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 pt-1">
+                      <div className="flex items-center justify-between text-xs text-slate-500 font-semibold px-1">
+                        <span>Evaluation Timeline — Meeting / Followup / Negotiation ({evalFollowups.length} calls)</span>
+                        <span className="text-[11px] text-slate-400">Oldest to Newest</span>
+                      </div>
+                      {evalFollowups.map((fu, idx) =>
+                        renderJourneyCallCard(fu, idx, idx > 0 ? evalFollowups[idx - 1] : null)
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-center pt-2">
+                    <span className="text-xs font-bold text-sky-900 bg-sky-50 border border-sky-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                      <Clock className="h-3.5 w-3.5 text-sky-600" />
+                      Last Call → Final Outcome Delay: <strong className="text-sky-950 underline">{tatLastCallToOutcome}</strong>
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* ========================================================= */}
+            {/* STAGE F: PURCHASE — FINAL CLOSING & CONVERSION (PURPLE)   */}
+            {/* ========================================================= */}
+            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#6d3b9e] ${
+              activeStage === 6
+                ? "bg-white border-purple-400 ring-2 ring-purple-100 shadow-md"
+                : "bg-white border-purple-200/85 hover:border-purple-300"
+            }`}>
+              <div 
+                onClick={() => toggleStage(6)}
+                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none bg-purple-50/40 hover:bg-purple-50/70 transition-colors"
+              >
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#6d3b9e]">
+                    F
+                  </div>
+                  <Badge className="bg-[#6d3b9e] text-white border-purple-800 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
+                    Purchase
+                  </Badge>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        {isConverted ? "Purchase — Deal Converted & Won" : isClosed ? "Purchase — Final Closing Outcome" : "Purchase — Current Closing Status"}
+                      </h4>
+                      <Badge className={`text-[10px] font-bold px-2 py-0.5 ${getFinalStatusColor(lead.finalStatus)}`}>
+                        {lead.finalStatus || "Follow-up In Progress"}
+                      </Badge>
+                      {lead.conversionAmount && lead.conversionAmount > 0 && (
+                        <Badge className="bg-emerald-600 text-white text-[10px] font-extrabold">
+                          ₹{lead.conversionAmount.toLocaleString("en-IN")}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 truncate mt-1">
+                      Total Pipeline TAT: <strong className="text-slate-800">{totalJourneyTat}</strong> · {lead.convertedDate ? `Closed on: ${formatDate(lead.convertedDate)}` : "Pending final purchase outcome"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <button 
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); toggleStage(6) }}
+                    className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border transition-all ${
+                      activeStage === 6
+                        ? "bg-slate-100 text-slate-700 border-slate-300"
+                        : "bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100 shadow-xs"
+                    }`}
+                  >
+                    {activeStage === 6 ? (
+                      <>
+                        <Minus className="h-3.5 w-3.5" />
+                        <span>Minimize</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Maximize</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {activeStage === 6 && (
+                <div className="p-4 sm:p-5 border-t border-purple-100 bg-gradient-to-b from-purple-50/30 to-white space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                     <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
-                      <span className="text-slate-400 font-medium block mb-1">Journey Outcome Status:</span>
+                      <span className="text-slate-400 font-medium block mb-1">Purchase / Journey Outcome:</span>
                       <Badge className={`text-xs font-bold px-2.5 py-1 ${getFinalStatusColor(lead.finalStatus)}`}>
                         {lead.finalStatus || "Follow-up In Progress"}
                       </Badge>
@@ -1638,14 +1715,14 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
                       <span className="text-slate-400 font-medium block mb-1">Total Pipeline Journey TAT:</span>
                       <span className="font-extrabold text-slate-800 text-base flex items-center gap-1">
-                        <Clock className="h-4 w-4 text-amber-500" />
+                        <Clock className="h-4 w-4 text-purple-600" />
                         {totalJourneyTat}
                       </span>
                     </div>
                   </div>
 
                   {lead.convertedDate && (
-                    <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between">
+                    <div className="p-3 bg-purple-50 rounded-lg border border-purple-200 text-xs text-purple-950 flex items-center justify-between">
                       <span className="font-semibold">Deal Conversion Date:</span>
                       <span className="font-bold">{formatDate(lead.convertedDate)}</span>
                     </div>

@@ -172,7 +172,7 @@ const STAGE_THEMES: Record<FunnelStageKey, StageVisualTheme> = {
   D: {
     key: "D",
     title: "Intent",
-    crmSubtitle: "Contacted & Dialed",
+    crmSubtitle: "First Contact - Sales Pitch",
     badgeBg: "#2ea44f",
     lineStroke: "#2ea44f",
     gradLight: "#4ade80",
@@ -189,7 +189,7 @@ const STAGE_THEMES: Record<FunnelStageKey, StageVisualTheme> = {
   E: {
     key: "E",
     title: "Evaluation",
-    crmSubtitle: "Pitch & Follow-up",
+    crmSubtitle: "Meeting - Followup - Negotiation",
     badgeBg: "#0284c7",
     lineStroke: "#0284c7",
     gradLight: "#38bdf8",
@@ -297,21 +297,26 @@ export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<Funne
     Boolean(lead.isKserveNotQualified) ||
     (isKserveOnly && /\b(non|not)\b|un-?qualified|disqualified|rejected/i.test(lead.kserveStatus || ""))
 
-  const fs = `${lead.finalStatus || ""} ${lead.latestDisposition || ""}`.toLowerCase()
+  const allDisps = [
+    lead.finalStatus || "",
+    lead.latestDisposition || "",
+    ...(lead.followups || []).map(f => f?.disposition || ""),
+  ]
+    .join(" ")
+    .toLowerCase()
+
   const isConv =
     lead.leadStatus === "Converted" ||
     Boolean(lead.conversionAmount && lead.conversionAmount > 0) ||
     Boolean(lead.convertedDate) ||
-    /convert|order|book|won|paid|enrolled|admission/.test(fs)
+    /convert|order|book|won|paid|enrolled|admission/.test(allDisps)
 
-  const hasCall = (lead.totalFollowups || 0) > 0 || (lead.followups?.length || 0) > 0 || Boolean((lead.finalStatus || "").trim())
-  const hasEngaged = /meet|pitch|negoti|follow|interest|hot|warm|consult|visit|quote|propos|call back|callback|transfer|convert|order|book|won/.test(
-    fs
-  )
+  const hasIntent = /first\s*contact|sales\s*pitch|call\s*back|callback/.test(allDisps)
+  const hasEval = /meeting|followup|follow-up|negoti|doctor\s*consult/.test(allDisps)
 
   const inF = isConv
-  const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEngaged)
-  const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasCall)
+  const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEval)
+  const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasIntent)
   const inC = inD || (!isDeleted && !isKserveNq && hasAssign && !isKserveOnly)
   const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
   const inA = true
@@ -349,8 +354,8 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
     A: "All incoming enquiries matching your active search/filter",
     B: "Actionable enquiries passing buffer & AI voice qualification",
     C: "Qualified leads handed off to a Sales Queue or Sales Executive",
-    D: "Assigned leads with at least one sales outreach call or follow-up",
-    E: "Connected prospects engaged in Sales Pitch, Meeting, or Negotiation",
+    D: "Leads reached with First Contact - Sales Pitch disposition",
+    E: "Leads in active evaluation with Meeting - Followup - Negotiation disposition",
     F: "Closed-won leads with confirmed conversion, booking, or order value",
   }
 
