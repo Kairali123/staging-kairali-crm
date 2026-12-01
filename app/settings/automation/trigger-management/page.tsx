@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { Activity, AlertTriangle, CheckCircle2, Clock3, ExternalLink, Mail, Plus, RefreshCw, Search } from 'lucide-react'
+import { Activity, AlertTriangle, CheckCircle2, Clock3, ExternalLink, HelpCircle, Mail, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { useAuth } from '@/hooks/use-auth'
 import type { Dashboard } from '@/lib/trigger-monitor/model'
 import type { FnRow } from '@/lib/trigger-monitor/fns'
@@ -17,6 +17,8 @@ async function request(url: string, body?: unknown) {
   const res = await fetch(url, { cache: 'no-store', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) })
   const data = await res.json(); if (!res.ok) throw Error(data.error || 'Request failed'); return data
 }
+/** A Script ID, or the ID inside any script editor / executions URL (…/projects/<id>/…). */
+const scriptIdFrom = (input: string) => input.match(/\/projects\/([\w-]{10,200})/)?.[1] || input.trim()
 function GoogleLink({ url, children }: { url?: string | null; children: React.ReactNode }) {
   return url
     ? <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-indigo-700 hover:underline">{children}<ExternalLink size={13} /></a>
@@ -47,6 +49,13 @@ export default function TriggerManagement() {
   const filtered = all.filter(t => (account === 'all' || t.email === account) && (status === 'all' || t.status === status) && [t.email, t.projectName, t.functionName, t.sheetName].join(' ').toLowerCase().includes(query.toLowerCase()))
   const detail = all.find(t => t.key === selected)
   const accountEmail = projectEmail || data?.accounts[0]?.email || ''
+  const detailRef = useRef<HTMLElement>(null), guideRef = useRef<HTMLDialogElement>(null)
+  // Bring the details panel into view when a trigger is opened (Details click or ?trigger= link from the email).
+  useEffect(() => { if (detail) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, [selected, Boolean(detail)]) // eslint-disable-line react-hooks/exhaustive-deps
+  function openGuide(section?: string) {
+    guideRef.current?.showModal()
+    if (section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView({ block: 'start' }))
+  }
   if (isLoading) return <div className="p-8">Loading account…</div>
   if (!isAdmin) return <div className="p-8">Super administrator access required.</div>
 
@@ -55,7 +64,10 @@ export default function TriggerManagement() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4"><div className="rounded-xl border border-white/30 bg-white/20 p-3"><Activity size={30} /></div>
           <div><h1 className="text-2xl font-bold sm:text-3xl">Trigger Management</h1><p className="mt-1 text-sm text-blue-100">Every Google Apps Script trigger across company accounts — failing ones first</p></div></div>
-        <button disabled={busy} onClick={() => perform(refresh)} className="flex items-center gap-2 rounded-lg border border-white/30 bg-white/10 px-4 py-2 text-sm"><RefreshCw size={16} /> Refresh</button>
+        <div className="flex gap-2">
+          <button onClick={() => openGuide()} className="flex items-center gap-2 rounded-lg border border-white/30 bg-white/10 px-4 py-2 text-sm"><HelpCircle size={16} /> How to use</button>
+          <button disabled={busy} onClick={() => perform(refresh)} className="flex items-center gap-2 rounded-lg border border-white/30 bg-white/10 px-4 py-2 text-sm"><RefreshCw size={16} /> Refresh</button>
+        </div>
       </div>
       <p className="mt-5 text-xs text-blue-100">Settings / Automation / Trigger Management · Times in IST · Updates every 15 minutes</p>
     </section>
@@ -68,7 +80,6 @@ export default function TriggerManagement() {
         <input aria-label="New Google account email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="Google email ID" className={`${control} min-w-0 flex-1`} />
         <button disabled={busy} className={primary}><Plus className="mr-1 inline" size={16} />Add account</button>
       </form>
-      <p className="px-5 pb-4 text-xs text-slate-500">After Connect Google, all triggers that run under that account appear here automatically — no code changes in the scripts.</p>
     </section>
 
     <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">{([
@@ -98,7 +109,7 @@ export default function TriggerManagement() {
         </div></section>
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"><table className="w-full min-w-[1000px] text-left text-sm">
         <thead className="bg-indigo-50 text-xs uppercase text-slate-600"><tr>{['Project / Function', 'Sheet', 'Account', 'Status', 'Passed / Failed (24h)', 'Last run', 'Actions'].map(h => <th key={h} className="p-4">{h}</th>)}</tr></thead>
-        <tbody>{filtered.map(t => <tr key={t.key} className={`border-t hover:bg-slate-50 ${t.status === 'Failed' ? 'bg-red-50/40' : ''}`}>
+        <tbody>{filtered.map(t => <tr key={t.key} className={`border-t hover:bg-slate-50 ${t.key === selected ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-300' : t.status === 'Failed' ? 'bg-red-50/40' : ''}`}>
           <td className="p-4"><div className="font-semibold">{t.projectName}</div><div className="mt-1 font-mono text-xs text-slate-500">{t.functionName}</div></td>
           <td className="p-4 text-xs">{t.sheetName || <span className="text-slate-400">—</span>}</td>
           <td className="p-4 text-xs">{t.email}</td>
@@ -107,11 +118,11 @@ export default function TriggerManagement() {
           <td className="p-4 text-xs">{stamp(t.lastRunAt)}{t.running && <div className="mt-1 text-indigo-700">Running now</div>}</td>
           <td className="p-4"><button className="font-semibold text-indigo-700" onClick={() => { setSelected(t.key); setAssignee(t.assignee || '') }}>Details</button></td>
         </tr>)}
-          {!filtered.length && <tr><td colSpan={7} className="p-12 text-center text-slate-500">{!data ? 'Loading…' : all.length ? 'No triggers match these filters.' : 'No triggers yet. Add an account, click Connect Google, then wait for the first sync (up to 15 minutes) or click Sync now.'}</td></tr>}
+          {!filtered.length && <tr><td colSpan={7} className="p-12 text-center text-slate-500">{!data ? 'Loading…' : all.length ? 'No triggers match these filters.' : <>No triggers yet. <button className="font-semibold text-indigo-700 underline" onClick={() => openGuide('guide-connect')}>See how to connect an account</button></>}</td></tr>}
         </tbody></table></div>
-      <p className="text-xs text-slate-500">{filtered.length} of {all.length} triggers · A trigger stays Failed until its next successful run · Idle = no run in 24 hours · Auto-refresh every 30 seconds</p>
+      <p className="text-xs text-slate-500">{filtered.length} of {all.length} triggers</p>
 
-      {detail && <section className="rounded-xl border border-indigo-200 bg-white p-5 shadow-sm">
+      {detail && <section ref={detailRef} className="scroll-mt-24 rounded-xl border border-indigo-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{detail.projectName} → <span className="font-mono">{detail.functionName}</span></h2><button className={control} onClick={() => setSelected(null)}>Close</button></div>
         <div className="mt-4 grid gap-4 md:grid-cols-3">{([
           ['Account (trigger runs as)', detail.email], ['Sheet', detail.sheetName || (detail.scriptId ? 'No sheet (standalone script) or not visible to this account' : 'Unknown — add the Script ID below')], ['Sheet owner', detail.sheetOwner || '—'],
@@ -122,7 +133,7 @@ export default function TriggerManagement() {
         {!detail.scriptId && <form className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-4" onSubmit={e => {
           e.preventDefault()
           // Accept a Script ID or any script editor / executions URL (…/projects/<id>/…).
-          const id = scriptInput.match(/\/projects\/([\w-]{10,200})/)?.[1] || scriptInput.trim()
+          const id = scriptIdFrom(scriptInput)
           void perform(async () => {
             const r = await request('/api/trigger-monitor', { action: 'project', email: detail.email, scriptId: id, name: detail.projectName, functionName: detail.functionName, key: detail.key })
             setScriptInput('')
@@ -131,8 +142,7 @@ export default function TriggerManagement() {
               : `Saved, but Google reports this script as "${r.title}", not "${detail.projectName}". Check the Script ID and try again.`)
           })
         }}>
-          <p className="text-sm font-semibold text-amber-900">Link this project&apos;s script (one time)</p>
-          <p className="mt-1 text-xs text-amber-800">Open <strong>Execution logs</strong> above → click this project → copy the browser URL and paste it here (or Project Settings → Script ID). Saved for every trigger of this project.</p>
+          <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-amber-900">Link this project&apos;s script (one time)<button type="button" className="text-xs font-medium text-indigo-700 underline" onClick={() => openGuide('guide-link')}>How to find it?</button></p>
           <div className="mt-3 flex flex-wrap gap-2">
             <input required aria-label="Script ID or script URL" placeholder="Script ID or script editor URL" value={scriptInput} onChange={e => setScriptInput(e.target.value)} className={`${control} min-w-0 flex-1 font-mono`} />
             <button disabled={busy || !scriptInput.trim()} className={primary}>Save Script ID</button>
@@ -146,21 +156,19 @@ export default function TriggerManagement() {
         <h3 className="mb-2 mt-6 font-semibold">Latest runs</h3>
         <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th className="p-2">Started (IST)</th><th className="p-2">Result</th><th className="p-2">Duration</th></tr></thead>
           <tbody>{detail.recent.map(r => <tr key={r.at} className="border-t"><td className="p-2">{stamp(r.at)}</td><td className={`p-2 font-semibold ${r.ok ? 'text-emerald-700' : 'text-red-700'}`}>{r.status === 'COMPLETED' ? 'Completed' : r.status === 'TIMED_OUT' ? 'Timed out' : 'Failed'}</td><td className="p-2">{secs(r.durationMs)}</td></tr>)}</tbody></table></div>
-        <p className="mt-3 text-xs text-slate-500">Google&apos;s API does not return the error message — open Execution logs to see the exact error and line.</p>
       </section>}
     </>}
 
     {tab === 'projects' && data && !data.oauthReady && <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5">
       <h2 className="font-semibold">Complete Google connection setup</h2>
       <p className="text-sm">Missing server configuration: {data.googleSetup.missing.join(', ')}. Add these in the Vercel project environment variables, then redeploy.</p>
-      <p className="text-sm">Google Cloud: OAuth client type Web application; enable <strong>Google Drive API</strong> and <strong>Google Apps Script API</strong>. In Testing mode add each account as a test user (access then expires every 7 days; publish the app to avoid that).</p>
+      <button className="text-sm font-semibold text-indigo-700 underline" onClick={() => openGuide('guide-admin')}>Step-by-step setup guide</button>
       <label className="block text-sm">Authorized redirect URI<input readOnly aria-label="Google OAuth redirect URI" value={data.googleSetup.callbackUrl || 'Configure application URL first'} className={`${control} mt-1 w-full font-mono`} /></label>
       <a className="inline-block text-sm font-semibold text-indigo-700 underline" href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Open Google Cloud OAuth clients</a>
     </section>}
 
     {tab === 'projects' && <div className="space-y-5">
       <section className="rounded-xl border bg-white p-5"><h2 className="mb-1 font-semibold">Google accounts</h2>
-        <p className="mb-3 text-xs text-slate-500">Each account owner signs in once. If Sync shows an Apps Script API message, the owner turns it ON at script.google.com/home/usersettings. Accounts connected before this update must click Reconnect.</p>
         {data?.accounts.map(a => <div key={a.email} className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
           <div><p className="break-all text-sm font-semibold">{a.email}</p><p className="text-xs text-slate-500">Last trigger sync: {stamp(a.processSyncedAt)}</p>{a.syncError && <p className="text-xs text-red-700">{a.syncError}</p>}{a.scanError && <p className="text-xs text-red-700">{a.scanError}</p>}</div>
           <div className="flex flex-wrap gap-2">
@@ -168,14 +176,14 @@ export default function TriggerManagement() {
             <button disabled={busy || !a.connected} className={control} onClick={() => perform(async () => { const r = await request('/api/trigger-monitor', { action: 'sync', email: a.email }); setNotice(`${r.runs} runs read.${r.partial ? ' Older runs were skipped.' : ''}`); setTab('dashboard') })}>Sync now</button>
             {a.connected && <button disabled={busy} className={control} onClick={() => { if (window.confirm('Disconnect this account? Its triggers stop updating.')) void perform(async () => { await request('/api/trigger-monitor', { action: 'disconnect', email: a.email }); setNotice('Disconnected. Google access can also be removed at myaccount.google.com/permissions.') }) }}>Disconnect</button>}
           </div></div>)}
-        <p className="mt-3 text-xs text-slate-500">Background sync: {stamp(data?.heartbeat)} · {data?.cronConfigured ? 'Scheduler configured' : 'CRON_SECRET missing — background sync will not run'}</p>
+        <p className="mt-3 text-xs text-slate-500">Last background sync: {stamp(data?.heartbeat)}{data && !data.cronConfigured && <span className="text-red-700"> · CRON_SECRET missing — background sync will not run</span>}</p>
       </section>
 
       <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">Link a sheet&apos;s script (shows the sheet name on its triggers)</h2>
-        <p className="my-2 text-xs text-slate-500">Google does not say which sheet a trigger belongs to. In the sheet: Extensions → Apps Script → Project Settings → copy Script ID. Standalone scripts are found automatically.</p>
-        <form onSubmit={e => { e.preventDefault(); void perform(async () => { await request('/api/trigger-monitor', { action: 'project', email: accountEmail, scriptId: scriptId.trim(), name: projectName || 'Apps Script project' }); setScriptId(''); setProjectName(''); setNotice('Script linked. Its project and sheet now show on matching triggers.') }) }} className="mt-4 grid gap-3 md:grid-cols-4">
+        <button className="mt-1 text-xs font-medium text-indigo-700 underline" onClick={() => openGuide('guide-link')}>How to find a Script ID?</button>
+        <form onSubmit={e => { e.preventDefault(); void perform(async () => { await request('/api/trigger-monitor', { action: 'project', email: accountEmail, scriptId: scriptIdFrom(scriptId), name: projectName || 'Apps Script project' }); setScriptId(''); setProjectName(''); setNotice('Script linked. Its project and sheet now show on matching triggers.') }) }} className="mt-4 grid gap-3 md:grid-cols-4">
           <select aria-label="Project account" className={control} value={accountEmail} onChange={e => setProjectEmail(e.target.value)}>{data?.accounts.map(a => <option key={a.email}>{a.email}</option>)}</select>
-          <input required className={control} aria-label="Script ID" placeholder="Script ID" value={scriptId} onChange={e => setScriptId(e.target.value)} />
+          <input required className={control} aria-label="Script ID" placeholder="Script ID or script URL" value={scriptId} onChange={e => setScriptId(e.target.value)} />
           <input className={control} aria-label="Project name" placeholder="Name (optional)" value={projectName} onChange={e => setProjectName(e.target.value)} />
           <button disabled={busy || !accountEmail} className={primary}>Link script</button>
         </form>
@@ -183,5 +191,55 @@ export default function TriggerManagement() {
           <tbody>{data.projects.map(p => <tr key={p.key} className="border-t"><td className="p-2 font-semibold">{p.name}</td><td className="p-2">{p.sheetName || '—'}</td><td className="p-2">{p.email}</td><td className="p-2">{p.functions?.length ? p.functions.join(', ') : '—'}</td><td className="p-2">{p.mapError ? <span className="text-red-700">{p.mapError}</span> : stamp(p.mappedAt)}</td></tr>)}</tbody></table></div>}
       </section>
     </div>}
+
+    <dialog ref={guideRef} aria-labelledby="guide-title" onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }} className="m-auto w-[min(760px,94vw)] max-h-[85vh] rounded-2xl p-0 shadow-2xl backdrop:bg-slate-900/50">
+      <div className="sticky top-0 flex items-center justify-between border-b bg-white px-6 py-4">
+        <h2 id="guide-title" className="flex items-center gap-2 text-lg font-bold text-slate-900"><HelpCircle size={20} className="text-indigo-600" />How to use Trigger Management</h2>
+        <button aria-label="Close guide" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" onClick={() => guideRef.current?.close()}><X size={20} /></button>
+      </div>
+      <div className="space-y-6 px-6 py-5 text-sm leading-relaxed text-slate-700 [&_h3]:mb-2 [&_h3]:font-semibold [&_h3]:text-slate-900 [&_li]:ml-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ul]:list-disc [&_ul]:space-y-1">
+        <p>This page shows every Google Apps Script trigger that runs under your company Google accounts. Failing triggers are shown first so a developer can open the script and fix it. Nothing needs to be added inside the scripts.</p>
+        <section id="guide-connect" className="scroll-mt-20"><h3>1. Connect a Google account</h3><ol>
+          <li>Type the Google email that owns the triggers and click <b>Add account</b>.</li>
+          <li>Open <b>Accounts &amp; Projects</b> → click <b>Connect Google</b> next to that email.</li>
+          <li>Sign in with <b>that same account</b> and click <b>Allow</b>. If Google says &quot;app not verified&quot;, click <b>Continue</b>.</li>
+          <li>Triggers appear within 15 minutes, or click <b>Sync now</b>.</li>
+        </ol></section>
+        <section id="guide-read" className="scroll-mt-20"><h3>2. Read the dashboard</h3><ul>
+          <li><b className="text-red-700">Failed</b> — the latest run failed or timed out. It stays Failed until the next successful run.</li>
+          <li><b className="text-emerald-700">Healthy</b> — the latest run completed.</li>
+          <li><b>Idle</b> — no run in the last 24 hours (the trigger may be paused, deleted or on a long schedule).</li>
+          <li><b>Passed / Failed (24h)</b> — finished runs in the last 24 hours. &quot;N in a row&quot; = consecutive failures.</li>
+          <li>Click an account card to see only that account. Times are in IST; the page refreshes every 30 seconds.</li>
+        </ul></section>
+        <section id="guide-fix" className="scroll-mt-20"><h3>3. Fix a failing trigger</h3><ol>
+          <li>Click <b>Details</b> on the red row.</li>
+          <li>Click <b>Execution logs</b> to see the exact error and line (Google does not send the error text to the CRM).</li>
+          <li>Click <b>Open script</b> to fix the code, and <b>Open sheet</b> to check the data.</li>
+          <li>Optional: <b>Assign developer</b> so everyone knows who owns it. <b>Acknowledge failure</b> marks that someone is on it — the trigger turns Healthy only after a successful run.</li>
+        </ol></section>
+        <section id="guide-link" className="scroll-mt-20"><h3>4. Link a script (one time per project)</h3>
+          <p className="mb-2">Google tells the CRM a project&apos;s name but not its Script ID, so <b>Open script</b> and the sheet name need a one-time link. Standalone scripts are linked automatically.</p><ol>
+          <li>In Details, click <b>Execution logs</b> → click the project name.</li>
+          <li>Copy the browser address (it contains <code>/projects/…</code>) and paste it into <b>Link this project&apos;s script</b> → <b>Save Script ID</b>.</li>
+          <li>Or open the sheet → <b>Extensions → Apps Script → Project Settings</b> (gear icon) → copy <b>Script ID</b>.</li>
+          <li>It is saved for every trigger of that project. If Google reports a different project name, the ID is wrong — nothing is linked.</li>
+        </ol></section>
+        <section id="guide-help" className="scroll-mt-20"><h3>5. Common problems</h3><ul>
+          <li><b>&quot;Turn ON Google Apps Script API&quot;</b> — the account owner opens script.google.com/home/usersettings and switches it ON, then clicks Sync now.</li>
+          <li><b>&quot;Permission missing or expired&quot;</b> — click <b>Reconnect</b>. While the Google app is in Testing mode, access expires every 7 days.</li>
+          <li><b>Connect button is disabled</b> — server setup is incomplete (see section 6).</li>
+          <li><b>&quot;Access blocked&quot; / &quot;not a test user&quot;</b> — add the account under Test users in Google Cloud (section 6).</li>
+          <li><b>A trigger is missing</b> — it appears after it runs at least once under a connected account.</li>
+        </ul></section>
+        <section id="guide-admin" className="scroll-mt-20"><h3>6. One-time admin setup (Google Cloud + Vercel)</h3><ol>
+          <li>Google Cloud project → <b>Library</b>: enable <b>Google Apps Script API</b> and <b>Google Drive API</b>.</li>
+          <li><b>OAuth consent screen</b>: Audience <b>External</b>; add every account under <b>Test users</b>; under Data access add the scopes <code>drive.metadata.readonly</code>, <code>script.processes</code>, <code>script.projects.readonly</code>.</li>
+          <li><b>Clients → Create client → Web application</b>; redirect URI: <code className="break-all">{data?.googleSetup.callbackUrl || '<app url>/api/trigger-monitor/callback'}</code></li>
+          <li>Vercel → Environment Variables (Production): <code>TRIGGER_MONITOR_GOOGLE_CLIENT_ID</code> and <code>TRIGGER_MONITOR_GOOGLE_CLIENT_SECRET</code>, then redeploy.</li>
+          <li>To stop the 7-day expiry, publish the app on the consent screen (Google may ask for verification).</li>
+        </ol></section>
+      </div>
+    </dialog>
   </div>
 }
