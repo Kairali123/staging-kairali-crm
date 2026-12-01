@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/hooks/use-auth'
-import { DashboardLayout } from '@/components/dashboard-layout'
 import { companies, exportSalesHTML, type DailySalesReport } from '@/lib/daily-sales-report'
 import { reportExportHTML, type ReportData } from '@/lib/marketing-daily-report'
 import { emailReportTemplates, type EmailReportId } from '@/lib/email-report-template'
@@ -148,6 +147,10 @@ export default function EmailConfigBridge({ document: documentHtml }: { document
           const response = await fetch('/api/website-enquiry-alert-preview?' + new URLSearchParams({ company: scope, date: message.date }), { signal: current.signal, cache: 'no-store' })
           html = await response.text()
           if (!response.ok) throw new Error('Website enquiry preview unavailable')
+        } else if (id === 'ai-chat-weekly-report') {
+          const response = await fetch('/api/ai-chat-reports/preview?' + new URLSearchParams({ company: scope, date: message.date, details: message.details || 'Full report' }), { signal: current.signal, cache: 'no-store' })
+          html = await response.text()
+          if (!response.ok) throw new Error('AI Chat Weekly Report preview unavailable')
         } else {
           const response = await fetch('/api/marketing-daily-report?' + new URLSearchParams({ date: message.date }), { signal: current.signal, cache: 'no-store' })
           const data = await response.json()
@@ -171,11 +174,9 @@ export default function EmailConfigBridge({ document: documentHtml }: { document
 
   if (isLoading) {
     return (
-      <DashboardLayout>
-        <div className="flex h-64 items-center justify-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        </div>
-      </DashboardLayout>
+      <div className="flex h-64 items-center justify-center">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      </div>
     )
   }
 
@@ -184,22 +185,20 @@ export default function EmailConfigBridge({ document: documentHtml }: { document
   }
 
   return (
-    <DashboardLayout>
-      <iframe
-        ref={frame}
-        srcDoc={documentHtml}
-        title="Email Triggering Config"
-        sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-same-origin"
-        scrolling="no"
-        style={{
-          width: '100%',
-          height: `${frameHeight}px`,
-          minHeight: 650,
-          border: 0,
-          overflow: 'hidden',
-          display: 'block',
-        }}
-      />
-    </DashboardLayout>
+    <iframe
+      ref={frame}
+      srcDoc={documentHtml}
+      title="Email Triggering Config"
+      sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-same-origin"
+      scrolling="no"
+      style={{
+        width: '100%',
+        height: `${frameHeight}px`,
+        minHeight: 650,
+        border: 0,
+        overflow: 'hidden',
+        display: 'block',
+      }}
+    />
   )
 }

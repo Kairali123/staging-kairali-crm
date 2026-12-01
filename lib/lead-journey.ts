@@ -30,9 +30,17 @@ export type QueryType = 'phone' | 'email' | 'leadId' | 'name'
 // Lead ids look like VR_1766928619862-132, KT_…, or -0R3GB44P2: one token with a digit, "_" or "-".
 export function detectQueryType(q: string): QueryType {
   const trimmed = q.trim()
-  if (trimmed.includes('@')) return 'email'
-  if (/^\+?[\d\s-]{7,20}$/.test(trimmed) && trimmed.replace(/\D/g, '').length >= 7) return 'phone'
-  if (/^[\w-]{4,}$/.test(trimmed) && /[\d_-]/.test(trimmed)) return 'leadId'
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return 'email'
+  if (/^\+?[\d\s-]{7,20}$/.test(trimmed) && trimmed.replace(/\D/g, '').length >= 7 && !/^\d{8}\s+\d{6}-\d+/.test(trimmed)) {
+    return 'phone'
+  }
+  if (
+    /^wamid\./i.test(trimmed) ||
+    /^\d{6,8}\s+\d{4,6}-\d+/.test(trimmed) ||
+    (/^[\w./@=-]{4,}$/.test(trimmed) && /[\d_./=-]/.test(trimmed))
+  ) {
+    return 'leadId'
+  }
   return 'name'
 }
 
@@ -93,12 +101,13 @@ const JOURNEY_SELECT = `
     mb.Name_of_Client,
     mb.Mobile,
     mb.Email_Id,
-    COALESCE(mb.Date_Time, mb.Timestamp, mb.actual_time) AS enquiry_date,
-    COALESCE(mb.Timestamp, mb.Date_Time, mb.actual_time) AS buffer_arrival,
+    COALESCE(mb.Date_Time, mb.Timestamp) AS enquiry_date,
+    COALESCE(mb.Timestamp, mb.Date_Time) AS buffer_arrival,
     mb.actual_time          AS buffer_actual_time,
     mb.Data_Source,
     mb.Verified_Source,
     sbn.Assign_To_MR_Main   AS assigned_to,
+    sbn.Timestamp_2         AS timestamp_2,
     sbn.gpt_Extraction_Status AS gpt_extraction_time,
     COALESCE(sbn.Timestamp_2, sbn.Sent_status) AS assigned_date,
     sbn.Sent_status         AS sent_status,
@@ -204,7 +213,8 @@ export function resolveDialshreeAgent(
   doer?: any,
   agentId?: any,
   assignAgentName?: any,
-  transferTo?: any
+  transferTo?: any,
+  sheetName?: any
 ): string {
   const d = safeStr(doer).trim()
   if (d && !isCampaignOrQueueName(d)) return d
@@ -218,6 +228,9 @@ export function resolveDialshreeAgent(
 
   const a = safeStr(assignAgentName).trim()
   if (a && !isCampaignOrQueueName(a)) return a
+
+  const sh = safeStr(sheetName).trim()
+  if (sh && !isCampaignOrQueueName(sh)) return sh
 
   return ''
 }
@@ -255,8 +268,8 @@ export function deriveLeadStatus(params: {
     return 'Converted'
   }
   if (
-    /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|not qualified|irrelevant|dead|closed lost|fake/.test(fs) ||
-    /not qualified|disqualif|junk|invalid|spam|cold/.test(ks)
+    /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(fs) ||
+    /\b(non|not)\s*-?\s*qualified\b|disqualif|junk|invalid|spam|cold/.test(ks)
   ) {
     return 'Cold'
   }
@@ -287,18 +300,19 @@ function computeLeadTat(
   const startMs = new Date(startIso).getTime()
   if (isNaN(startMs)) return { tatMinutes: null, tatLabel: '—', tatStage: '' }
 
-  if (firstCallIso) {
-    const callMs = new Date(firstCallIso).getTime()
-    if (!isNaN(callMs) && callMs >= startMs) {
-      const mins = (callMs - startMs) / 60000
-      return { tatMinutes: Math.round(mins), tatLabel: formatTatDuration(mins), tatStage: '1st Call' }
-    }
-  }
+  // Issue 3: TAT = staging_buffer_new.Timestamp_2 − master_buffer.Date_Time
   if (assignedIso) {
     const asgMs = new Date(assignedIso).getTime()
     if (!isNaN(asgMs) && asgMs >= startMs) {
       const mins = (asgMs - startMs) / 60000
       return { tatMinutes: Math.round(mins), tatLabel: formatTatDuration(mins), tatStage: 'Assigned' }
+    }
+  }
+  if (firstCallIso) {
+    const callMs = new Date(firstCallIso).getTime()
+    if (!isNaN(callMs) && callMs >= startMs) {
+      const mins = (callMs - startMs) / 60000
+      return { tatMinutes: Math.round(mins), tatLabel: formatTatDuration(mins), tatStage: '1st Call' }
     }
   }
   const nowMs = Date.now()
@@ -309,11 +323,30 @@ function computeLeadTat(
   return { tatMinutes: 0, tatLabel: '<1m', tatStage: 'Waiting' }
 }
 
-function stripKserveSuffix(id: string): string {
-  return String(id || '').trim().replace(/-T[0-9a-f]{16,}$/i, '')
+function stripSalesFollowupSuffix(id: string): string {
+  let s = String(id || '').trim()
+  let prev = ''
+  while (s && s !== prev) {
+    prev = s
+    s = s
+      .replace(/@\d+$/i, '')
+      .replace(/\/\d+$/i, '')
+      .replace(/-DC-[\w-]+$/i, '')
+  }
+  return s
 }
 
-async function loadBulkEnrichment(pool: any, leadIds: string[], mobiles: string[]): Promise<BulkLeadEnrichment> {
+function buildLeadIdWithFollowupsWhere(ids: string[]): { clause: string; params: any[] } {
+  const parts: string[] = ['lead_id IN (?)']
+  const params: any[] = [ids]
+  for (const id of ids) {
+    parts.push('lead_id LIKE ?', 'lead_id LIKE ?', 'lead_id LIKE ?')
+    params.push(`${id}/%`, `${id}-DC-%`, `${id}@%`)
+  }
+  return { clause: parts.join(' OR '), params }
+}
+
+async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLeadEnrichment> {
   const kserve = new Map<string, any>()
   const fmsConnected = new Map<string, any>()
   const fmsLatest = new Map<string, any>()
@@ -337,22 +370,14 @@ async function loadBulkEnrichment(pool: any, leadIds: string[], mobiles: string[
   }
 
   const validLeadIds = [...new Set(leadIds.map(id => String(id).trim()).filter(Boolean))]
-  const mobileVariantSet = new Set<string>()
-  for (const m of mobiles) {
-    const raw = String(m || '').trim()
-    if (raw) mobileVariantSet.add(raw)
-    const m10 = normalizeMobile10(raw)
-    if (m10) {
-      mobileVariantSet.add(m10)
-      mobileVariantSet.add(`91${m10}`)
-      mobileVariantSet.add(`+91${m10}`)
-    }
+  const chunks: string[][] = []
+  for (let i = 0; i < validLeadIds.length; i += 40) {
+    chunks.push(validLeadIds.slice(i, i + 40))
   }
-  const validMobiles = [...mobileVariantSet]
 
-  const queries: Promise<any>[] = [
-    // 1. KServe (ai_voice_leads_received) — match both lead_id and initial_id
-    pool.query(
+  // 1. KServe (ai_voice_leads_received) — match both lead_id and initial_id
+  const kservePromise = pool
+    .query(
       `SELECT lead_id, initial_id, calculated_qualification_status, assigned_mr, next_assigned_to,
               final_call_status, date_time, call_status, call_end_reason, followup_status,
               call_outcome, final_lead_outcome, lead_status
@@ -360,112 +385,108 @@ async function loadBulkEnrichment(pool: any, leadIds: string[], mobiles: string[
         WHERE lead_id IN (?) OR initial_id IN (?)
         ORDER BY id DESC`,
       [validLeadIds, validLeadIds]
-    ).catch((err: any) => {
+    )
+    .catch((err: any) => {
       console.warn('[lead-journey] KServe bulk lookup error:', err?.message || err)
       return [[]]
-    }),
-
-    // 2. DialShree Received (lead_fms) by lead_id (uses idx_lead_id) — select doer & agent_Id!
-    pool.query(
-      `SELECT lead_id, Mobile, Full_Disposition, doer, agent_Id, Transfer_To, Assign_To_MR_Main_Agent_Name,
-              COALESCE(actual_time, Timestamp, Date_Time, created_at) AS callDate,
-              Order_Sales_Saved_Staus, Lead_Conversion, Conversion_Amount, Call_Notes
-         FROM lead_fms
-        WHERE lead_id IN (?) AND Full_Disposition IS NOT NULL AND Full_Disposition != ''
-        ORDER BY sl_no DESC`,
-      [validLeadIds]
-    ).catch((err: any) => {
-      console.warn('[lead-journey] lead_fms lead_id bulk lookup error:', err?.message || err)
-      return [[]]
-    }),
-
-    // 3. DialShree Received (lead_fms) by Mobile (uses idx_mobile — catches +91 / bare-10 / -T suffixed leads)
-    validMobiles.length ? pool.query(
-      `SELECT lead_id, Mobile, Full_Disposition, doer, agent_Id, Transfer_To, Assign_To_MR_Main_Agent_Name,
-              COALESCE(actual_time, Timestamp, Date_Time, created_at) AS callDate,
-              Order_Sales_Saved_Staus, Lead_Conversion, Conversion_Amount, Call_Notes
-         FROM lead_fms
-        WHERE Mobile IN (?) AND Full_Disposition IS NOT NULL AND Full_Disposition != ''
-        ORDER BY sl_no DESC`,
-      [validMobiles]
-    ).catch((err: any) => {
-      console.warn('[lead-journey] lead_fms mobile bulk lookup error:', err?.message || err)
-      return [[]]
-    }) : Promise.resolve([[]]),
-
-    // 4. App Sheet Activity (followup_activity) — select doer & agent_Id!
-    pool.query(
-      `SELECT lead_id, Full_Disposition, doer, agent_Id, Transfer_To, Assign_To_MR_Main_Agent_Name,
-              COALESCE(latest_called_at, created_at, planned_date) AS callDate,
-              Call_Notes
-         FROM followup_activity
-        WHERE lead_id IN (?) AND Full_Disposition IS NOT NULL AND Full_Disposition != ''
-        ORDER BY sl_no DESC`,
-      [validLeadIds]
-    ).catch((err: any) => {
-      console.warn('[lead-journey] followup_activity bulk lookup error:', err?.message || err)
-      return [[]]
-    }),
-
-    // 5. Total call counts from lead_fms (by lead_id)
-    pool.query(
-      `SELECT lead_id, COUNT(*) AS total FROM lead_fms WHERE lead_id IN (?) GROUP BY lead_id`,
-      [validLeadIds]
-    ).catch((err: any) => {
-      console.warn('[lead-journey] lead_fms count error:', err?.message || err)
-      return [[]]
-    }),
-
-    // 6. Total call counts from lead_fms (by Mobile)
-    validMobiles.length ? pool.query(
-      `SELECT Mobile, COUNT(*) AS total FROM lead_fms WHERE Mobile IN (?) GROUP BY Mobile`,
-      [validMobiles]
-    ).catch((err: any) => {
-      console.warn('[lead-journey] lead_fms mobile count error:', err?.message || err)
-      return [[]]
-    }) : Promise.resolve([[]]),
-
-    // 7. Total call counts from followup_activity
-    pool.query(
-      `SELECT lead_id, COUNT(*) AS total FROM followup_activity WHERE lead_id IN (?) GROUP BY lead_id`,
-      [validLeadIds]
-    ).catch((err: any) => {
-      console.warn('[lead-journey] followup_activity count error:', err?.message || err)
-      return [[]]
     })
-  ]
 
-  const [kRows, fmsIdRows, fmsMobRows, actRows, fmsCounts, fmsMobCounts, actCounts] = await Promise.all(queries)
+  // 2. DialShree Received + Sales Person Main/FollowUp (lead_fms) strictly by lead_id (+ /1, -DC-, @ suffixes)
+  const fmsPromises = chunks.map(chunk => {
+    const { clause, params } = buildLeadIdWithFollowupsWhere(chunk)
+    return pool
+      .query(
+        `SELECT sl_no, timeIdKey, lead_id, sheet_name, from_sheet, Full_Disposition, doer, agent_Id,
+                Transfer_To, Assign_To_MR_Main_Agent_Name, call_Count,
+                COALESCE(
+                  actual_time,
+                  CASE WHEN TIME(Timestamp) = '00:00:00' THEN NULL ELSE Timestamp END,
+                  created_at,
+                  Timestamp,
+                  Date_Time
+                ) AS callDate,
+                Order_Sales_Saved_Staus, Lead_Conversion, Conversion_Amount, Call_Notes
+           FROM lead_fms
+          WHERE (${clause})
+          ORDER BY sl_no DESC`,
+        params
+      )
+      .catch((err: any) => {
+        console.warn('[lead-journey] lead_fms lead_id bulk lookup error:', err?.message || err)
+        return [[]]
+      })
+  })
+
+  // 3. App Sheet Activity (followup_activity) strictly by lead_id (+ /1, -DC-, @ suffixes)
+  const actPromises = chunks.map(chunk => {
+    const { clause, params } = buildLeadIdWithFollowupsWhere(chunk)
+    return pool
+      .query(
+        `SELECT sl_no, timeIdKey, lead_id, sheet_name, Full_Disposition, doer, agent_Id,
+                Transfer_To, Assign_To_MR_Main_Agent_Name, call_Count,
+                COALESCE(latest_called_at, created_at, planned_date) AS callDate,
+                Call_Notes
+           FROM followup_activity
+          WHERE (${clause})
+          ORDER BY sl_no DESC`,
+        params
+      )
+      .catch((err: any) => {
+        console.warn('[lead-journey] followup_activity bulk lookup error:', err?.message || err)
+        return [[]]
+      })
+  })
+
+  const [kRows, fmsChunkResults, actChunkResults] = await Promise.all([
+    kservePromise,
+    Promise.all(fmsPromises),
+    Promise.all(actPromises),
+  ])
 
   // Populate KServe (newest row per lead wins — index by both lead_id and initial_id)
-  for (const r of (kRows[0] || [])) {
+  for (const r of kRows[0] || []) {
     const k = String(r.lead_id || '').trim()
     const initId = String(r.initial_id || '').trim()
     if (k && !kserve.has(k)) kserve.set(k, r)
     if (initId && !kserve.has(initId)) kserve.set(initId, r)
-    if (k) recordFirstCall(k, r.date_time)
-    if (initId) recordFirstCall(initId, r.date_time)
   }
 
-  const indexFmsRow = (r: any) => {
-    const realAgent = resolveDialshreeAgent(r.doer, r.agent_Id, r.Assign_To_MR_Main_Agent_Name, r.Transfer_To)
-    const connected = isConnectedDisposition(r.Full_Disposition)
-    const enriched = { ...r, realAgent, isConnected: connected }
+  // Merge all fms rows sorted by sl_no DESC and track unique call records per base lead_id
+  const allFmsRows: any[] = fmsChunkResults.flatMap((res: any) => res[0] || [])
+  allFmsRows.sort((a, b) => Number(b.sl_no || 0) - Number(a.sl_no || 0))
 
-    const keys = new Set<string>()
-    const rawId = String(r.lead_id || '').trim()
-    if (rawId) {
-      keys.add(rawId)
-      const baseId = stripKserveSuffix(rawId)
-      if (baseId) keys.add(baseId)
+  const seenFmsSl = new Set<number>()
+  const seenCallKeysPerLead = new Map<string, Set<string>>()
+
+  const addCallRecordForLead = (baseId: string, dedupKey: string) => {
+    if (!baseId) return
+    let set = seenCallKeysPerLead.get(baseId)
+    if (!set) {
+      set = new Set<string>()
+      seenCallKeysPerLead.set(baseId, set)
     }
-    const rawMob = String(r.Mobile || '').trim()
-    if (rawMob) keys.add(rawMob)
-    const m10 = normalizeMobile10(rawMob)
-    if (m10) keys.add(m10)
+    set.add(dedupKey)
+    callTotals.set(baseId, set.size)
+  }
 
-    for (const k of keys) {
-      if (!fmsLatest.has(k)) fmsLatest.set(k, enriched)
+  for (const r of allFmsRows) {
+    const sl = Number(r.sl_no || 0)
+    if (sl && seenFmsSl.has(sl)) continue
+    if (sl) seenFmsSl.add(sl)
+
+    const rawId = String(r.lead_id || '').trim()
+    const baseId = stripSalesFollowupSuffix(rawId)
+    const targetKeys = [...new Set([rawId, baseId].filter(Boolean))]
+
+    const realAgent = resolveDialshreeAgent(r.doer, r.agent_Id, r.Assign_To_MR_Main_Agent_Name, r.Transfer_To, r.sheet_name)
+    const disp = safeStr(r.Full_Disposition).trim()
+    const connected = isConnectedDisposition(disp)
+    const enriched = { ...r, realAgent, isConnected: connected }
+    const dedupKey = safeStr(r.timeIdKey).trim() || `fms:${sl || `${r.callDate}|${disp}`}`
+
+    for (const k of targetKeys) {
+      addCallRecordForLead(k, dedupKey)
+      if (disp && !fmsLatest.has(k)) fmsLatest.set(k, enriched)
       if (connected && realAgent && !fmsConnected.has(k)) {
         fmsConnected.set(k, enriched)
       }
@@ -473,63 +494,131 @@ async function loadBulkEnrichment(pool: any, leadIds: string[], mobiles: string[
     }
   }
 
-  for (const r of (fmsIdRows[0] || [])) indexFmsRow(r)
-  for (const r of (fmsMobRows[0] || [])) indexFmsRow(r)
+  // Populate Activity Latest & Connected (deduplicated against lead_fms by timeIdKey)
+  const allActRows: any[] = actChunkResults.flatMap((res: any) => res[0] || [])
+  allActRows.sort((a, b) => Number(b.sl_no || 0) - Number(a.sl_no || 0))
+  const seenActSl = new Set<number>()
 
-  // Populate Activity Latest & Connected
-  for (const r of (actRows[0] || [])) {
-    const k = String(r.lead_id || '').trim()
-    if (!k) continue
-    const realAgent = resolveDialshreeAgent(r.doer, r.agent_Id, r.Assign_To_MR_Main_Agent_Name, r.Transfer_To)
-    const connected = isConnectedDisposition(r.Full_Disposition)
+  for (const r of allActRows) {
+    const sl = Number(r.sl_no || 0)
+    if (sl && seenActSl.has(sl)) continue
+    if (sl) seenActSl.add(sl)
+
+    const rawId = String(r.lead_id || '').trim()
+    const baseId = stripSalesFollowupSuffix(rawId)
+    const targetKeys = [...new Set([rawId, baseId].filter(Boolean))]
+
+    const realAgent = resolveDialshreeAgent(r.doer, r.agent_Id, r.Assign_To_MR_Main_Agent_Name, r.Transfer_To, r.sheet_name)
+    const disp = safeStr(r.Full_Disposition).trim()
+    const connected = isConnectedDisposition(disp)
     const enriched = { ...r, realAgent, isConnected: connected }
-    if (!actLatest.has(k)) actLatest.set(k, enriched)
-    if (connected && realAgent && !actConnected.has(k)) actConnected.set(k, enriched)
-    recordFirstCall(k, r.callDate)
-  }
+    const dedupKey = safeStr(r.timeIdKey).trim() || `act:${sl || `${r.callDate}|${disp}`}`
 
-  // Aggregate call counts (by lead_id and normalized 10-digit mobile)
-  for (const r of (fmsCounts[0] || [])) {
-    const k = String(r.lead_id || '').trim()
-    if (k) callTotals.set(k, (callTotals.get(k) || 0) + Number(r.total || 0))
-  }
-  for (const r of (fmsMobCounts[0] || [])) {
-    const rawMob = String(r.Mobile || '').trim()
-    const m10 = normalizeMobile10(rawMob)
-    const cnt = Number(r.total || 0)
-    if (rawMob) callTotals.set(rawMob, Math.max(callTotals.get(rawMob) || 0, cnt))
-    if (m10) callTotals.set(m10, Math.max(callTotals.get(m10) || 0, cnt))
-  }
-  for (const r of (actCounts[0] || [])) {
-    const k = String(r.lead_id || '').trim()
-    if (k) callTotals.set(k, Math.max(callTotals.get(k) || 0, Number(r.total || 0)))
+    for (const k of targetKeys) {
+      addCallRecordForLead(k, dedupKey)
+      if (disp && !actLatest.has(k)) actLatest.set(k, enriched)
+      if (connected && realAgent && !actConnected.has(k)) actConnected.set(k, enriched)
+      recordFirstCall(k, r.callDate)
+    }
   }
 
   return { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates }
 }
 
-async function loadFollowups(pool: any, leadId: string, mobile = '') {
+async function loadFollowups(pool: any, leadId: string) {
   const items: any[] = []
+  const seenTimeIdKeys = new Set<string>()
+
+  // 1. Check lead_fms (DialShree Received + Sales Person Main & FollowUp sheets) strictly for this lead_id
+  try {
+    const [fmsRows]: any = await pool.query(
+      `SELECT sl_no, timeIdKey, lead_id, from_sheet,
+              COALESCE(
+                actual_time,
+                CASE WHEN TIME(Timestamp) = '00:00:00' THEN NULL ELSE Timestamp END,
+                created_at,
+                Timestamp,
+                Date_Time
+              ) AS call_dt,
+              planned_date, doer,
+              Assign_To_MR_Main_Agent_Name AS agent_name, agent_Id, Full_Disposition, Call_Notes, Remarks_History,
+              call_Count, sheet_name, Transfer_To, Call_Type, HangUp_Reason, latest_recording_url,
+              call_recording_duration, lead_priority, lead_category
+         FROM lead_fms
+        WHERE lead_id = ?
+           OR lead_id LIKE CONCAT(?, '/%')
+           OR lead_id LIKE CONCAT(?, '-DC-%')
+           OR lead_id LIKE CONCAT(?, '@%')
+        ORDER BY sl_no ASC
+        LIMIT 200`,
+      [leadId, leadId, leadId, leadId]
+    )
+    const seenSl = new Set<number>()
+    for (const f of fmsRows || []) {
+      const sl = Number(f.sl_no || 0)
+      if (sl && seenSl.has(sl)) continue
+      if (sl) seenSl.add(sl)
+
+      const tKey = safeStr(f.timeIdKey).trim()
+      if (tKey) seenTimeIdKeys.add(tKey)
+
+      const callDate = safeDate(f.call_dt)
+      const realAgent = resolveDialshreeAgent(f.doer, f.agent_Id, f.agent_name, f.Transfer_To, f.sheet_name)
+      const isSalesSheet = f.from_sheet === 'Main' || f.from_sheet === 'FollowUp'
+      items.push({
+        callDate,
+        agentName: realAgent || safeStr(f.agent_name || f.sheet_name),
+        realAgent,
+        agentId: safeStr(f.agent_Id),
+        disposition: safeStr(f.Full_Disposition),
+        callNotes: safeStr(f.Call_Notes || f.Remarks_History),
+        callCount: f.call_Count ? Number(f.call_Count) : undefined,
+        callType: safeStr(f.Call_Type) || (isSalesSheet ? `Sales ${f.from_sheet}` : ''),
+        hangupReason: safeStr(f.HangUp_Reason),
+        recordingUrl: safeStr(f.latest_recording_url),
+        duration: safeStr(f.call_recording_duration),
+        priority: safeStr(f.lead_priority),
+        plannedDate: safeDate(f.planned_date),
+        transferTo: safeStr(f.Transfer_To),
+        source: isSalesSheet ? `Sales FMS (${safeStr(f.sheet_name || f.from_sheet)})` : 'DialShree Received',
+      })
+    }
+  } catch (err) {
+    console.warn('[lead-journey] lead_fms lookup skipped:', err instanceof Error ? err.message : err)
+  }
+
+  // 2. Check followup_activity strictly for this lead_id (only add rows not already in lead_fms by timeIdKey)
   try {
     const [rows]: any = await pool.query(
-      `SELECT latest_called_at, created_at, planned_date, doer,
+      `SELECT sl_no, timeIdKey, latest_called_at, created_at, planned_date, doer,
               Assign_To_MR_Main_Agent_Name AS agent_name, agent_Id, Full_Disposition, Call_Notes, Remarks_History,
               call_Count, sheet_name, Transfer_To, Call_Type, HangUp_Reason, latest_recording_url,
               call_recording_duration, lead_priority
          FROM followup_activity
         WHERE lead_id = ?
-        ORDER BY sl_no DESC
-        LIMIT 50`,
-      [leadId]
+           OR lead_id LIKE CONCAT(?, '/%')
+           OR lead_id LIKE CONCAT(?, '-DC-%')
+           OR lead_id LIKE CONCAT(?, '@%')
+        ORDER BY sl_no ASC
+        LIMIT 200`,
+      [leadId, leadId, leadId, leadId]
     )
-    for (const fu of rows) {
-      const realAgent = resolveDialshreeAgent(fu.doer, fu.agent_Id, fu.agent_name, fu.Transfer_To)
+    for (const fu of rows || []) {
+      const tKey = safeStr(fu.timeIdKey).trim()
+      if (tKey && seenTimeIdKeys.has(tKey)) continue
+      if (tKey) seenTimeIdKeys.add(tKey)
+
+      const callDate = safeDate(fu.latest_called_at || fu.created_at || fu.planned_date)
+      const disp = safeStr(fu.Full_Disposition)
+      if (!tKey && items.some(it => it.callDate === callDate && it.disposition === disp)) continue
+
+      const realAgent = resolveDialshreeAgent(fu.doer, fu.agent_Id, fu.agent_name, fu.Transfer_To, fu.sheet_name)
       items.push({
-        callDate: safeDate(fu.latest_called_at || fu.created_at || fu.planned_date),
+        callDate,
         agentName: realAgent || safeStr(fu.agent_name || fu.sheet_name),
         realAgent,
         agentId: safeStr(fu.agent_Id),
-        disposition: safeStr(fu.Full_Disposition),
+        disposition: disp,
         callNotes: safeStr(fu.Call_Notes || fu.Remarks_History),
         callCount: fu.call_Count ? Number(fu.call_Count) : undefined,
         callType: safeStr(fu.Call_Type),
@@ -539,74 +628,11 @@ async function loadFollowups(pool: any, leadId: string, mobile = '') {
         priority: safeStr(fu.lead_priority),
         plannedDate: safeDate(fu.planned_date),
         transferTo: safeStr(fu.Transfer_To),
-        source: 'activity',
+        source: 'Followup Activity',
       })
     }
   } catch (err) {
     console.warn('[lead-journey] followup_activity lookup skipped:', err instanceof Error ? err.message : err)
-  }
-
-  // Check lead_fms (DialShree Received) table for calling records
-  try {
-    const mobVariants = mobile ? phoneVariants(mobile) : []
-    const queries = [
-      pool.query(
-        `SELECT actual_time, Date_Time, Timestamp, created_at, planned_date, doer,
-                Assign_To_MR_Main_Agent_Name AS agent_name, agent_Id, Full_Disposition, Call_Notes, Remarks_History,
-                call_Count, sheet_name, Transfer_To, Call_Type, HangUp_Reason, latest_recording_url,
-                call_recording_duration, lead_priority, lead_category
-           FROM lead_fms
-          WHERE lead_id = ? OR lead_id LIKE ?
-          ORDER BY sl_no DESC
-          LIMIT 50`,
-        [leadId, `${leadId}-T%`]
-      )
-    ]
-    if (mobVariants.length) {
-      queries.push(
-        pool.query(
-          `SELECT actual_time, Date_Time, Timestamp, created_at, planned_date, doer,
-                  Assign_To_MR_Main_Agent_Name AS agent_name, agent_Id, Full_Disposition, Call_Notes, Remarks_History,
-                  call_Count, sheet_name, Transfer_To, Call_Type, HangUp_Reason, latest_recording_url,
-                  call_recording_duration, lead_priority, lead_category
-             FROM lead_fms
-            WHERE Mobile IN (?)
-            ORDER BY sl_no DESC
-            LIMIT 50`,
-          [mobVariants]
-        )
-      )
-    }
-
-    const fmsResults = await Promise.all(queries)
-    for (const res of fmsResults) {
-      const fmsRows: any[] = res[0] || []
-      for (const f of fmsRows) {
-        const callDate = safeDate(f.actual_time || f.Timestamp || f.Date_Time || f.created_at)
-        if (!items.some(it => it.callDate === callDate && it.disposition === safeStr(f.Full_Disposition))) {
-          const realAgent = resolveDialshreeAgent(f.doer, f.agent_Id, f.agent_name, f.Transfer_To)
-          items.push({
-            callDate,
-            agentName: realAgent || safeStr(f.agent_name || f.sheet_name),
-            realAgent,
-            agentId: safeStr(f.agent_Id),
-            disposition: safeStr(f.Full_Disposition),
-            callNotes: safeStr(f.Call_Notes || f.Remarks_History),
-            callCount: f.call_Count ? Number(f.call_Count) : undefined,
-            callType: safeStr(f.Call_Type),
-            hangupReason: safeStr(f.HangUp_Reason),
-            recordingUrl: safeStr(f.latest_recording_url),
-            duration: safeStr(f.call_recording_duration),
-            priority: safeStr(f.lead_priority),
-            plannedDate: safeDate(f.planned_date),
-            transferTo: safeStr(f.Transfer_To),
-            source: 'lead_fms',
-          })
-        }
-      }
-    }
-  } catch (err) {
-    console.warn('[lead-journey] lead_fms lookup skipped:', err instanceof Error ? err.message : err)
   }
 
   // Sort ascending by callDate so chronological order is clear (Call #1 -> Call #2 -> Call #3)
@@ -627,30 +653,16 @@ function newestPerLead(rows: any[]) {
 
 async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
   const leadIds = rows.map(r => String(r.lead_id))
-  const mobiles = rows.map(r => String(r.Mobile || ''))
   const { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates } =
-    await loadBulkEnrichment(pool, leadIds, mobiles)
+    await loadBulkEnrichment(pool, leadIds)
 
   const results = []
   for (const row of rows) {
     const leadId = safeStr(row.lead_id)
     const mobile = safeStr(row.Mobile)
-    const mob10 = normalizeMobile10(mobile)
     const altMobile = safeStr(row.Phone_Number_of_User)
-    const followups = withFollowups ? await loadFollowups(pool, leadId, mobile) : []
 
     const k = kserve.get(leadId)
-    const connFms =
-      fmsConnected.get(leadId) ||
-      (mob10 ? fmsConnected.get(mob10) : null) ||
-      (mobile ? fmsConnected.get(mobile) : null)
-    const fms =
-      fmsLatest.get(leadId) ||
-      (mob10 ? fmsLatest.get(mob10) : null) ||
-      (mobile ? fmsLatest.get(mobile) : null)
-    const connAct = actConnected.get(leadId)
-    const act = actLatest.get(leadId)
-
     const rawAssignedTo = safeStr(row.assigned_to).trim()
     const rawAssignReason = safeStr(row.assign_reason).trim()
     const isDeletedLead = /data\s*backup.*delete|deleted/i.test(rawAssignedTo)
@@ -661,6 +673,22 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       rawAssignReason.toLowerCase().includes('sent to kserve')
     const isDirectRoute = !isSentToKserve
     const routingType = isDirectRoute ? 'Direct Route (Bypassed KServe)' : 'KServe Route'
+    const kserveStatus = safeStr(k?.calculated_qualification_status) || (isSentToKserve ? 'Sent to KServe' : '')
+    const isKserveNotQualified =
+      !isDeletedLead &&
+      !isDirectRoute &&
+      /\b(non|not)\b|un-?qualified|disqualified|rejected/i.test(kserveStatus) &&
+      (!rawAssignedTo || isKserveAssigned)
+
+    const followups =
+      withFollowups && !isDeletedLead && !isKserveNotQualified
+        ? await loadFollowups(pool, leadId)
+        : []
+
+    const connFms = isDeletedLead || isKserveNotQualified ? null : fmsConnected.get(leadId)
+    const fms = isDeletedLead || isKserveNotQualified ? null : fmsLatest.get(leadId)
+    const connAct = isDeletedLead || isKserveNotQualified ? null : actConnected.get(leadId)
+    const act = isDeletedLead || isKserveNotQualified ? null : actLatest.get(leadId)
 
     // Resolve real assign/delete reason (never show generic "Sent on AppSheet" for Data Backup - Deleted)
     let assignReason = rawAssignReason
@@ -683,7 +711,7 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       ? [...followups].reverse().find(fu => isConnectedDisposition(fu.disposition) && fu.realAgent)
       : null
 
-    // Determine latest call date, actual sales person (from DialShree Received `doer` / connected call), and disposition
+    // Determine latest call date, actual sales person (from DialShree Received `doer` / Sales FMS sheet), and disposition
     let latestCallDate = lastFu?.callDate || ''
     let actualDialerAgent = ''
     let latestCallDisp = ''
@@ -693,7 +721,6 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       latestCallDisp = lastConnectedFu.disposition || ''
       latestCallDate = lastFu?.callDate || lastConnectedFu.callDate || ''
     } else if (connFms) {
-      // Connected call in DialShree Received (lead_fms): use exact sales person & exact disposition they entered!
       actualDialerAgent = safeStr(connFms.realAgent)
       latestCallDisp = safeStr(connFms.Full_Disposition)
       latestCallDate = safeDate(fms?.callDate || connFms.callDate)
@@ -727,16 +754,13 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       latestCallDisp = safeStr(act.Full_Disposition)
     }
 
-    // Determine finalStatus hierarchy:
-    // 1. Connected DialShree / AppSheet disposition (what the sales person entered!)
-    // 2. Latest DialShree / AppSheet attempt disposition
-    // 3. Dialer converted / sales status (Order_Sales_Saved_Staus, Lead_Conversion)
-    // 4. KServe received status
-    // 5. App Sheet staging status
-    // 6. Deleted status if Data Backup - Deleted
-    // 7. Blank if untouched new lead
+    // Determine finalStatus hierarchy
     let finalStatus = ''
-    if (latestCallDisp) {
+    if (isDeletedLead) {
+      finalStatus = 'Data Backup - Deleted'
+    } else if (isKserveNotQualified) {
+      finalStatus = safeStr(k?.calculated_qualification_status || 'Not Qualified')
+    } else if (latestCallDisp) {
       finalStatus = latestCallDisp
     } else if (fms?.Order_Sales_Saved_Staus || fms?.Lead_Conversion) {
       finalStatus = safeStr(fms.Order_Sales_Saved_Staus || fms.Lead_Conversion)
@@ -744,61 +768,61 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       finalStatus = safeStr(k.final_call_status || k.calculated_qualification_status || k.final_lead_outcome || k.call_outcome)
     } else if (row.Enquiry_Status_Last || row.staging_status) {
       finalStatus = safeStr(row.Enquiry_Status_Last || row.staging_status)
-    } else if (isDeletedLead) {
-      finalStatus = 'Data Backup - Deleted'
     }
 
     const kserveNextAssigned = safeStr(k?.next_assigned_to).trim()
     const directHumanAssignee =
       !isDeletedLead && !isKserveAssigned && !isCampaignOrQueueName(rawAssignedTo)
         ? rawAssignedTo
-        : !isCampaignOrQueueName(kserveNextAssigned)
+        : !isDeletedLead && !isKserveNotQualified && !isKserveAssigned && !isCampaignOrQueueName(kserveNextAssigned)
         ? kserveNextAssigned
         : ''
 
     // Actual Sales Person: ONLY a real human agent (never KAPPL, AHV, VILLARAAG NBD SALES, KServe, etc.)
-    const humanSalesPerson = actualDialerAgent || directHumanAssignee
+    const humanSalesPerson = isDeletedLead || isKserveNotQualified ? '' : (actualDialerAgent || directHumanAssignee)
     const currentHolder = isDeletedLead
       ? 'Data Backup - Deleted'
-      : humanSalesPerson || kserveNextAssigned || (isSentToKserve && isKserveAssigned ? 'KServe AI' : rawAssignedTo)
+      : isKserveNotQualified
+      ? 'KServe (Not Qualified)'
+      : humanSalesPerson || rawAssignedTo || kserveNextAssigned
     const latestDisposition = latestCallDisp || finalStatus
     const conversionAmount = safeFloat(row.Converted_Amount || connFms?.Conversion_Amount || fms?.Conversion_Amount)
-    const totalFollowups = Math.max(
-      callTotals.get(leadId) || 0,
-      mob10 ? callTotals.get(mob10) || 0 : 0,
-      mobile ? callTotals.get(mobile) || 0 : 0,
-      followups.length
-    )
+    const totalFollowups =
+      isDeletedLead || isKserveNotQualified
+        ? 0
+        : Math.max(callTotals.get(leadId) || 0, followups.length)
     const enquiryDate = safeDate(row.enquiry_date || row.buffer_arrival)
     const bufferArrival = safeDate(row.buffer_arrival)
 
-    // True assignment timestamp
+    // True assignment timestamp from staging_buffer_new.Timestamp_2 (Issues 1 & 5)
+    const ts2 = safeDate(row.timestamp_2)
     const gptTime = safeDate(row.gpt_extraction_time)
-    const actualTime = safeDate(row.buffer_actual_time)
-    const rawAssignedDt = safeDate(row.assigned_date || row.sent_status)
+    const sentStatusDt = safeDate(row.sent_status)
     const isMidnightIst = (iso: string) => iso.endsWith('T18:30:00.000Z') || iso.endsWith('T00:00:00.000Z')
     let assignedDate = ''
-    if (rawAssignedTo || kserveNextAssigned) {
+    if (ts2 && !isMidnightIst(ts2)) {
+      assignedDate = ts2
+    } else if (ts2 && (!bufferArrival || new Date(ts2).getTime() >= new Date(bufferArrival).getTime())) {
+      assignedDate = ts2
+    } else if (rawAssignedTo || kserveNextAssigned) {
       if (gptTime) {
         assignedDate = gptTime
-      } else if (actualTime && (!bufferArrival || new Date(actualTime).getTime() >= new Date(bufferArrival).getTime())) {
-        assignedDate = actualTime
-      } else if (rawAssignedDt && !isMidnightIst(rawAssignedDt)) {
-        assignedDate = rawAssignedDt
+      } else if (sentStatusDt && !isMidnightIst(sentStatusDt)) {
+        assignedDate = sentStatusDt
       } else {
-        assignedDate = actualTime || rawAssignedDt
+        assignedDate = ts2 || sentStatusDt
       }
     }
 
     const convertedDate = safeDate(row.converted_date)
     const firstCallIso =
-      (followups.length > 0 ? followups[0].callDate : '') ||
-      firstCallDates.get(leadId) ||
-      (mob10 ? firstCallDates.get(mob10) || '' : '') ||
-      (mobile ? firstCallDates.get(mobile) || '' : '')
-    const { tatMinutes, tatLabel, tatStage } = computeLeadTat(enquiryDate || bufferArrival, firstCallIso, assignedDate)
-    const kserveStatus = safeStr(k?.calculated_qualification_status) || (isSentToKserve ? 'Sent to KServe' : '')
-    const leadStatus = isDeletedLead
+      isDeletedLead || isKserveNotQualified
+        ? ''
+        : (followups.length > 0 ? followups[0].callDate : '') ||
+          firstCallDates.get(leadId) ||
+          (isKserveAssigned && k?.date_time ? safeDate(k.date_time) : '')
+    const { tatMinutes, tatLabel, tatStage } = computeLeadTat(bufferArrival || enquiryDate, firstCallIso, assignedDate)
+    const leadStatus = isDeletedLead || isKserveNotQualified
       ? 'Cold'
       : deriveLeadStatus({
           finalStatus,
@@ -808,7 +832,8 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
           kserveStatus,
         })
     const salesPerson = humanSalesPerson
-    const assignedToDisplay = isKserveAssigned && !kserveNextAssigned ? 'KServe (AI Voice)' : (kserveNextAssigned || rawAssignedTo)
+    // Issue 2: Assigned To must always reflect where this exact lead is sent in staging_buffer_new.Assign_To_MR_Main
+    const assignedToDisplay = rawAssignedTo
 
     results.push({
       leadId,
@@ -831,6 +856,7 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       assignReason,
       isDeleted: isDeletedLead,
       isKserveOnly: isKserveAssigned && !humanSalesPerson,
+      isKserveNotQualified,
       isDirectRoute,
       routingType,
       kserveStatus,
@@ -847,7 +873,10 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       tatStage,
       conversionAmount,
       convertedDate,
-      lastFollowupDate: latestCallDate || (k?.date_time ? safeDate(k.date_time) : ''),
+      lastFollowupDate:
+        isDeletedLead || isKserveNotQualified
+          ? ''
+          : latestCallDate || (isKserveAssigned && k?.date_time ? safeDate(k.date_time) : ''),
       totalFollowups,
       followups,
     })
@@ -862,7 +891,7 @@ export async function fetchLeadJourney(pool: any, q: string) {
   if (qtype === 'phone') { where = 'mb.Mobile IN (?)'; params = [phoneVariants(q)] }
   else if (qtype === 'email') { where = 'mb.Email_Id = ?'; params = [q] }
   else if (qtype === 'leadId') { where = '(mb.lead_id = ? OR mb.lead_id LIKE ?)'; params = [q, `${q}%`] }
-  else { where = 'mb.Name_of_Client LIKE ?'; params = [`%${q}%`] }
+  else { where = '(mb.Name_of_Client LIKE ? OR mb.lead_id = ?)'; params = [`%${q}%`, q] }
 
   const [rows]: any = await pool.query(
     `${JOURNEY_SELECT} WHERE ${where} ORDER BY mb.Date_Time DESC, sbn.sl_no DESC LIMIT 100`,
@@ -875,7 +904,7 @@ export async function fetchBulkLeadJourneys(pool: any, ids: string[]) {
   const safeIds = [...new Set(ids.slice(0, 200).map(id => id.trim()).filter(Boolean))]
   if (!safeIds.length) return []
   const [rows]: any = await pool.query(
-    `${JOURNEY_SELECT} WHERE mb.lead_id IN (?) ORDER BY COALESCE(mb.actual_time, mb.Timestamp, mb.Date_Time) DESC, sbn.sl_no DESC`,
+    `${JOURNEY_SELECT} WHERE mb.lead_id IN (?) ORDER BY COALESCE(mb.Timestamp, mb.Date_Time) DESC, sbn.sl_no DESC`,
     [safeIds]
   )
   return toJourneys(pool, newestPerLead(rows), false)
@@ -901,9 +930,24 @@ export interface KpiMetric {
 export interface LeadKpiSummary {
   comparisonLabel: string
   totalLeads: KpiMetric
+  deletedLeadsCount: number
+  unassignedLeads: KpiMetric
   assignedLeads: KpiMetric
-  contactedLeads: KpiMetric
+  assignedSplit: {
+    kserve: number
+    salesTeam: number
+  }
   untouchedLeads: KpiMetric
+  untouchedSplit: {
+    kserve: number
+    salesTeam: number
+  }
+  contactedLeads: KpiMetric
+  contactedSplit: {
+    converted: number
+    cold: number
+    underFollowup: number
+  }
   convertedLeads: KpiMetric
 }
 
@@ -961,55 +1005,65 @@ function getIstDates() {
   }
 }
 
+function buildIstTimestampRange(startYmd: string, endYmd: string): { whereSql: string; params: [string, string] } {
+  const fromYmd = startYmd <= endYmd ? startYmd : endYmd
+  const toYmd = startYmd <= endYmd ? endYmd : startYmd
+  const nextDayYmd = addDaysYmd(toYmd, 1)
+  return {
+    whereSql: 'mb.Timestamp >= ? AND mb.Timestamp < ?',
+    params: [`${fromYmd} 00:00:00`, `${nextDayYmd} 00:00:00`],
+  }
+}
+
 export function buildDateWhereClause(options: DateFilterOptions): { whereSql: string; params: any[] } {
   const preset = options.preset || 'today'
-  const timeExpr = "DATE(CONVERT_TZ(COALESCE(mb.actual_time, mb.Timestamp, mb.Date_Time), '+00:00', '+05:30'))"
   const { today, yesterday, last7DaysStart, thisMonthStart, lastMonthStart, lastMonthEnd } = getIstDates()
 
   if (preset === 'yesterday') {
-    return { whereSql: `${timeExpr} = ?`, params: [yesterday] }
+    return buildIstTimestampRange(yesterday, yesterday)
   }
   if (preset === 'last7days') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [last7DaysStart, today] }
+    return buildIstTimestampRange(last7DaysStart, today)
   }
   if (preset === 'thisMonth') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [thisMonthStart, today] }
+    return buildIstTimestampRange(thisMonthStart, today)
   }
   if (preset === 'lastMonth') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [lastMonthStart, lastMonthEnd] }
+    return buildIstTimestampRange(lastMonthStart, lastMonthEnd)
   }
   if (preset === 'custom' && options.startDate && options.endDate) {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [options.startDate, options.endDate] }
+    return buildIstTimestampRange(options.startDate, options.endDate)
   }
-  return { whereSql: `${timeExpr} = ?`, params: [today] }
+  return buildIstTimestampRange(today, today)
 }
 
 export function buildPreviousDateWhereClause(options: DateFilterOptions): { whereSql: string; params: any[]; comparisonLabel: string } {
   const preset = options.preset || 'today'
-  const timeExpr = "DATE(CONVERT_TZ(COALESCE(mb.actual_time, mb.Timestamp, mb.Date_Time), '+00:00', '+05:30'))"
   const d = getIstDates()
 
   if (preset === 'yesterday') {
-    return { whereSql: `${timeExpr} = ?`, params: [d.dayBeforeYesterday], comparisonLabel: 'vs Day Before' }
+    return { ...buildIstTimestampRange(d.dayBeforeYesterday, d.dayBeforeYesterday), comparisonLabel: 'vs Day Before' }
   }
   if (preset === 'last7days') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [d.prev7DaysStart, d.prev7DaysEnd], comparisonLabel: 'vs Prev 7 Days' }
+    return { ...buildIstTimestampRange(d.prev7DaysStart, d.prev7DaysEnd), comparisonLabel: 'vs Prev 7 Days' }
   }
   if (preset === 'thisMonth') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [d.lastMonthStart, d.lastMonthSameDay], comparisonLabel: 'vs Last Month (MTD)' }
+    return { ...buildIstTimestampRange(d.lastMonthStart, d.lastMonthSameDay), comparisonLabel: 'vs Last Month (MTD)' }
   }
   if (preset === 'lastMonth') {
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [d.prevMonthStart, d.prevMonthEnd], comparisonLabel: 'vs Prior Month' }
+    return { ...buildIstTimestampRange(d.prevMonthStart, d.prevMonthEnd), comparisonLabel: 'vs Prior Month' }
   }
   if (preset === 'custom' && options.startDate && options.endDate) {
-    const s = new Date(options.startDate + 'T00:00:00Z').getTime()
-    const e = new Date(options.endDate + 'T00:00:00Z').getTime()
+    const fromYmd = options.startDate <= options.endDate ? options.startDate : options.endDate
+    const toYmd = options.startDate <= options.endDate ? options.endDate : options.startDate
+    const s = new Date(fromYmd + 'T00:00:00Z').getTime()
+    const e = new Date(toYmd + 'T00:00:00Z').getTime()
     const spanDays = Math.max(0, Math.round((e - s) / 86400000))
-    const prevEnd = addDaysYmd(options.startDate, -1)
+    const prevEnd = addDaysYmd(fromYmd, -1)
     const prevStart = addDaysYmd(prevEnd, -spanDays)
-    return { whereSql: `${timeExpr} BETWEEN ? AND ?`, params: [prevStart, prevEnd], comparisonLabel: 'vs Prev Period' }
+    return { ...buildIstTimestampRange(prevStart, prevEnd), comparisonLabel: 'vs Prev Period' }
   }
-  return { whereSql: `${timeExpr} = ?`, params: [d.yesterday], comparisonLabel: 'vs Yesterday' }
+  return { ...buildIstTimestampRange(d.yesterday, d.yesterday), comparisonLabel: 'vs Yesterday' }
 }
 
 function makeKpiMetric(current: number, previous: number): KpiMetric {
@@ -1023,13 +1077,48 @@ function makeKpiMetric(current: number, previous: number): KpiMetric {
   return { current, previous, delta, pctChange }
 }
 
+interface PeriodKpiCounts {
+  totalLeads: number
+  deletedLeads: number
+  unassignedLeads: number
+  assignedLeads: number
+  assignedKserve: number
+  assignedSales: number
+  untouchedLeads: number
+  untouchedKserve: number
+  untouchedSales: number
+  contactedLeads: number
+  convertedLeads: number
+  coldLeads: number
+  underFollowupLeads: number
+}
+
+const EMPTY_PERIOD_KPI_COUNTS: PeriodKpiCounts = {
+  totalLeads: 0,
+  deletedLeads: 0,
+  unassignedLeads: 0,
+  assignedLeads: 0,
+  assignedKserve: 0,
+  assignedSales: 0,
+  untouchedLeads: 0,
+  untouchedKserve: 0,
+  untouchedSales: 0,
+  contactedLeads: 0,
+  convertedLeads: 0,
+  coldLeads: 0,
+  underFollowupLeads: 0,
+}
+
+const kpiCountsCache = new Map<string, { expiresAt: number; data: PeriodKpiCounts }>()
+const KPI_CACHE_TTL_MS = 45_000
+
 async function fetchPeriodCounts(
   pool: any,
   whereSql: string,
   params: any[],
   companyCode: string,
   datasourceFilter: string
-): Promise<{ totalLeads: number; assignedLeads: number; contactedLeads: number; convertedLeads: number }> {
+): Promise<PeriodKpiCounts> {
   const companyFilterSql = companyCode !== 'ALL' ? ` AND (${COMPANY_SQL_EXPR}) = ?` : ''
   const dsFilterSql = datasourceFilter !== 'ALL' ? ` AND (${DATASOURCE_SQL_EXPR}) = ?` : ''
   const queryParams = [
@@ -1037,39 +1126,287 @@ async function fetchPeriodCounts(
     ...(companyCode !== 'ALL' ? [companyCode] : []),
     ...(datasourceFilter !== 'ALL' ? [datasourceFilter] : []),
   ]
+  const cacheKey = `${whereSql}|${queryParams.map(String).join('|')}`
+  const now = Date.now()
+  const cached = kpiCountsCache.get(cacheKey)
+  if (cached && cached.expiresAt > now) {
+    return cached.data
+  }
+
   try {
-    const [rows]: any = await pool.query(
+    const [baseRows]: any = await pool.query(
       `SELECT
-        COUNT(DISTINCT mb.lead_id) AS totalLeads,
-        COUNT(DISTINCT CASE WHEN COALESCE(sbn.Assign_To_MR_Main, '') != '' THEN mb.lead_id END) AS assignedLeads,
-        COUNT(DISTINCT CASE
-          WHEN COALESCE(sbn.Enquiry_Status_Last, '') != ''
-            OR COALESCE(sbn.status, '') != ''
-            OR EXISTS (SELECT 1 FROM lead_fms f WHERE f.lead_id = (mb.lead_id COLLATE utf8mb4_unicode_ci) LIMIT 1)
-            OR EXISTS (SELECT 1 FROM followup_activity fa WHERE fa.lead_id = mb.lead_id LIMIT 1)
-          THEN mb.lead_id END) AS contactedLeads,
-        COUNT(DISTINCT CASE
-          WHEN COALESCE(sbn.Converted_Amount, 0) > 0
-            OR COALESCE(sbn.Converted_Date, '') != ''
-            OR LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) LIKE '%convert%'
-            OR LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) LIKE '%order%'
-            OR LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) LIKE '%book%'
-          THEN mb.lead_id END) AS convertedLeads
-       FROM master_buffer mb
-       LEFT JOIN staging_buffer_new sbn ON sbn.Lead_id = mb.lead_id
-       WHERE ${whereSql}${companyFilterSql}${dsFilterSql}`,
+         mb.lead_id,
+         SUBSTRING_INDEX(
+           GROUP_CONCAT(NULLIF(TRIM(sbn.Assign_To_MR_Main), '') ORDER BY sbn.sl_no DESC SEPARATOR '|||'),
+           '|||',
+           1
+         ) AS assigned_to,
+         SUBSTRING_INDEX(
+           GROUP_CONCAT(NULLIF(TRIM(sbn.Enquiry_Status_Last), '') ORDER BY sbn.sl_no DESC SEPARATOR '|||'),
+           '|||',
+           1
+         ) AS sbn_status,
+         MAX(CASE
+           WHEN COALESCE(sbn.Converted_Amount, 0) > 0
+             OR COALESCE(TRIM(sbn.Converted_Date), '') != ''
+           THEN 1 ELSE 0 END) AS is_sbn_conv
+        FROM master_buffer mb
+        LEFT JOIN staging_buffer_new sbn ON sbn.Lead_id = mb.lead_id
+       WHERE ${whereSql}${companyFilterSql}${dsFilterSql}
+       GROUP BY mb.lead_id`,
       queryParams
     )
-    const r = rows[0] || {}
-    return {
-      totalLeads: Number(r.totalLeads || 0),
-      assignedLeads: Number(r.assignedLeads || 0),
-      contactedLeads: Number(r.contactedLeads || 0),
-      convertedLeads: Number(r.convertedLeads || 0),
+
+    const rows: any[] = baseRows || []
+    let unassignedLeads = 0
+    let deletedLeads = 0
+    const assignedLeadList: Array<{
+      id: string
+      isKserveQueue: boolean
+      sbnStatus: string
+      isSbnConv: boolean
+    }> = []
+
+    for (const r of rows) {
+      const id = String(r.lead_id || '').trim()
+      if (!id) continue
+      const assignedTo = safeStr(r.assigned_to).trim()
+      if (!assignedTo) {
+        unassignedLeads++
+        continue
+      }
+      if (/data\s*backup.*delete|deleted/i.test(assignedTo)) {
+        deletedLeads++
+        continue
+      }
+      assignedLeadList.push({
+        id,
+        isKserveQueue: assignedTo.toLowerCase() === 'kserve',
+        sbnStatus: safeStr(r.sbn_status).trim(),
+        isSbnConv: Number(r.is_sbn_conv) === 1,
+      })
     }
+
+    const assignedIdSet = new Set<string>(assignedLeadList.map(l => l.id))
+    const allAssignedIds = Array.from(assignedIdSet)
+    const kserveQueueIds = assignedLeadList.filter(l => l.isKserveQueue).map(l => l.id)
+
+    const fmsMap = new Map<string, { latestDisp: string; isConv: boolean; slNo: number }>()
+    const faMap = new Map<string, { latestDisp: string; slNo: number }>()
+    const avrMap = new Map<string, { qualStatus: string; callOutcome: string }>()
+
+    if (allAssignedIds.length > 0) {
+      const chunks: string[][] = []
+      for (let i = 0; i < allAssignedIds.length; i += 1500) {
+        chunks.push(allAssignedIds.slice(i, i + 1500))
+      }
+
+      const kserveChunks: string[][] = []
+      for (let i = 0; i < kserveQueueIds.length; i += 1500) {
+        kserveChunks.push(kserveQueueIds.slice(i, i + 1500))
+      }
+
+      const startBound = String(params[0] || '2026-01-01 00:00:00')
+
+      const [fmsExactRes, fmsSuffixRes, faExactRes, avrRes] = await Promise.all([
+        Promise.all(
+          chunks.map(chunk =>
+            pool
+              .query(
+                `SELECT sl_no, lead_id, Full_Disposition, Conversion_Amount, Lead_Conversion, Order_Sales_Saved_Staus
+                   FROM lead_fms
+                  WHERE lead_id IN (?)
+                  ORDER BY sl_no DESC`,
+                [chunk]
+              )
+              .catch(() => [[]])
+          )
+        ),
+        pool
+          .query(
+            `SELECT sl_no, lead_id, Full_Disposition, Conversion_Amount, Lead_Conversion, Order_Sales_Saved_Staus
+               FROM lead_fms
+              WHERE from_sheet IN ('Main', 'FollowUp')
+                AND created_at >= ?
+              ORDER BY sl_no DESC`,
+            [startBound]
+          )
+          .catch(() => [[]]),
+        Promise.all(
+          chunks.map(chunk =>
+            pool
+              .query(
+                `SELECT sl_no, lead_id, Full_Disposition
+                   FROM followup_activity
+                  WHERE lead_id IN (?)
+                  ORDER BY sl_no DESC`,
+                [chunk]
+              )
+              .catch(() => [[]])
+          )
+        ),
+        Promise.all(
+          kserveChunks.map(chunk =>
+            pool
+              .query(
+                `SELECT id, lead_id, initial_id, calculated_qualification_status, final_call_status, final_lead_outcome, call_outcome
+                   FROM ai_voice_leads_received
+                  WHERE initial_id IN (?) OR lead_id IN (?)
+                  ORDER BY id DESC`,
+                [chunk, chunk]
+              )
+              .catch(() => [[]])
+          )
+        ),
+      ])
+
+      const recordFmsRow = (r: any) => {
+        const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+        if (!baseId || !assignedIdSet.has(baseId)) return
+        const slNo = Number(r.sl_no || 0)
+        const disp = safeStr(r.Full_Disposition).trim()
+        const lc = safeStr(r.Lead_Conversion).toLowerCase()
+        const oss = safeStr(r.Order_Sales_Saved_Staus).toLowerCase()
+        const rowConv =
+          Number(r.Conversion_Amount || 0) > 0 ||
+          /convert|order|book|paid|won/i.test(disp) ||
+          /convert|yes|won|order/.test(lc) ||
+          /convert|order|saved|won/.test(oss)
+
+        const prev = fmsMap.get(baseId)
+        if (!prev) {
+          fmsMap.set(baseId, { latestDisp: disp, isConv: rowConv, slNo })
+        } else {
+          if (rowConv) prev.isConv = true
+          if (slNo > prev.slNo && disp) {
+            prev.latestDisp = disp
+            prev.slNo = slNo
+          } else if (!prev.latestDisp && disp) {
+            prev.latestDisp = disp
+          }
+        }
+      }
+
+      for (const res of fmsExactRes) {
+        for (const r of (res as any)[0] || []) {
+          recordFmsRow(r)
+        }
+      }
+      for (const r of (fmsSuffixRes as any)[0] || []) {
+        recordFmsRow(r)
+      }
+
+      for (const res of faExactRes) {
+        for (const r of (res as any)[0] || []) {
+          const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+          if (!baseId || !assignedIdSet.has(baseId)) continue
+          const slNo = Number(r.sl_no || 0)
+          const disp = safeStr(r.Full_Disposition).trim()
+          const prev = faMap.get(baseId)
+          if (!prev) {
+            faMap.set(baseId, { latestDisp: disp, slNo })
+          } else if (slNo > prev.slNo && disp) {
+            prev.latestDisp = disp
+            prev.slNo = slNo
+          } else if (!prev.latestDisp && disp) {
+            prev.latestDisp = disp
+          }
+        }
+      }
+
+      for (const res of avrRes) {
+        for (const r of (res as any)[0] || []) {
+          const key = assignedIdSet.has(String(r.initial_id || '').trim())
+            ? String(r.initial_id || '').trim()
+            : String(r.lead_id || '').trim()
+          if (!key || !assignedIdSet.has(key) || avrMap.has(key)) continue
+          avrMap.set(key, {
+            qualStatus: safeStr(r.calculated_qualification_status).trim().toLowerCase(),
+            callOutcome: safeStr(r.final_call_status || r.final_lead_outcome || r.call_outcome).trim().toLowerCase(),
+          })
+        }
+      }
+    }
+
+    let assignedKserve = 0
+    let assignedSales = 0
+    let untouchedKserve = 0
+    let untouchedSales = 0
+    let convertedLeads = 0
+    let coldLeads = 0
+    let underFollowupLeads = 0
+
+    for (const item of assignedLeadList) {
+      if (item.isKserveQueue) assignedKserve++
+      else assignedSales++
+
+      const fms = fmsMap.get(item.id)
+      const fa = faMap.get(item.id)
+      const avr = avrMap.get(item.id)
+
+      const hasHumanFollowup = Boolean(fms || fa || item.sbnStatus)
+      const kserveQual = avr?.qualStatus || ''
+      const kserveCompleted = item.isKserveQueue && Boolean(kserveQual && kserveQual !== 'pending')
+      const latestDisp = (fms?.latestDisp || fa?.latestDisp || item.sbnStatus || '').toLowerCase()
+
+      const isConverted =
+        item.isSbnConv ||
+        Boolean(fms?.isConv) ||
+        /convert|order|book|paid|won|enrolled|admission/.test(latestDisp)
+
+      if (!isConverted && !hasHumanFollowup && !kserveCompleted) {
+        if (item.isKserveQueue) untouchedKserve++
+        else untouchedSales++
+        continue
+      }
+
+      if (isConverted) {
+        convertedLeads++
+      } else if (
+        /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(
+          latestDisp
+        ) ||
+        (item.isKserveQueue &&
+          /\b(non|not)\s*-?\s*qualified\b|disqualif|rejected|junk|invalid|spam|cold/.test(kserveQual))
+      ) {
+        coldLeads++
+      } else {
+        underFollowupLeads++
+      }
+    }
+
+    const assignedLeads = assignedKserve + assignedSales
+    const untouchedLeads = untouchedKserve + untouchedSales
+    const contactedLeads = convertedLeads + coldLeads + underFollowupLeads
+    const totalLeads = unassignedLeads + deletedLeads + assignedLeads
+
+    const result: PeriodKpiCounts = {
+      totalLeads,
+      deletedLeads,
+      unassignedLeads,
+      assignedLeads,
+      assignedKserve,
+      assignedSales,
+      untouchedLeads,
+      untouchedKserve,
+      untouchedSales,
+      contactedLeads,
+      convertedLeads,
+      coldLeads,
+      underFollowupLeads,
+    }
+
+    if (kpiCountsCache.size > 60) {
+      for (const [k, v] of kpiCountsCache.entries()) {
+        if (v.expiresAt <= now) kpiCountsCache.delete(k)
+      }
+    }
+    kpiCountsCache.set(cacheKey, { expiresAt: now + KPI_CACHE_TTL_MS, data: result })
+    return result
   } catch (err: any) {
     console.warn('[lead-journey] KPI count error:', err?.message || err)
-    return { totalLeads: 0, assignedLeads: 0, contactedLeads: 0, convertedLeads: 0 }
+    return EMPTY_PERIOD_KPI_COUNTS
   }
 }
 
@@ -1095,10 +1432,11 @@ export async function fetchLeadsByDateRange(pool: any, options: DateFilterOption
     fetchPeriodCounts(pool, whereSql, params, companyCode, datasourceFilter),
     fetchPeriodCounts(pool, prev.whereSql, prev.params, companyCode, datasourceFilter),
     pool.query(
-      `SELECT DISTINCT mb.lead_id, COALESCE(mb.actual_time, mb.Timestamp, mb.Date_Time) AS sort_dt
+      `SELECT mb.lead_id, MAX(mb.Timestamp) AS sort_dt
          FROM master_buffer mb
          ${companyJoinSql}
         WHERE ${whereSql}${companyWhereSql}${dsWhereSql}
+        GROUP BY mb.lead_id
         ORDER BY sort_dt DESC
         LIMIT ? OFFSET ?`,
       [...listParams, limit, offset]
@@ -1130,12 +1468,24 @@ export async function fetchLeadsByDateRange(pool: any, options: DateFilterOption
   const kpi: LeadKpiSummary = {
     comparisonLabel: prev.comparisonLabel,
     totalLeads: makeKpiMetric(currentCounts.totalLeads, prevCounts.totalLeads),
+    deletedLeadsCount: currentCounts.deletedLeads,
+    unassignedLeads: makeKpiMetric(currentCounts.unassignedLeads, prevCounts.unassignedLeads),
     assignedLeads: makeKpiMetric(currentCounts.assignedLeads, prevCounts.assignedLeads),
+    assignedSplit: {
+      kserve: currentCounts.assignedKserve,
+      salesTeam: currentCounts.assignedSales,
+    },
+    untouchedLeads: makeKpiMetric(currentCounts.untouchedLeads, prevCounts.untouchedLeads),
+    untouchedSplit: {
+      kserve: currentCounts.untouchedKserve,
+      salesTeam: currentCounts.untouchedSales,
+    },
     contactedLeads: makeKpiMetric(currentCounts.contactedLeads, prevCounts.contactedLeads),
-    untouchedLeads: makeKpiMetric(
-      Math.max(0, currentCounts.totalLeads - currentCounts.contactedLeads),
-      Math.max(0, prevCounts.totalLeads - prevCounts.contactedLeads)
-    ),
+    contactedSplit: {
+      converted: currentCounts.convertedLeads,
+      cold: currentCounts.coldLeads,
+      underFollowup: currentCounts.underFollowupLeads,
+    },
     convertedLeads: makeKpiMetric(currentCounts.convertedLeads, prevCounts.convertedLeads),
   }
 
@@ -1155,4 +1505,560 @@ export async function fetchLeadsByDateRange(pool: any, options: DateFilterOption
 export async function fetchTodayLeadJourneys(pool: any) {
   const { results } = await fetchLeadsByDateRange(pool, { preset: 'today', page: 1, limit: 50 })
   return results
+}
+
+export type FunnelStageKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'X'
+
+export interface FunnelSourceItem {
+  source: string
+  count: number
+  pctOfStage: number
+  pctOfSourceTotal: number
+  totalFromSource: number
+}
+
+export interface FunnelStageSummary {
+  key: FunnelStageKey
+  title: string
+  crmSubtitle: string
+  description: string
+  count: number
+  pctOfTotal: number
+  pctOfPrev: number
+  sources: FunnelSourceItem[]
+}
+
+export interface LeadFunnelSummary {
+  totalLeads: number
+  conversionRatePct: number
+  coldRatePct: number
+  coldBreakdown: {
+    kserveNotQualified: number
+    salesColdDead: number
+  }
+  stages: FunnelStageSummary[]
+}
+
+interface ClassifiedFunnelLead {
+  leadId: string
+  source: string
+  sortDt: number
+  stages: Record<FunnelStageKey, boolean>
+}
+
+interface CachedFunnelDataset {
+  expiresAt: number
+  leads: ClassifiedFunnelLead[]
+  summary: LeadFunnelSummary
+}
+
+const FUNNEL_CACHE_TTL_MS = 60_000
+const FUNNEL_CACHE_MAX = 20
+const funnelDatasetCache = new Map<string, CachedFunnelDataset>()
+
+export const FUNNEL_STAGE_META: Array<{
+  key: FunnelStageKey
+  title: string
+  crmSubtitle: string
+  description: string
+}> = [
+  {
+    key: 'A',
+    title: 'Awareness',
+    crmSubtitle: 'Total Leads Arrived',
+    description: 'All incoming enquiries captured in Master Buffer for the selected filter',
+  },
+  {
+    key: 'B',
+    title: 'Interest',
+    crmSubtitle: 'Valid & Routed',
+    description: 'Actionable enquiries passing buffer & AI voice qualification (excludes Deleted / Non-Qualified)',
+  },
+  {
+    key: 'C',
+    title: 'Consideration',
+    crmSubtitle: 'Sales Assigned',
+    description: 'Qualified leads assigned to a Sales Queue or Sales Executive',
+  },
+  {
+    key: 'D',
+    title: 'Intent',
+    crmSubtitle: 'First Contact - Sales Pitch',
+    description: 'Leads reached with First Contact - Sales Pitch / initial sales pitch disposition',
+  },
+  {
+    key: 'E',
+    title: 'Evaluation',
+    crmSubtitle: 'Meeting - Followup - Negotiation',
+    description: 'Leads in active evaluation with Meeting - Followup - Negotiation / Doctor Consultation disposition',
+  },
+  {
+    key: 'F',
+    title: 'Purchase',
+    crmSubtitle: 'Converted / Won',
+    description: 'Closed-won leads with confirmed conversion, booking, or order value',
+  },
+  {
+    key: 'X',
+    title: 'Cold / Dead',
+    crmSubtitle: 'Dropped · Cold · Not Qualified',
+    description: 'Leads exiting the funnel as Cold, Dead, Not Interested, Invalid/Junk, or KServe Non-Qualified before Purchase',
+  },
+]
+
+function roundPct1(numerator: number, denominator: number): number {
+  if (!denominator || numerator <= 0) return 0
+  const raw = (numerator / denominator) * 100
+  if (raw > 0 && raw < 0.1) return 0.1
+  return Math.round(raw * 10) / 10
+}
+
+function buildFunnelCacheKey(options: DateFilterOptions): string {
+  const preset = options.preset || 'today'
+  const s = (options.startDate || '').trim()
+  const e = (options.endDate || '').trim()
+  const c = normalizeCompanyFilter(options.company)
+  const rawDs = (options.datasource || '').trim()
+  const ds = !rawDs || rawDs.toUpperCase() === 'ALL' ? 'ALL' : rawDs
+  return `${preset}|${s}|${e}|${c}|${ds}`
+}
+
+async function loadClassifiedFunnelDataset(
+  pool: any,
+  options: DateFilterOptions = {}
+): Promise<CachedFunnelDataset> {
+  const cacheKey = buildFunnelCacheKey(options)
+  const now = Date.now()
+  const hit = funnelDatasetCache.get(cacheKey)
+  if (hit && hit.expiresAt > now) {
+    return hit
+  }
+
+  const companyCode = normalizeCompanyFilter(options.company)
+  const rawDs = (options.datasource || '').trim()
+  const datasourceFilter = !rawDs || rawDs.toUpperCase() === 'ALL' ? 'ALL' : rawDs
+
+  const { whereSql, params } = buildDateWhereClause(options)
+  const companyWhereSql = companyCode !== 'ALL' ? ` AND (${COMPANY_SQL_EXPR}) = ?` : ''
+  const dsWhereSql = datasourceFilter !== 'ALL' ? ` AND (${DATASOURCE_SQL_EXPR}) = ?` : ''
+  const queryParams = [
+    ...params,
+    ...(companyCode !== 'ALL' ? [companyCode] : []),
+    ...(datasourceFilter !== 'ALL' ? [datasourceFilter] : []),
+  ]
+
+  const [baseRows]: any = await pool.query(
+    `SELECT
+       mb.lead_id,
+       MAX(mb.Timestamp) AS sort_ts,
+       COALESCE(NULLIF(TRIM(MAX(mb.Verified_Source)), ''), NULLIF(TRIM(MAX(mb.Data_Source)), ''), 'Direct / Other') AS src,
+       SUBSTRING_INDEX(
+         GROUP_CONCAT(NULLIF(TRIM(sbn.Assign_To_MR_Main), '') ORDER BY sbn.sl_no DESC SEPARATOR '|||'),
+         '|||',
+         1
+       ) AS assigned_to,
+       SUBSTRING_INDEX(
+         GROUP_CONCAT(NULLIF(TRIM(sbn.Enquiry_Status_Last), '') ORDER BY sbn.sl_no DESC SEPARATOR '|||'),
+         '|||',
+         1
+       ) AS sbn_status,
+       MAX(CASE WHEN LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'first[[:space:]]*contact|sales[[:space:]]*pitch|call[[:space:]]*back|callback' THEN 1 ELSE 0 END) AS has_sbn_intent,
+       MAX(CASE WHEN LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'meeting|followup|follow-up|negoti|doctor[[:space:]]*consult' THEN 1 ELSE 0 END) AS has_sbn_eval,
+       MAX(CASE
+         WHEN COALESCE(sbn.Converted_Amount, 0) > 0
+           OR COALESCE(TRIM(sbn.Converted_Date), '') != ''
+           OR LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'convert|order|book|won|paid|enrolled|admission'
+         THEN 1 ELSE 0 END) AS is_sbn_conv
+      FROM master_buffer mb
+      LEFT JOIN staging_buffer_new sbn ON sbn.Lead_id = mb.lead_id
+     WHERE ${whereSql}${companyWhereSql}${dsWhereSql}
+     GROUP BY mb.lead_id`,
+    queryParams
+  )
+
+  const rows: any[] = baseRows || []
+  const allIds = rows.map(r => String(r.lead_id).trim()).filter(Boolean)
+  const leadIdSet = new Set<string>(allIds)
+  const kserveIds = rows
+    .filter(r => {
+      const asg = safeStr(r.assigned_to).trim()
+      return asg.toLowerCase() === 'kserve'
+    })
+    .map(r => String(r.lead_id).trim())
+    .filter(Boolean)
+
+  const fmsIntentSet = new Set<string>()
+  const fmsEvalSet = new Set<string>()
+  const fmsConvSet = new Set<string>()
+  const fmsLatestDispMap = new Map<string, { disp: string; slNo: number }>()
+  const faIntentSet = new Set<string>()
+  const faEvalSet = new Set<string>()
+  const faLatestDispMap = new Map<string, { disp: string; slNo: number }>()
+  const kserveQualMap = new Map<string, string>()
+
+  if (allIds.length > 0) {
+    const chunks: string[][] = []
+    for (let i = 0; i < allIds.length; i += 1500) {
+      chunks.push(allIds.slice(i, i + 1500))
+    }
+
+    const kserveChunks: string[][] = []
+    for (let i = 0; i < kserveIds.length; i += 1500) {
+      kserveChunks.push(kserveIds.slice(i, i + 1500))
+    }
+
+    const startBound = String(params[0] || '2026-01-01 00:00:00')
+
+    const [fmsChunkResults, salesSheetFollowupRes, faChunkResults, avrChunkResults] = await Promise.all([
+      Promise.all(
+        chunks.map(chunk =>
+          pool
+            .query(
+              `SELECT
+                 sl_no,
+                 lead_id,
+                 Full_Disposition,
+                 Conversion_Amount,
+                 Lead_Conversion,
+                 Order_Sales_Saved_Staus
+                FROM lead_fms
+               WHERE lead_id IN (?)
+               ORDER BY sl_no DESC`,
+              [chunk]
+            )
+            .catch(() => [[]])
+        )
+      ),
+      // Also capture Sales Team follow-up rows stored with /1, /2, -DC-, @ suffixes in Main/FollowUp sheets
+      pool
+        .query(
+          `SELECT
+             sl_no,
+             lead_id,
+             Full_Disposition,
+             Conversion_Amount,
+             Lead_Conversion,
+             Order_Sales_Saved_Staus
+            FROM lead_fms
+           WHERE from_sheet IN ('Main', 'FollowUp')
+             AND created_at >= ?
+           ORDER BY sl_no DESC`,
+          [startBound]
+        )
+        .catch(() => [[]]),
+      Promise.all(
+        chunks.map(chunk =>
+          pool
+            .query(
+              `SELECT
+                 sl_no,
+                 lead_id,
+                 Full_Disposition
+                FROM followup_activity
+               WHERE lead_id IN (?)
+               ORDER BY sl_no DESC`,
+              [chunk]
+            )
+            .catch(() => [[]])
+        )
+      ),
+      Promise.all(
+        kserveChunks.map(chunk =>
+          pool
+            .query(
+              `SELECT
+                 id,
+                 lead_id,
+                 initial_id,
+                 calculated_qualification_status
+                FROM ai_voice_leads_received
+               WHERE initial_id IN (?) OR lead_id IN (?)
+               ORDER BY id DESC`,
+              [chunk, chunk]
+            )
+            .catch(() => [[]])
+        )
+      ),
+    ])
+
+    const ingestFmsRow = (r: any) => {
+      const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+      if (!baseId || !leadIdSet.has(baseId)) return
+      const slNo = Number(r.sl_no || 0)
+      const rawDisp = safeStr(r.Full_Disposition).trim()
+      const disp = rawDisp.toLowerCase()
+      const lc = safeStr(r.Lead_Conversion).toLowerCase()
+      const oss = safeStr(r.Order_Sales_Saved_Staus).toLowerCase()
+
+      if (/first\s*contact|sales\s*pitch|call\s*back|callback/.test(disp)) {
+        fmsIntentSet.add(baseId)
+      }
+      if (/meeting|followup|follow-up|negoti|doctor\s*consult/.test(disp)) {
+        fmsEvalSet.add(baseId)
+      }
+      if (
+        Number(r.Conversion_Amount || 0) > 0 ||
+        /convert|order|book|won|paid/.test(disp) ||
+        /convert|yes|won|order/.test(lc) ||
+        /convert|order|saved|won/.test(oss)
+      ) {
+        fmsConvSet.add(baseId)
+      }
+
+      const prev = fmsLatestDispMap.get(baseId)
+      if (!prev) {
+        fmsLatestDispMap.set(baseId, { disp: rawDisp, slNo })
+      } else if (slNo > prev.slNo && rawDisp) {
+        prev.disp = rawDisp
+        prev.slNo = slNo
+      } else if (!prev.disp && rawDisp) {
+        prev.disp = rawDisp
+      }
+    }
+
+    for (const res of fmsChunkResults) {
+      for (const r of (res as any)[0] || []) {
+        ingestFmsRow(r)
+      }
+    }
+    for (const r of (salesSheetFollowupRes as any)[0] || []) {
+      ingestFmsRow(r)
+    }
+
+    for (const res of faChunkResults) {
+      for (const r of (res as any)[0] || []) {
+        const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
+        if (!baseId || !leadIdSet.has(baseId)) continue
+        const slNo = Number(r.sl_no || 0)
+        const rawDisp = safeStr(r.Full_Disposition).trim()
+        const disp = rawDisp.toLowerCase()
+        if (/first\s*contact|sales\s*pitch|call\s*back|callback/.test(disp)) {
+          faIntentSet.add(baseId)
+        }
+        if (/meeting|followup|follow-up|negoti|doctor\s*consult/.test(disp)) {
+          faEvalSet.add(baseId)
+        }
+        const prev = faLatestDispMap.get(baseId)
+        if (!prev) {
+          faLatestDispMap.set(baseId, { disp: rawDisp, slNo })
+        } else if (slNo > prev.slNo && rawDisp) {
+          prev.disp = rawDisp
+          prev.slNo = slNo
+        } else if (!prev.disp && rawDisp) {
+          prev.disp = rawDisp
+        }
+      }
+    }
+
+    for (const res of avrChunkResults) {
+      for (const r of (res as any)[0] || []) {
+        const key = leadIdSet.has(String(r.initial_id || '').trim())
+          ? String(r.initial_id || '').trim()
+          : String(r.lead_id || '').trim()
+        if (!key || !leadIdSet.has(key) || kserveQualMap.has(key)) continue
+        kserveQualMap.set(key, safeStr(r.calculated_qualification_status).trim().toLowerCase())
+      }
+    }
+  }
+
+  const classified: ClassifiedFunnelLead[] = []
+  const sourceTotals = new Map<string, number>()
+  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, X: 0 }
+  const stageSourceCounts: Record<FunnelStageKey, Map<string, number>> = {
+    A: new Map(),
+    B: new Map(),
+    C: new Map(),
+    D: new Map(),
+    E: new Map(),
+    F: new Map(),
+    X: new Map(),
+  }
+  let kserveNotQualifiedCount = 0
+  let salesColdDeadCount = 0
+
+  for (const r of rows) {
+    const leadId = String(r.lead_id || '').trim()
+    if (!leadId) continue
+    const source = safeStr(r.src).trim() || 'Direct / Other'
+    const sortDt = r.sort_ts ? new Date(r.sort_ts).getTime() || 0 : 0
+
+    const assignedTo = safeStr(r.assigned_to).trim()
+    const hasAssign = Boolean(assignedTo)
+    const isDeleted = hasAssign && /data\s*backup.*delete|deleted/i.test(assignedTo)
+    const isKserveOnly = hasAssign && assignedTo.toLowerCase() === 'kserve'
+    const sbnStatus = safeStr(r.sbn_status).trim()
+
+    const kserveQual = kserveQualMap.get(leadId) || ''
+    const isKserveNq =
+      isKserveOnly &&
+      /\b(non|not)\s*-?\s*qualified\b|disqualif|rejected|junk|invalid|spam|cold/.test(kserveQual)
+
+    const fmsLatest = fmsLatestDispMap.get(leadId)
+    const faLatest = faLatestDispMap.get(leadId)
+    const hasHumanFollowup = Boolean(fmsLatest || faLatest || sbnStatus)
+    const kserveCompleted = isKserveOnly && Boolean(kserveQual && kserveQual !== 'pending')
+    const latestDisp = (fmsLatest?.disp || faLatest?.disp || sbnStatus || '').toLowerCase()
+
+    const hasIntent =
+      Number(r.has_sbn_intent) === 1 || fmsIntentSet.has(leadId) || faIntentSet.has(leadId)
+    const hasEval =
+      Number(r.has_sbn_eval) === 1 || fmsEvalSet.has(leadId) || faEvalSet.has(leadId)
+    const isConv =
+      Number(r.is_sbn_conv) === 1 ||
+      fmsConvSet.has(leadId) ||
+      /convert|order|book|paid|won|enrolled|admission/.test(latestDisp)
+
+    // Strict nested funnel hierarchy (A >= B >= C >= D >= E >= F):
+    // Stage D (Intent) = First Contact - Sales Pitch (plus leads progressing to Evaluation / Purchase)
+    // Stage E (Evaluation) = Meeting - Followup - Negotiation (plus leads progressing to Purchase)
+    // Stage F (Purchase) = Converted / Won
+    const inF = isConv
+    const inE = inF || (!isDeleted && !isKserveNq && hasAssign && hasEval)
+    const inD = inE || (!isDeleted && !isKserveNq && hasAssign && hasIntent)
+    const inC = inD || (!isDeleted && !isKserveNq && hasAssign && !isKserveOnly)
+    const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
+    const inA = true
+
+    // Stage X (Cold / Dead): Funnel Leak-Out / Drop-off (matches Header KPI Cold count 100%)
+    const isDispColdDead =
+      /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(
+        latestDisp
+      )
+    const inX =
+      hasAssign &&
+      !isDeleted &&
+      !inF &&
+      (hasHumanFollowup || kserveCompleted) &&
+      (isDispColdDead || isKserveNq)
+
+    if (inX) {
+      if (isKserveNq && !hasHumanFollowup) kserveNotQualifiedCount += 1
+      else salesColdDeadCount += 1
+    }
+
+    const flags: Record<FunnelStageKey, boolean> = {
+      A: inA,
+      B: inB,
+      C: inC,
+      D: inD,
+      E: inE,
+      F: inF,
+      X: inX,
+    }
+
+    classified.push({ leadId, source, sortDt, stages: flags })
+    sourceTotals.set(source, (sourceTotals.get(source) || 0) + 1)
+
+    for (const k of ['A', 'B', 'C', 'D', 'E', 'F', 'X'] as FunnelStageKey[]) {
+      if (flags[k]) {
+        stageCounts[k] += 1
+        const sm = stageSourceCounts[k]
+        sm.set(source, (sm.get(source) || 0) + 1)
+      }
+    }
+  }
+
+  classified.sort((a, b) => b.sortDt - a.sortDt)
+
+  const totalLeads = stageCounts.A
+  const stages: FunnelStageSummary[] = FUNNEL_STAGE_META.map((meta, idx) => {
+    const count = stageCounts[meta.key]
+    const prevKey =
+      meta.key === 'X'
+        ? 'A'
+        : idx > 0
+        ? FUNNEL_STAGE_META[idx - 1].key
+        : meta.key
+    const prevCount = meta.key === 'X' ? totalLeads : idx > 0 ? stageCounts[prevKey] : totalLeads
+    const sm = stageSourceCounts[meta.key]
+    const sources: FunnelSourceItem[] = Array.from(sm.entries())
+      .map(([source, sCount]) => {
+        const srcTotal = sourceTotals.get(source) || sCount
+        return {
+          source,
+          count: sCount,
+          pctOfStage: roundPct1(sCount, count),
+          pctOfSourceTotal: roundPct1(sCount, srcTotal),
+          totalFromSource: srcTotal,
+        }
+      })
+      .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source))
+
+    return {
+      key: meta.key,
+      title: meta.title,
+      crmSubtitle: meta.crmSubtitle,
+      description: meta.description,
+      count,
+      pctOfTotal: meta.key === 'A' ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, totalLeads),
+      pctOfPrev: idx === 0 ? (totalLeads > 0 ? 100 : 0) : roundPct1(count, prevCount),
+      sources,
+    }
+  })
+
+  const summary: LeadFunnelSummary = {
+    totalLeads,
+    conversionRatePct: roundPct1(stageCounts.F, totalLeads),
+    coldRatePct: roundPct1(stageCounts.X, totalLeads),
+    coldBreakdown: {
+      kserveNotQualified: kserveNotQualifiedCount,
+      salesColdDead: salesColdDeadCount,
+    },
+    stages,
+  }
+
+  if (funnelDatasetCache.size >= FUNNEL_CACHE_MAX) {
+    const oldestKey = funnelDatasetCache.keys().next().value
+    if (oldestKey) funnelDatasetCache.delete(oldestKey)
+  }
+  const entry: CachedFunnelDataset = {
+    expiresAt: now + FUNNEL_CACHE_TTL_MS,
+    leads: classified,
+    summary,
+  }
+  funnelDatasetCache.set(cacheKey, entry)
+  return entry
+}
+
+export async function fetchLeadFunnelSummary(
+  pool: any,
+  options: DateFilterOptions = {}
+): Promise<LeadFunnelSummary> {
+  const ds = await loadClassifiedFunnelDataset(pool, options)
+  return ds.summary
+}
+
+export async function fetchFunnelStageLeads(
+  pool: any,
+  options: DateFilterOptions & { stage: FunnelStageKey; source?: string }
+) {
+  const page = Math.max(1, Number(options.page) || 1)
+  const limit = Math.min(100, Math.max(10, Number(options.limit) || 25))
+  const offset = (page - 1) * limit
+  const stageKey = (['A', 'B', 'C', 'D', 'E', 'F', 'X'].includes(options.stage) ? options.stage : 'A') as FunnelStageKey
+  const sourceFilter = (options.source || '').trim()
+  const filterBySource = Boolean(sourceFilter && sourceFilter.toUpperCase() !== 'ALL')
+
+  const ds = await loadClassifiedFunnelDataset(pool, options)
+  const matching = ds.leads.filter(item => {
+    if (!item.stages[stageKey]) return false
+    if (filterBySource && item.source !== sourceFilter) return false
+    return true
+  })
+
+  const totalCount = matching.length
+  const pageIds = matching.slice(offset, offset + limit).map(m => m.leadId)
+  const rawResults = pageIds.length > 0 ? await fetchBulkLeadJourneys(pool, pageIds) : []
+  const byId = new Map(rawResults.map((r: any) => [r.leadId, r]))
+  const orderedResults = pageIds.map(id => byId.get(id)).filter(Boolean)
+
+  return {
+    results: orderedResults,
+    totalCount,
+    page,
+    limit,
+    totalPages: Math.ceil(totalCount / limit) || 1,
+    stage: stageKey,
+    source: filterBySource ? sourceFilter : 'ALL',
+  }
 }
