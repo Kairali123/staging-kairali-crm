@@ -30,7 +30,7 @@ import {
   TrendingUp,
 } from "lucide-react"
 
-export type FunnelStageKey = "A" | "B" | "C" | "D" | "E" | "F"
+export type FunnelStageKey = "A" | "B" | "C" | "D" | "E" | "F" | "X"
 
 export interface FunnelSourceItem {
   source: string
@@ -54,6 +54,11 @@ export interface FunnelStageSummary {
 export interface LeadFunnelSummary {
   totalLeads: number
   conversionRatePct: number
+  coldRatePct?: number
+  coldBreakdown?: {
+    kserveNotQualified: number
+    salesColdDead: number
+  }
   stages: FunnelStageSummary[]
 }
 
@@ -220,6 +225,23 @@ const STAGE_THEMES: Record<FunnelStageKey, StageVisualTheme> = {
     barTo: "#581c87",
     ringClass: "ring-purple-400 border-purple-400 bg-purple-50/50",
   },
+  X: {
+    key: "X",
+    title: "Cold / Dead",
+    crmSubtitle: "Dropped · Cold · Not Qualified",
+    badgeBg: "#be123c",
+    lineStroke: "#be123c",
+    gradLight: "#64748b",
+    gradMain: "#334155",
+    gradShadow: "#0f172a",
+    coneTextFill: "#ffffff",
+    pillBg: "bg-rose-50 hover:bg-rose-100",
+    pillText: "text-rose-800",
+    pillBorder: "border-rose-300",
+    barFrom: "#e11d48",
+    barTo: "#334155",
+    ringClass: "ring-rose-400 border-rose-400 bg-rose-50/50",
+  },
 }
 
 // 3D Cone Band Coordinates (SVG viewBox: 0 0 880 486) matching reference infographic
@@ -305,6 +327,8 @@ export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<Funne
     .join(" ")
     .toLowerCase()
 
+  const latestDisp = (lead.latestDisposition || lead.finalStatus || "").toLowerCase()
+
   const isConv =
     lead.leadStatus === "Converted" ||
     Boolean(lead.conversionAmount && lead.conversionAmount > 0) ||
@@ -321,12 +345,22 @@ export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<Funne
   const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
   const inA = true
 
-  return { A: inA, B: inB, C: inC, D: inD, E: inE, F: inF }
+  const kQual = (lead.kserveStatus || "").trim().toLowerCase()
+  const kDone = isKserveOnly && Boolean(kQual && kQual !== "pending" && kQual !== "direct route")
+  const hasHumanCall = (lead.totalFollowups || 0) > 0 || Boolean((lead.latestDisposition || "").trim() && !isKserveOnly)
+  const isColdDisp =
+    lead.leadStatus === "Cold" ||
+    /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(
+      latestDisp
+    )
+  const inX = hasAssign && !isDeleted && !inF && (hasHumanCall || kDone) && (isColdDisp || isKserveNq)
+
+  return { A: inA, B: inB, C: inC, D: inD, E: inE, F: inF, X: inX }
 }
 
 export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnelSummary {
   const sourceTotals = new Map<string, number>()
-  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 }
+  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, X: 0 }
   const stageSources: Record<FunnelStageKey, Map<string, number>> = {
     A: new Map(),
     B: new Map(),
@@ -334,13 +368,22 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
     D: new Map(),
     E: new Map(),
     F: new Map(),
+    X: new Map(),
   }
+  let kserveNotQualified = 0
+  let salesColdDead = 0
 
   for (const lead of leads) {
     const src = (lead.verifiedSource || lead.dataSource || lead.leadSource || "Direct / Other").trim() || "Direct / Other"
     sourceTotals.set(src, (sourceTotals.get(src) || 0) + 1)
     const flags = classifySingleLeadForFunnel(lead)
-    for (const k of ["A", "B", "C", "D", "E", "F"] as FunnelStageKey[]) {
+    if (flags.X) {
+      const isKserveOnly = (lead.assignedTo || "").trim().toLowerCase() === "kserve"
+      const hasHuman = (lead.totalFollowups || 0) > 0
+      if (isKserveOnly && !hasHuman) kserveNotQualified += 1
+      else salesColdDead += 1
+    }
+    for (const k of ["A", "B", "C", "D", "E", "F", "X"] as FunnelStageKey[]) {
       if (flags[k]) {
         stageCounts[k] += 1
         stageSources[k].set(src, (stageSources[k].get(src) || 0) + 1)
@@ -349,7 +392,7 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
   }
 
   const totalLeads = stageCounts.A
-  const keys: FunnelStageKey[] = ["A", "B", "C", "D", "E", "F"]
+  const keys: FunnelStageKey[] = ["A", "B", "C", "D", "E", "F", "X"]
   const descriptions: Record<FunnelStageKey, string> = {
     A: "All incoming enquiries matching your active search/filter",
     B: "Actionable enquiries passing buffer & AI voice qualification",
@@ -357,11 +400,12 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
     D: "Leads reached with First Contact - Sales Pitch disposition",
     E: "Leads in active evaluation with Meeting - Followup - Negotiation disposition",
     F: "Closed-won leads with confirmed conversion, booking, or order value",
+    X: "Leads exiting the funnel as Cold, Dead, Not Interested, Invalid/Junk, or KServe Non-Qualified before Purchase",
   }
 
   const stages: FunnelStageSummary[] = keys.map((k, idx) => {
     const count = stageCounts[k]
-    const prevCount = idx > 0 ? stageCounts[keys[idx - 1]] : totalLeads
+    const prevCount = k === "X" ? totalLeads : idx > 0 ? stageCounts[keys[idx - 1]] : totalLeads
     const sources: FunnelSourceItem[] = Array.from(stageSources[k].entries())
       .map(([source, sCount]) => {
         const srcTot = sourceTotals.get(source) || sCount
@@ -390,6 +434,11 @@ export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnel
   return {
     totalLeads,
     conversionRatePct: roundPct1(stageCounts.F, totalLeads),
+    coldRatePct: roundPct1(stageCounts.X, totalLeads),
+    coldBreakdown: {
+      kserveNotQualified,
+      salesColdDead,
+    },
     stages,
   }
 }
@@ -601,6 +650,13 @@ export function LeadConversionFunnel({
   }, [effectivePopupLeads, popupSearch])
 
   const popupTheme = popupState ? STAGE_THEMES[popupState.stageKey] : STAGE_THEMES.A
+  const coldStage = useMemo(() => stages.find(s => s.key === "X") || null, [stages])
+  const coldCount = coldStage?.count ?? 0
+  const coldPct = coldStage?.pctOfTotal ?? funnel?.coldRatePct ?? 0
+  const coldKserveNq = funnel?.coldBreakdown?.kserveNotQualified ?? 0
+  const coldSales = funnel?.coldBreakdown?.salesColdDead ?? Math.max(0, coldCount - coldKserveNq)
+  const isColdSelected = selectedStageKey === "X"
+  const isColdHovered = hoveredStageKey === "X"
 
   return (
     <>
@@ -620,15 +676,25 @@ export function LeadConversionFunnel({
                   {filterSummaryLabel}
                 </Badge>
                 {funnel && (
-                  <Badge className="text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200 hover:bg-purple-100">
-                    Overall Conversion: {funnel.conversionRatePct}%
-                  </Badge>
+                  <>
+                    <Badge className="text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200 hover:bg-purple-100">
+                      Overall Conversion: {funnel.conversionRatePct}%
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => handleStageClick("X")}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-rose-100 hover:bg-rose-200/80 text-rose-800 border border-rose-300 transition-colors cursor-pointer"
+                      title="Click to inspect Cold / Dead drop-off leads by source"
+                    >
+                      <span>Cold / Dead: {coldCount.toLocaleString("en-IN")} ({coldPct}%)</span>
+                    </button>
+                  </>
                 )}
               </div>
               <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
                 <MousePointerClick className="h-3.5 w-3.5 text-indigo-500 flex-shrink-0" />
                 <span>
-                  Click any stage, count, or <strong className="text-slate-700">%</strong> to open its{" "}
+                  Click any stage (<strong className="text-slate-700">A–F</strong> or <strong className="text-rose-700">Cold / Dead</strong>), count, or <strong className="text-slate-700">%</strong> to open its{" "}
                   <strong className="text-indigo-700">Source-Wise Sub-Funnel</strong>, then click any source to inspect leads
                 </span>
               </p>
@@ -668,9 +734,9 @@ export function LeadConversionFunnel({
               } gap-6 items-start transition-all duration-300`}
             >
               {/* ================================================================= */}
-              {/* LEFT / CENTER: EXACT 3D CONE INFOGAPHIC FUNNEL (STAGES A -> F)    */}
+              {/* LEFT / CENTER: EXACT 3D CONE FUNNEL (A -> F) + COLD/DEAD BRANCH   */}
               {/* ================================================================= */}
-              <div className={`${selectedStage ? "xl:col-span-7" : "max-w-4xl mx-auto w-full"} transition-all duration-300`}>
+              <div className={`${selectedStage ? "xl:col-span-7" : "max-w-5xl mx-auto w-full"} transition-all duration-300`}>
                 <div className="text-center mb-1">
                   <h3 className="text-lg sm:text-xl font-extrabold text-[#0f2537] tracking-tight leading-snug">
                     Business Lead Conversion &amp; Sales Funnel Infographic
@@ -679,10 +745,10 @@ export function LeadConversionFunnel({
 
                 <div className="relative w-full overflow-x-auto">
                   <svg
-                    viewBox="0 0 880 486"
-                    className="w-full h-auto min-w-[600px] max-h-[430px] select-none drop-shadow-xs"
+                    viewBox="0 0 1080 490"
+                    className="w-full h-auto min-w-[660px] max-h-[445px] select-none drop-shadow-xs"
                     role="img"
-                    aria-label="6-Stage 3D Lead Conversion and Sales Funnel"
+                    aria-label="3D Lead Conversion and Sales Funnel with Cold and Dead Drop-off Branch"
                   >
                     <defs>
                       {/* 3D Cylindrical Horizontal Gradients (Left Specular Highlight -> Rich Core -> Right Shadow) */}
@@ -708,24 +774,43 @@ export function LeadConversionFunnel({
                         <stop offset="100%" stopColor="#650f12" />
                       </linearGradient>
 
-                      {/* Floating Right-Side Gray Shadow Silhouette Gradient (exact match to reference image) */}
-                      <linearGradient id="coneSideShadow" x1="0%" y1="0%" x2="0%" y2="100%">
-                        <stop offset="0%" stopColor="#dce2ea" stopOpacity="0.92" />
-                        <stop offset="100%" stopColor="#cfd7e2" stopOpacity="0.82" />
+                      {/* Cold / Dead Mini-Cone Rim Gradient */}
+                      <linearGradient id="coldTopRimGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                        <stop offset="0%" stopColor="#1e293b" />
+                        <stop offset="50%" stopColor="#881337" />
+                        <stop offset="100%" stopColor="#0f172a" />
                       </linearGradient>
+
+                      {/* Floating Right-Side Gray Shadow Silhouette Gradient */}
+                      <linearGradient id="coneSideShadow" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stopColor="#dce2ea" stopOpacity="0.88" />
+                        <stop offset="100%" stopColor="#cfd7e2" stopOpacity="0.72" />
+                      </linearGradient>
+
+                      <marker
+                        id="coldExitArrow"
+                        viewBox="0 0 10 10"
+                        refX="8"
+                        refY="5"
+                        markerWidth="6"
+                        markerHeight="6"
+                        orient="auto-start-reverse"
+                      >
+                        <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#be123c" />
+                      </marker>
 
                       <filter id="badgeDropShadow" x="-20%" y="-20%" width="140%" height="140%">
                         <feDropShadow dx="0" dy="2" stdDeviation="2.5" floodColor="#0f172a" floodOpacity="0.16" />
                       </filter>
                     </defs>
 
-                    {/* Right-Side Angled 3D Shadow Silhouette */}
+                    {/* Subtle Right-Side Angled 3D Shadow Silhouette */}
                     <path
-                      d="M 812 132 L 872 132 C 824 218, 772 296, 738 358 L 732 468 L 638 416 C 654 366, 672 324, 718 258 Z"
+                      d="M 804 132 L 842 132 C 798 214, 752 292, 714 358 L 704 456 L 634 414 C 650 366, 668 324, 714 258 Z"
                       fill="url(#coneSideShadow)"
                     />
 
-                    {/* 3D Cone Bands (F -> A or A -> F with top hollow rim on A) */}
+                    {/* 3D Cone Bands (A -> F with top hollow rim on A) */}
                     {CONE_BANDS.map((band, idx) => {
                       const st = stages.find(s => s.key === band.key)
                       const th = STAGE_THEMES[band.key]
@@ -801,6 +886,259 @@ export function LeadConversionFunnel({
                       className="cursor-pointer"
                       onClick={() => handleStageClick("A")}
                     />
+
+                    {/* ================================================================= */}
+                    {/* RIGHT-SIDE DROP-OFF / LEAK-OUT BRANCH: STAGE X (COLD / DEAD)      */}
+                    {/* Positioned alongside Qualification (B) & Sales Follow-up (C-E),   */}
+                    {/* branching out BEFORE Stage F (Purchase / Won)                     */}
+                    {/* ================================================================= */}
+                    <g
+                      style={{ animationDelay: "380ms" }}
+                      className="animate-funnel-callout cursor-pointer"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Stage X: Cold / Dead (Dropped, Cold, Not Qualified) — ${coldCount} leads, ${coldPct}%`}
+                      onClick={() => handleStageClick("X")}
+                      onMouseEnter={() => setHoveredStageKey("X")}
+                      onMouseLeave={() => setHoveredStageKey(null)}
+                      onKeyDown={e => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault()
+                          handleStageClick("X")
+                        }
+                      }}
+                    >
+                      {/* Curved Leak-Out Flow Lines from Qualification (B), Intent (D), and Evaluation (E) */}
+                      <path
+                        d="M 772 162 C 804 176, 810 236, 824 274"
+                        fill="none"
+                        stroke="#be123c"
+                        strokeWidth={isColdSelected || isColdHovered ? 2.6 : 1.9}
+                        strokeDasharray="5 4"
+                        opacity={isColdSelected || isColdHovered ? 0.95 : 0.72}
+                        markerEnd="url(#coldExitArrow)"
+                      />
+                      <path
+                        d="M 680 288 C 736 288, 774 294, 818 302"
+                        fill="none"
+                        stroke="#be123c"
+                        strokeWidth={isColdSelected || isColdHovered ? 2.8 : 2.1}
+                        strokeDasharray="5 4"
+                        opacity={isColdSelected || isColdHovered ? 0.95 : 0.8}
+                        markerEnd="url(#coldExitArrow)"
+                      />
+                      <path
+                        d="M 644 354 C 712 354, 762 336, 822 322"
+                        fill="none"
+                        stroke="#be123c"
+                        strokeWidth={isColdSelected || isColdHovered ? 2.6 : 1.9}
+                        strokeDasharray="5 4"
+                        opacity={isColdSelected || isColdHovered ? 0.95 : 0.72}
+                        markerEnd="url(#coldExitArrow)"
+                      />
+
+                      {/* Exit Origin Dots on Cone Right Wall */}
+                      <circle cx="772" cy="162" r="4" fill="#be123c" stroke="#ffffff" strokeWidth="1.5" />
+                      <circle cx="680" cy="288" r="4" fill="#be123c" stroke="#ffffff" strokeWidth="1.5" />
+                      <circle cx="644" cy="354" r="4" fill="#be123c" stroke="#ffffff" strokeWidth="1.5" />
+
+                      {/* Micro Drop-Off Flow Label */}
+                      <text
+                        x="752"
+                        y="279"
+                        textAnchor="middle"
+                        fill="#be123c"
+                        fontSize="9.5"
+                        fontWeight="800"
+                        letterSpacing="0.06em"
+                      >
+                        FUNNEL EXIT
+                      </text>
+
+                      {/* Heading, Subtitle & Dynamic Count/% Pill Above 3D Cold/Dead Cone */}
+                      <text
+                        x="915"
+                        y="204"
+                        textAnchor="middle"
+                        fill="#0f2537"
+                        fontSize="16.5"
+                        fontWeight="800"
+                      >
+                        Cold / Dead
+                      </text>
+                      <text
+                        x="915"
+                        y="222"
+                        textAnchor="middle"
+                        fill="#64748b"
+                        fontSize="11"
+                        fontWeight="600"
+                      >
+                        Dropped · Cold · Not Qualified
+                      </text>
+
+                      <g transform="translate(848, 232)">
+                        <rect
+                          x="0"
+                          y="0"
+                          rx="11"
+                          ry="11"
+                          width="134"
+                          height="22"
+                          fill={isColdSelected ? "#be123c" : "#fff1f2"}
+                          stroke="#be123c"
+                          strokeWidth="1.6"
+                          filter="url(#badgeDropShadow)"
+                        />
+                        <text
+                          x="67"
+                          y="15"
+                          textAnchor="middle"
+                          fill={isColdSelected ? "#ffffff" : "#881337"}
+                          fontSize="11.5"
+                          fontWeight="800"
+                        >
+                          {loading && !funnel ? "..." : `${coldCount.toLocaleString("en-IN")} (${coldPct}%)`}
+                        </text>
+                      </g>
+
+                      {/* 3D Cold / Dead Side-Exit Mini-Cone Body + Spout */}
+                      <path
+                        d="M 826 278 Q 896 288 966 278 L 938 342 Q 896 350 854 342 Z"
+                        fill="url(#coneGrad-X)"
+                        stroke={isColdSelected ? "#be123c" : "rgba(255,255,255,0.7)"}
+                        strokeWidth={isColdSelected ? 3 : 1.4}
+                        style={{
+                          filter: isColdSelected || isColdHovered ? "brightness(1.12)" : "none",
+                          transition: "filter 180ms ease",
+                        }}
+                      />
+                      <path
+                        d="M 854 342 Q 896 350 938 342 L 904 378 L 882 362 Z"
+                        fill="url(#coneGrad-X)"
+                        stroke={isColdSelected ? "#be123c" : "rgba(255,255,255,0.6)"}
+                        strokeWidth={isColdSelected ? 2.5 : 1.2}
+                      />
+                      <ellipse
+                        cx="896"
+                        cy="278"
+                        rx="70"
+                        ry="8.5"
+                        fill="url(#coldTopRimGrad)"
+                        stroke="rgba(255,255,255,0.5)"
+                        strokeWidth="1.1"
+                      />
+
+                      {/* Count & % Printed Inside the 3D Cold / Dead Mini-Cone */}
+                      <text
+                        x="896"
+                        y="316"
+                        textAnchor="middle"
+                        fill="#ffffff"
+                        fontSize="13.5"
+                        fontWeight="800"
+                        style={{ textShadow: "0 1px 3px rgba(0,0,0,0.55)", pointerEvents: "none" }}
+                      >
+                        {loading && !funnel ? "..." : `${coldCount.toLocaleString("en-IN")} · ${coldPct}%`}
+                      </text>
+                      <text
+                        x="896"
+                        y="333"
+                        textAnchor="middle"
+                        fill="#fda4af"
+                        fontSize="9.5"
+                        fontWeight="700"
+                        style={{ pointerEvents: "none" }}
+                      >
+                        Click for Source Split
+                      </text>
+
+                      {/* Right Connector Line, Dot & Circular Badge (X) */}
+                      <line
+                        x1="946"
+                        y1="310"
+                        x2="1008"
+                        y2="310"
+                        stroke="#be123c"
+                        strokeWidth={isColdSelected || isColdHovered ? 3.4 : 2.5}
+                      />
+                      <circle
+                        cx="944"
+                        cy="310"
+                        r={isColdSelected ? 6.5 : 5}
+                        fill="#0f2537"
+                        stroke="#ffffff"
+                        strokeWidth="1.8"
+                      />
+                      <circle
+                        cx="1036"
+                        cy="310"
+                        r={isColdSelected || isColdHovered ? 28 : 26}
+                        fill="#be123c"
+                        stroke={isColdSelected ? "#0f172a" : "#ffffff"}
+                        strokeWidth={isColdSelected ? 3 : 2}
+                        filter="url(#badgeDropShadow)"
+                      />
+                      <text
+                        x="1036"
+                        y="319"
+                        textAnchor="middle"
+                        fill="#ffffff"
+                        fontSize="23"
+                        fontWeight="900"
+                        style={{ textShadow: "0 1px 2px rgba(0,0,0,0.25)" }}
+                      >
+                        X
+                      </text>
+
+                      {/* Breakdown Sub-Pills Below Spout: KServe NQ + Sales Cold */}
+                      <g transform="translate(790, 390)">
+                        <rect
+                          x="0"
+                          y="0"
+                          rx="8"
+                          ry="8"
+                          width="122"
+                          height="22"
+                          fill="#f8fafc"
+                          stroke="#cbd5e1"
+                          strokeWidth="1.2"
+                        />
+                        <text
+                          x="61"
+                          y="14.5"
+                          textAnchor="middle"
+                          fill="#334155"
+                          fontSize="10.5"
+                          fontWeight="800"
+                        >
+                          {loading && !funnel ? "KServe NQ: ..." : `KServe NQ: ${coldKserveNq.toLocaleString("en-IN")}`}
+                        </text>
+                      </g>
+                      <g transform="translate(920, 390)">
+                        <rect
+                          x="0"
+                          y="0"
+                          rx="8"
+                          ry="8"
+                          width="134"
+                          height="22"
+                          fill="#fff1f2"
+                          stroke="#fecdd3"
+                          strokeWidth="1.2"
+                        />
+                        <text
+                          x="67"
+                          y="14.5"
+                          textAnchor="middle"
+                          fill="#9f1239"
+                          fontSize="10.5"
+                          fontWeight="800"
+                        >
+                          {loading && !funnel ? "Sales Cold: ..." : `Sales Cold: ${coldSales.toLocaleString("en-IN")}`}
+                        </text>
+                      </g>
+                    </g>
 
                     {/* Left A -> F Circular Badges + Stage Titles + Count/% Callout Pills + Horizontal Pointer Lines & Dots */}
                     {CONE_BANDS.map((band, idx) => {
@@ -900,7 +1238,7 @@ export function LeadConversionFunnel({
                             x="54"
                             y={band.cy + 9}
                             textAnchor="middle"
-                            fill={band.key === "C" ? "#ffffff" : "#ffffff"}
+                            fill="#ffffff"
                             fontSize="25"
                             fontWeight="900"
                             style={{ textShadow: "0 1px 2px rgba(0,0,0,0.22)" }}
@@ -919,28 +1257,32 @@ export function LeadConversionFunnel({
                     const th = STAGE_THEMES[st.key]
                     const active = selectedStageKey === st.key
                     return (
-                      <button
-                        key={st.key}
-                        type="button"
-                        onClick={() => handleStageClick(st.key)}
-                        className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
-                          active
-                            ? "bg-slate-900 text-white border-slate-900 shadow-sm scale-[1.03]"
-                            : `${th.pillBg} ${th.pillText} ${th.pillBorder}`
-                        }`}
-                      >
-                        <span
-                          className="w-4 h-4 rounded-full text-[10px] font-black text-white flex items-center justify-center"
-                          style={{ backgroundColor: th.badgeBg }}
+                      <React.Fragment key={st.key}>
+                        {st.key === "X" && (
+                          <span className="hidden sm:inline-block h-4 w-px bg-slate-300 mx-1" aria-hidden="true" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleStageClick(st.key)}
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                            active
+                              ? "bg-slate-900 text-white border-slate-900 shadow-sm scale-[1.03]"
+                              : `${th.pillBg} ${th.pillText} ${th.pillBorder}`
+                          }`}
                         >
-                          {st.key}
-                        </span>
-                        <span>{st.title}:</span>
-                        <span className="tabular-nums font-extrabold">
-                          <SmoothCounter value={st.count} />
-                        </span>
-                        <span className="opacity-80">({st.pctOfTotal}%)</span>
-                      </button>
+                          <span
+                            className="w-4 h-4 rounded-full text-[10px] font-black text-white flex items-center justify-center"
+                            style={{ backgroundColor: th.badgeBg }}
+                          >
+                            {st.key}
+                          </span>
+                          <span>{st.title}:</span>
+                          <span className="tabular-nums font-extrabold">
+                            <SmoothCounter value={st.count} />
+                          </span>
+                          <span className="opacity-80">({st.pctOfTotal}%)</span>
+                        </button>
+                      </React.Fragment>
                     )
                   })}
                 </div>
@@ -958,13 +1300,18 @@ export function LeadConversionFunnel({
                   <div
                     className="p-4 text-white flex items-start justify-between gap-3"
                     style={{
-                      background: `linear-gradient(135deg, ${STAGE_THEMES[selectedStage.key].gradMain}, ${STAGE_THEMES[selectedStage.key].gradShadow})`,
+                      background:
+                        selectedStage.key === "X"
+                          ? "linear-gradient(135deg, #be123c 0%, #334155 65%, #0f172a 100%)"
+                          : `linear-gradient(135deg, ${STAGE_THEMES[selectedStage.key].gradMain}, ${STAGE_THEMES[selectedStage.key].gradShadow})`,
                     }}
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-2 py-0.5 rounded-md bg-white/20 backdrop-blur-xs text-[11px] font-black uppercase tracking-wider">
-                          Stage {selectedStage.key} · Source-Wise Sub-Funnel
+                          {selectedStage.key === "X"
+                            ? "Stage X · Drop-Off Source Sub-Funnel"
+                            : `Stage ${selectedStage.key} · Source-Wise Sub-Funnel`}
                         </span>
                         <span className="px-2 py-0.5 rounded-md bg-black/20 text-[11px] font-bold">
                           {selectedStage.pctOfTotal}% of Total Leads
@@ -986,26 +1333,39 @@ export function LeadConversionFunnel({
                   </div>
 
                   {/* Sub-Funnel Summary Strip + View All Button */}
-                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs text-slate-700">
-                      <Layers className="h-3.5 w-3.5 text-indigo-600" />
-                      <span>
-                        Total in Stage {selectedStage.key}:{" "}
-                        <strong className="text-slate-900 font-extrabold">
-                          {selectedStage.count.toLocaleString("en-IN")} Leads
-                        </strong>{" "}
-                        across <strong>{selectedStage.sources.length}</strong> sources
-                      </span>
+                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs text-slate-700">
+                        <Layers className="h-3.5 w-3.5 text-indigo-600" />
+                        <span>
+                          Total in {selectedStage.key === "X" ? "Cold / Dead" : `Stage ${selectedStage.key}`}:{" "}
+                          <strong className="text-slate-900 font-extrabold">
+                            {selectedStage.count.toLocaleString("en-IN")} Leads
+                          </strong>{" "}
+                          across <strong>{selectedStage.sources.length}</strong> sources
+                        </span>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={selectedStage.count === 0}
+                        onClick={() => openLeadsPopup(selectedStage.key, "ALL")}
+                        className="h-7 px-2.5 text-xs font-bold border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5 mr-1" /> View All {selectedStage.count.toLocaleString("en-IN")} Leads
+                      </Button>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={selectedStage.count === 0}
-                      onClick={() => openLeadsPopup(selectedStage.key, "ALL")}
-                      className="h-7 px-2.5 text-xs font-bold border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 cursor-pointer"
-                    >
-                      <Eye className="h-3.5 w-3.5 mr-1" /> View All {selectedStage.count.toLocaleString("en-IN")} Leads
-                    </Button>
+
+                    {selectedStage.key === "X" && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200/80 text-[11px]">
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 font-bold">
+                          KServe Non-Qualified: <strong className="text-slate-900">{coldKserveNq.toLocaleString("en-IN")}</strong>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-800 font-bold">
+                          Sales Cold / Dead: <strong className="text-rose-950">{coldSales.toLocaleString("en-IN")}</strong>
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Tapered Source-Wise Sub-Funnel Bars */}

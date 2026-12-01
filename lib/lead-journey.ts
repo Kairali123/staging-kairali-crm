@@ -268,7 +268,7 @@ export function deriveLeadStatus(params: {
     return 'Converted'
   }
   if (
-    /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|dead|closed lost|fake/.test(fs) ||
+    /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(fs) ||
     /\b(non|not)\s*-?\s*qualified\b|disqualif|junk|invalid|spam|cold/.test(ks)
   ) {
     return 'Cold'
@@ -1364,7 +1364,7 @@ async function fetchPeriodCounts(
       if (isConverted) {
         convertedLeads++
       } else if (
-        /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|dead|closed lost|fake/.test(
+        /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(
           latestDisp
         ) ||
         (item.isKserveQueue &&
@@ -1507,7 +1507,7 @@ export async function fetchTodayLeadJourneys(pool: any) {
   return results
 }
 
-export type FunnelStageKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F'
+export type FunnelStageKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'X'
 
 export interface FunnelSourceItem {
   source: string
@@ -1531,6 +1531,11 @@ export interface FunnelStageSummary {
 export interface LeadFunnelSummary {
   totalLeads: number
   conversionRatePct: number
+  coldRatePct: number
+  coldBreakdown: {
+    kserveNotQualified: number
+    salesColdDead: number
+  }
   stages: FunnelStageSummary[]
 }
 
@@ -1593,6 +1598,12 @@ export const FUNNEL_STAGE_META: Array<{
     crmSubtitle: 'Converted / Won',
     description: 'Closed-won leads with confirmed conversion, booking, or order value',
   },
+  {
+    key: 'X',
+    title: 'Cold / Dead',
+    crmSubtitle: 'Dropped · Cold · Not Qualified',
+    description: 'Leads exiting the funnel as Cold, Dead, Not Interested, Invalid/Junk, or KServe Non-Qualified before Purchase',
+  },
 ]
 
 function roundPct1(numerator: number, denominator: number): number {
@@ -1641,10 +1652,16 @@ async function loadClassifiedFunnelDataset(
        mb.lead_id,
        MAX(mb.Timestamp) AS sort_ts,
        COALESCE(NULLIF(TRIM(MAX(mb.Verified_Source)), ''), NULLIF(TRIM(MAX(mb.Data_Source)), ''), 'Direct / Other') AS src,
-       MAX(CASE WHEN COALESCE(TRIM(sbn.Assign_To_MR_Main), '') != '' THEN 1 ELSE 0 END) AS has_assign,
-       MAX(CASE WHEN LOWER(COALESCE(sbn.Assign_To_MR_Main, '')) REGEXP 'data[[:space:]]*backup.*delete|deleted' THEN 1 ELSE 0 END) AS is_deleted,
-       MAX(CASE WHEN LOWER(TRIM(COALESCE(sbn.Assign_To_MR_Main, ''))) = 'kserve' THEN 1 ELSE 0 END) AS is_kserve_only,
-       MAX(CASE WHEN COALESCE(TRIM(sbn.Enquiry_Status_Last), '') != '' THEN 1 ELSE 0 END) AS has_sbn_status,
+       SUBSTRING_INDEX(
+         GROUP_CONCAT(NULLIF(TRIM(sbn.Assign_To_MR_Main), '') ORDER BY sbn.sl_no DESC SEPARATOR '|||'),
+         '|||',
+         1
+       ) AS assigned_to,
+       SUBSTRING_INDEX(
+         GROUP_CONCAT(NULLIF(TRIM(sbn.Enquiry_Status_Last), '') ORDER BY sbn.sl_no DESC SEPARATOR '|||'),
+         '|||',
+         1
+       ) AS sbn_status,
        MAX(CASE WHEN LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'first[[:space:]]*contact|sales[[:space:]]*pitch|call[[:space:]]*back|callback' THEN 1 ELSE 0 END) AS has_sbn_intent,
        MAX(CASE WHEN LOWER(COALESCE(sbn.Enquiry_Status_Last, '')) REGEXP 'meeting|followup|follow-up|negoti|doctor[[:space:]]*consult' THEN 1 ELSE 0 END) AS has_sbn_eval,
        MAX(CASE
@@ -1663,16 +1680,21 @@ async function loadClassifiedFunnelDataset(
   const allIds = rows.map(r => String(r.lead_id).trim()).filter(Boolean)
   const leadIdSet = new Set<string>(allIds)
   const kserveIds = rows
-    .filter(r => Number(r.is_kserve_only) === 1 && Number(r.is_deleted) === 0)
+    .filter(r => {
+      const asg = safeStr(r.assigned_to).trim()
+      return asg.toLowerCase() === 'kserve'
+    })
     .map(r => String(r.lead_id).trim())
     .filter(Boolean)
 
   const fmsIntentSet = new Set<string>()
   const fmsEvalSet = new Set<string>()
   const fmsConvSet = new Set<string>()
+  const fmsLatestDispMap = new Map<string, { disp: string; slNo: number }>()
   const faIntentSet = new Set<string>()
   const faEvalSet = new Set<string>()
-  const kserveNonQualSet = new Set<string>()
+  const faLatestDispMap = new Map<string, { disp: string; slNo: number }>()
+  const kserveQualMap = new Map<string, string>()
 
   if (allIds.length > 0) {
     const chunks: string[][] = []
@@ -1693,18 +1715,15 @@ async function loadClassifiedFunnelDataset(
           pool
             .query(
               `SELECT
+                 sl_no,
                  lead_id,
-                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'first[[:space:]]*contact|sales[[:space:]]*pitch|call[[:space:]]*back|callback' THEN 1 ELSE 0 END) AS has_intent,
-                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'meeting|followup|follow-up|negoti|doctor[[:space:]]*consult' THEN 1 ELSE 0 END) AS has_eval,
-                 MAX(CASE
-                   WHEN COALESCE(Conversion_Amount, 0) > 0
-                     OR LOWER(COALESCE(Full_Disposition, '')) REGEXP 'convert|order|book|won|paid'
-                     OR LOWER(COALESCE(Lead_Conversion, '')) REGEXP 'convert|yes|won|order'
-                     OR LOWER(COALESCE(Order_Sales_Saved_Staus, '')) REGEXP 'convert|order|saved|won'
-                   THEN 1 ELSE 0 END) AS is_conv
+                 Full_Disposition,
+                 Conversion_Amount,
+                 Lead_Conversion,
+                 Order_Sales_Saved_Staus
                 FROM lead_fms
                WHERE lead_id IN (?)
-               GROUP BY lead_id`,
+               ORDER BY sl_no DESC`,
               [chunk]
             )
             .catch(() => [[]])
@@ -1714,6 +1733,7 @@ async function loadClassifiedFunnelDataset(
       pool
         .query(
           `SELECT
+             sl_no,
              lead_id,
              Full_Disposition,
              Conversion_Amount,
@@ -1721,7 +1741,8 @@ async function loadClassifiedFunnelDataset(
              Order_Sales_Saved_Staus
             FROM lead_fms
            WHERE from_sheet IN ('Main', 'FollowUp')
-             AND created_at >= ?`,
+             AND created_at >= ?
+           ORDER BY sl_no DESC`,
           [startBound]
         )
         .catch(() => [[]]),
@@ -1730,12 +1751,12 @@ async function loadClassifiedFunnelDataset(
           pool
             .query(
               `SELECT
+                 sl_no,
                  lead_id,
-                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'first[[:space:]]*contact|sales[[:space:]]*pitch|call[[:space:]]*back|callback' THEN 1 ELSE 0 END) AS has_intent,
-                 MAX(CASE WHEN LOWER(COALESCE(Full_Disposition, '')) REGEXP 'meeting|followup|follow-up|negoti|doctor[[:space:]]*consult' THEN 1 ELSE 0 END) AS has_eval
+                 Full_Disposition
                 FROM followup_activity
                WHERE lead_id IN (?)
-               GROUP BY lead_id`,
+               ORDER BY sl_no DESC`,
               [chunk]
             )
             .catch(() => [[]])
@@ -1746,34 +1767,29 @@ async function loadClassifiedFunnelDataset(
           pool
             .query(
               `SELECT
+                 id,
+                 lead_id,
                  initial_id,
-                 MAX(CASE WHEN LOWER(COALESCE(calculated_qualification_status, '')) REGEXP 'non-?qualified|not qualified|disqualif|rejected' THEN 1 ELSE 0 END) AS is_nq
+                 calculated_qualification_status
                 FROM ai_voice_leads_received
-               WHERE initial_id IN (?)
-               GROUP BY initial_id`,
-              [chunk]
+               WHERE initial_id IN (?) OR lead_id IN (?)
+               ORDER BY id DESC`,
+              [chunk, chunk]
             )
             .catch(() => [[]])
         )
       ),
     ])
 
-    for (const res of fmsChunkResults) {
-      for (const r of (res as any)[0] || []) {
-        const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
-        if (!baseId) continue
-        if (Number(r.has_intent) === 1) fmsIntentSet.add(baseId)
-        if (Number(r.has_eval) === 1) fmsEvalSet.add(baseId)
-        if (Number(r.is_conv) === 1) fmsConvSet.add(baseId)
-      }
-    }
-
-    for (const r of (salesSheetFollowupRes as any)[0] || []) {
+    const ingestFmsRow = (r: any) => {
       const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
-      if (!baseId || !leadIdSet.has(baseId)) continue
-      const disp = safeStr(r.Full_Disposition).toLowerCase()
+      if (!baseId || !leadIdSet.has(baseId)) return
+      const slNo = Number(r.sl_no || 0)
+      const rawDisp = safeStr(r.Full_Disposition).trim()
+      const disp = rawDisp.toLowerCase()
       const lc = safeStr(r.Lead_Conversion).toLowerCase()
       const oss = safeStr(r.Order_Sales_Saved_Staus).toLowerCase()
+
       if (/first\s*contact|sales\s*pitch|call\s*back|callback/.test(disp)) {
         fmsIntentSet.add(baseId)
       }
@@ -1788,28 +1804,66 @@ async function loadClassifiedFunnelDataset(
       ) {
         fmsConvSet.add(baseId)
       }
+
+      const prev = fmsLatestDispMap.get(baseId)
+      if (!prev) {
+        fmsLatestDispMap.set(baseId, { disp: rawDisp, slNo })
+      } else if (slNo > prev.slNo && rawDisp) {
+        prev.disp = rawDisp
+        prev.slNo = slNo
+      } else if (!prev.disp && rawDisp) {
+        prev.disp = rawDisp
+      }
+    }
+
+    for (const res of fmsChunkResults) {
+      for (const r of (res as any)[0] || []) {
+        ingestFmsRow(r)
+      }
+    }
+    for (const r of (salesSheetFollowupRes as any)[0] || []) {
+      ingestFmsRow(r)
     }
 
     for (const res of faChunkResults) {
       for (const r of (res as any)[0] || []) {
         const baseId = stripSalesFollowupSuffix(String(r.lead_id || '').trim())
-        if (!baseId) continue
-        if (Number(r.has_intent) === 1) faIntentSet.add(baseId)
-        if (Number(r.has_eval) === 1) faEvalSet.add(baseId)
+        if (!baseId || !leadIdSet.has(baseId)) continue
+        const slNo = Number(r.sl_no || 0)
+        const rawDisp = safeStr(r.Full_Disposition).trim()
+        const disp = rawDisp.toLowerCase()
+        if (/first\s*contact|sales\s*pitch|call\s*back|callback/.test(disp)) {
+          faIntentSet.add(baseId)
+        }
+        if (/meeting|followup|follow-up|negoti|doctor\s*consult/.test(disp)) {
+          faEvalSet.add(baseId)
+        }
+        const prev = faLatestDispMap.get(baseId)
+        if (!prev) {
+          faLatestDispMap.set(baseId, { disp: rawDisp, slNo })
+        } else if (slNo > prev.slNo && rawDisp) {
+          prev.disp = rawDisp
+          prev.slNo = slNo
+        } else if (!prev.disp && rawDisp) {
+          prev.disp = rawDisp
+        }
       }
     }
 
     for (const res of avrChunkResults) {
       for (const r of (res as any)[0] || []) {
-        const initId = String(r.initial_id || '').trim()
-        if (initId && Number(r.is_nq) === 1) kserveNonQualSet.add(initId)
+        const key = leadIdSet.has(String(r.initial_id || '').trim())
+          ? String(r.initial_id || '').trim()
+          : String(r.lead_id || '').trim()
+        if (!key || !leadIdSet.has(key) || kserveQualMap.has(key)) continue
+        kserveQualMap.set(key, safeStr(r.calculated_qualification_status).trim().toLowerCase())
       }
     }
   }
 
   const classified: ClassifiedFunnelLead[] = []
   const sourceTotals = new Map<string, number>()
-  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0 }
+  const stageCounts: Record<FunnelStageKey, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, X: 0 }
   const stageSourceCounts: Record<FunnelStageKey, Map<string, number>> = {
     A: new Map(),
     B: new Map(),
@@ -1817,7 +1871,10 @@ async function loadClassifiedFunnelDataset(
     D: new Map(),
     E: new Map(),
     F: new Map(),
+    X: new Map(),
   }
+  let kserveNotQualifiedCount = 0
+  let salesColdDeadCount = 0
 
   for (const r of rows) {
     const leadId = String(r.lead_id || '').trim()
@@ -1825,15 +1882,31 @@ async function loadClassifiedFunnelDataset(
     const source = safeStr(r.src).trim() || 'Direct / Other'
     const sortDt = r.sort_ts ? new Date(r.sort_ts).getTime() || 0 : 0
 
-    const hasAssign = Number(r.has_assign) === 1
-    const isDeleted = Number(r.is_deleted) === 1
-    const isKserveOnly = Number(r.is_kserve_only) === 1
-    const isKserveNq = isKserveOnly && kserveNonQualSet.has(leadId)
+    const assignedTo = safeStr(r.assigned_to).trim()
+    const hasAssign = Boolean(assignedTo)
+    const isDeleted = hasAssign && /data\s*backup.*delete|deleted/i.test(assignedTo)
+    const isKserveOnly = hasAssign && assignedTo.toLowerCase() === 'kserve'
+    const sbnStatus = safeStr(r.sbn_status).trim()
+
+    const kserveQual = kserveQualMap.get(leadId) || ''
+    const isKserveNq =
+      isKserveOnly &&
+      /\b(non|not)\s*-?\s*qualified\b|disqualif|rejected|junk|invalid|spam|cold/.test(kserveQual)
+
+    const fmsLatest = fmsLatestDispMap.get(leadId)
+    const faLatest = faLatestDispMap.get(leadId)
+    const hasHumanFollowup = Boolean(fmsLatest || faLatest || sbnStatus)
+    const kserveCompleted = isKserveOnly && Boolean(kserveQual && kserveQual !== 'pending')
+    const latestDisp = (fmsLatest?.disp || faLatest?.disp || sbnStatus || '').toLowerCase()
+
     const hasIntent =
       Number(r.has_sbn_intent) === 1 || fmsIntentSet.has(leadId) || faIntentSet.has(leadId)
     const hasEval =
       Number(r.has_sbn_eval) === 1 || fmsEvalSet.has(leadId) || faEvalSet.has(leadId)
-    const isConv = Number(r.is_sbn_conv) === 1 || fmsConvSet.has(leadId)
+    const isConv =
+      Number(r.is_sbn_conv) === 1 ||
+      fmsConvSet.has(leadId) ||
+      /convert|order|book|paid|won|enrolled|admission/.test(latestDisp)
 
     // Strict nested funnel hierarchy (A >= B >= C >= D >= E >= F):
     // Stage D (Intent) = First Contact - Sales Pitch (plus leads progressing to Evaluation / Purchase)
@@ -1846,6 +1919,23 @@ async function loadClassifiedFunnelDataset(
     const inB = inC || (!isDeleted && !isKserveNq && hasAssign)
     const inA = true
 
+    // Stage X (Cold / Dead): Funnel Leak-Out / Drop-off (matches Header KPI Cold count 100%)
+    const isDispColdDead =
+      /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(
+        latestDisp
+      )
+    const inX =
+      hasAssign &&
+      !isDeleted &&
+      !inF &&
+      (hasHumanFollowup || kserveCompleted) &&
+      (isDispColdDead || isKserveNq)
+
+    if (inX) {
+      if (isKserveNq && !hasHumanFollowup) kserveNotQualifiedCount += 1
+      else salesColdDeadCount += 1
+    }
+
     const flags: Record<FunnelStageKey, boolean> = {
       A: inA,
       B: inB,
@@ -1853,12 +1943,13 @@ async function loadClassifiedFunnelDataset(
       D: inD,
       E: inE,
       F: inF,
+      X: inX,
     }
 
     classified.push({ leadId, source, sortDt, stages: flags })
     sourceTotals.set(source, (sourceTotals.get(source) || 0) + 1)
 
-    for (const k of ['A', 'B', 'C', 'D', 'E', 'F'] as FunnelStageKey[]) {
+    for (const k of ['A', 'B', 'C', 'D', 'E', 'F', 'X'] as FunnelStageKey[]) {
       if (flags[k]) {
         stageCounts[k] += 1
         const sm = stageSourceCounts[k]
@@ -1872,8 +1963,13 @@ async function loadClassifiedFunnelDataset(
   const totalLeads = stageCounts.A
   const stages: FunnelStageSummary[] = FUNNEL_STAGE_META.map((meta, idx) => {
     const count = stageCounts[meta.key]
-    const prevKey = idx > 0 ? FUNNEL_STAGE_META[idx - 1].key : meta.key
-    const prevCount = idx > 0 ? stageCounts[prevKey] : totalLeads
+    const prevKey =
+      meta.key === 'X'
+        ? 'A'
+        : idx > 0
+        ? FUNNEL_STAGE_META[idx - 1].key
+        : meta.key
+    const prevCount = meta.key === 'X' ? totalLeads : idx > 0 ? stageCounts[prevKey] : totalLeads
     const sm = stageSourceCounts[meta.key]
     const sources: FunnelSourceItem[] = Array.from(sm.entries())
       .map(([source, sCount]) => {
@@ -1903,6 +1999,11 @@ async function loadClassifiedFunnelDataset(
   const summary: LeadFunnelSummary = {
     totalLeads,
     conversionRatePct: roundPct1(stageCounts.F, totalLeads),
+    coldRatePct: roundPct1(stageCounts.X, totalLeads),
+    coldBreakdown: {
+      kserveNotQualified: kserveNotQualifiedCount,
+      salesColdDead: salesColdDeadCount,
+    },
     stages,
   }
 
@@ -1934,7 +2035,7 @@ export async function fetchFunnelStageLeads(
   const page = Math.max(1, Number(options.page) || 1)
   const limit = Math.min(100, Math.max(10, Number(options.limit) || 25))
   const offset = (page - 1) * limit
-  const stageKey = (['A', 'B', 'C', 'D', 'E', 'F'].includes(options.stage) ? options.stage : 'A') as FunnelStageKey
+  const stageKey = (['A', 'B', 'C', 'D', 'E', 'F', 'X'].includes(options.stage) ? options.stage : 'A') as FunnelStageKey
   const sourceFilter = (options.source || '').trim()
   const filterBySource = Boolean(sourceFilter && sourceFilter.toUpperCase() !== 'ALL')
 

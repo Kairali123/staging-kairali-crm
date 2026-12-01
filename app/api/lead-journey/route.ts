@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    if (funnelStage && ['A', 'B', 'C', 'D', 'E', 'F'].includes(funnelStage)) {
+    if (funnelStage && ['A', 'B', 'C', 'D', 'E', 'F', 'X'].includes(funnelStage)) {
       const drill = await fetchFunnelStageLeads(pool, {
         preset: preset || 'today',
         startDate,
