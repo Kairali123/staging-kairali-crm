@@ -1528,13 +1528,27 @@ export interface FunnelStageSummary {
   sources: FunnelSourceItem[]
 }
 
+export interface ColdExitStageBreakdown {
+  fromB: number
+  fromBPct: number
+  fromC: number
+  fromCPct: number
+  fromD: number
+  fromDPct: number
+  fromE: number
+  fromEPct: number
+}
+
 export interface LeadFunnelSummary {
   totalLeads: number
   conversionRatePct: number
   coldRatePct: number
   coldBreakdown: {
     kserveNotQualified: number
+    kserveNotQualifiedPct: number
     salesColdDead: number
+    salesColdDeadPct: number
+    stageExits: ColdExitStageBreakdown
   }
   stages: FunnelStageSummary[]
 }
@@ -1875,6 +1889,10 @@ async function loadClassifiedFunnelDataset(
   }
   let kserveNotQualifiedCount = 0
   let salesColdDeadCount = 0
+  let exitFromB = 0
+  let exitFromC = 0
+  let exitFromD = 0
+  let exitFromE = 0
 
   for (const r of rows) {
     const leadId = String(r.lead_id || '').trim()
@@ -1934,6 +1952,11 @@ async function loadClassifiedFunnelDataset(
     if (inX) {
       if (isKserveNq && !hasHumanFollowup) kserveNotQualifiedCount += 1
       else salesColdDeadCount += 1
+
+      if (inE) exitFromE += 1
+      else if (inD) exitFromD += 1
+      else if (inC) exitFromC += 1
+      else exitFromB += 1
     }
 
     const flags: Record<FunnelStageKey, boolean> = {
@@ -1996,13 +2019,26 @@ async function loadClassifiedFunnelDataset(
     }
   })
 
+  const totalColdCount = stageCounts.X
   const summary: LeadFunnelSummary = {
     totalLeads,
     conversionRatePct: roundPct1(stageCounts.F, totalLeads),
-    coldRatePct: roundPct1(stageCounts.X, totalLeads),
+    coldRatePct: roundPct1(totalColdCount, totalLeads),
     coldBreakdown: {
       kserveNotQualified: kserveNotQualifiedCount,
+      kserveNotQualifiedPct: roundPct1(kserveNotQualifiedCount, totalColdCount),
       salesColdDead: salesColdDeadCount,
+      salesColdDeadPct: roundPct1(salesColdDeadCount, totalColdCount),
+      stageExits: {
+        fromB: exitFromB,
+        fromBPct: roundPct1(exitFromB, totalColdCount),
+        fromC: exitFromC,
+        fromCPct: roundPct1(exitFromC, totalColdCount),
+        fromD: exitFromD,
+        fromDPct: roundPct1(exitFromD, totalColdCount),
+        fromE: exitFromE,
+        fromEPct: roundPct1(exitFromE, totalColdCount),
+      },
     },
     stages,
   }
