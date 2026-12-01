@@ -862,7 +862,7 @@ export function LeadConversionFunnel({
               {/* ================================================================= */}
               {/* LEFT / CENTER: EXACT 3D CONE FUNNEL (A -> F) + COLD/DEAD BRANCH   */}
               {/* ================================================================= */}
-              <div className={`${selectedStage ? "xl:col-span-7" : "max-w-5xl mx-auto w-full"} transition-all duration-300`}>
+              <div className={`${selectedStage ? "xl:col-span-7" : "max-w-6xl mx-auto w-full"} transition-all duration-300`}>
                 <div className="text-center mb-1">
                   <h3 className="text-lg sm:text-xl font-extrabold text-[#0f2537] tracking-tight leading-snug">
                     Business Lead Conversion &amp; Sales Funnel Infographic
@@ -871,8 +871,9 @@ export function LeadConversionFunnel({
 
                 <div className="relative w-full overflow-x-auto">
                   <svg
-                    viewBox="0 0 1140 500"
-                    className="w-full h-auto min-w-[700px] max-h-[455px] select-none drop-shadow-xs"
+                    viewBox="0 0 1200 500"
+                    preserveAspectRatio="xMidYMid meet"
+                    className="w-full h-auto min-w-[660px] max-h-[460px] select-none drop-shadow-xs"
                     role="img"
                     aria-label="3D Lead Conversion and Sales Funnel with Stage-Wise Cold and Dead Exit Shares"
                   >
@@ -930,9 +931,9 @@ export function LeadConversionFunnel({
                       </filter>
                     </defs>
 
-                    {/* Subtle Right-Side Angled 3D Shadow Silhouette */}
+                    {/* Subtle Right-Side Angled 3D Shadow Silhouette (tucked cleanly beside cone) */}
                     <path
-                      d="M 804 132 L 842 132 C 798 214, 752 292, 714 358 L 704 456 L 634 414 C 650 366, 668 324, 714 258 Z"
+                      d="M 800 132 L 818 132 C 780 208, 738 286, 698 358 L 688 452 L 634 414 C 650 366, 668 324, 714 258 Z"
                       fill="url(#coneSideShadow)"
                     />
 
@@ -1034,18 +1035,31 @@ export function LeadConversionFunnel({
                         }
                       }}
                     >
-                      {/* Micro Header Label Above Exit Corridor */}
-                      <text
-                        x="828"
-                        y="144"
-                        textAnchor="middle"
-                        fill="#be123c"
-                        fontSize="9.5"
-                        fontWeight="800"
-                        letterSpacing="0.06em"
-                      >
-                        STAGE EXIT % OF TOTAL
-                      </text>
+                      {/* Responsive Contained Header Pill Clear to the Right of Funnel Cone */}
+                      <g transform="translate(822, 123)">
+                        <rect
+                          x="0"
+                          y="0"
+                          rx="10"
+                          ry="10"
+                          width="152"
+                          height="20"
+                          fill="#fff1f2"
+                          stroke="#fecdd3"
+                          strokeWidth="1.2"
+                        />
+                        <text
+                          x="76"
+                          y="13.5"
+                          textAnchor="middle"
+                          fill="#be123c"
+                          fontSize="9.2"
+                          fontWeight="800"
+                          letterSpacing="0.04em"
+                        >
+                          STAGE EXIT % OF TOTAL
+                        </text>
+                      </g>
 
                       {/* 4 Stage Leak-Out Arrows (B, C, D, E) + Share % Pill Right Under Each Arrow */}
                       {[
@@ -1054,9 +1068,9 @@ export function LeadConversionFunnel({
                           dotColor: "#f5821f",
                           ox: 776,
                           oy: 156,
-                          path: "M 776 156 L 870 156 Q 892 156 902 264",
-                          pillX: 780,
-                          pillY: 161,
+                          path: "M 776 156 L 924 156 Q 946 156 956 264",
+                          pillX: 796,
+                          pillY: 162,
                           count: exitB,
                           pct: exitBPct,
                         },
@@ -1065,9 +1079,9 @@ export function LeadConversionFunnel({
                           dotColor: "#eab308",
                           ox: 726,
                           oy: 222,
-                          path: "M 726 222 L 858 222 Q 878 222 894 282",
-                          pillX: 734,
-                          pillY: 227,
+                          path: "M 726 222 L 910 222 Q 932 222 948 282",
+                          pillX: 750,
+                          pillY: 228,
                           count: exitC,
                           pct: exitCPct,
                         },
@@ -1076,9 +1090,9 @@ export function LeadConversionFunnel({
                           dotColor: "#2ea44f",
                           ox: 678,
                           oy: 288,
-                          path: "M 678 288 L 848 288 Q 870 288 886 298",
-                          pillX: 694,
-                          pillY: 293,
+                          path: "M 678 288 L 900 288 Q 922 288 940 298",
+                          pillX: 710,
+                          pillY: 294,
                           count: exitD,
                           pct: exitDPct,
                         },
@@ -1087,9 +1101,9 @@ export function LeadConversionFunnel({
                           dotColor: "#0284c7",
                           ox: 643,
                           oy: 356,
-                          path: "M 643 356 L 848 356 Q 872 356 896 326",
-                          pillX: 680,
-                          pillY: 361,
+                          path: "M 643 356 L 900 356 Q 926 356 950 326",
+                          pillX: 692,
+                          pillY: 362,
                           count: exitE,
                           pct: exitEPct,
                         },
@@ -1124,7 +1138,7 @@ export function LeadConversionFunnel({
                                 y="0"
                                 rx="6"
                                 ry="6"
-                                width="114"
+                                width="120"
                                 height="18"
                                 fill={hasFlow ? "#fff1f2" : "#f8fafc"}
                                 stroke={hasFlow ? "#fda4af" : "#cbd5e1"}
@@ -1132,7 +1146,7 @@ export function LeadConversionFunnel({
                               />
                               <circle cx="9" cy="9" r="3.5" fill={ex.dotColor} />
                               <text
-                                x="61"
+                                x="64"
                                 y="12.5"
                                 textAnchor="middle"
                                 fill={hasFlow ? "#881337" : "#64748b"}
@@ -1150,7 +1164,7 @@ export function LeadConversionFunnel({
 
                       {/* Heading, Subtitle & Dynamic Count/% Pill Above 3D Cold/Dead Cone */}
                       <text
-                        x="978"
+                        x="1032"
                         y="194"
                         textAnchor="middle"
                         fill="#0f2537"
@@ -1160,7 +1174,7 @@ export function LeadConversionFunnel({
                         Cold / Dead
                       </text>
                       <text
-                        x="978"
+                        x="1032"
                         y="212"
                         textAnchor="middle"
                         fill="#64748b"
@@ -1170,7 +1184,7 @@ export function LeadConversionFunnel({
                         Dropped · Cold · Not Qualified
                       </text>
 
-                      <g transform="translate(910, 222)">
+                      <g transform="translate(964, 222)">
                         <rect
                           x="0"
                           y="0"
@@ -1197,7 +1211,7 @@ export function LeadConversionFunnel({
 
                       {/* 3D Cold / Dead Side-Exit Mini-Cone Body + Spout */}
                       <path
-                        d="M 890 268 Q 956 278 1022 268 L 996 332 Q 956 340 916 332 Z"
+                        d="M 944 268 Q 1010 278 1076 268 L 1050 332 Q 1010 340 970 332 Z"
                         fill="url(#coneGrad-X)"
                         stroke={isColdSelected ? "#be123c" : "rgba(255,255,255,0.7)"}
                         strokeWidth={isColdSelected ? 3 : 1.4}
@@ -1207,13 +1221,13 @@ export function LeadConversionFunnel({
                         }}
                       />
                       <path
-                        d="M 916 332 Q 956 340 996 332 L 964 368 L 942 352 Z"
+                        d="M 970 332 Q 1010 340 1050 332 L 1018 368 L 996 352 Z"
                         fill="url(#coneGrad-X)"
                         stroke={isColdSelected ? "#be123c" : "rgba(255,255,255,0.6)"}
                         strokeWidth={isColdSelected ? 2.5 : 1.2}
                       />
                       <ellipse
-                        cx="956"
+                        cx="1010"
                         cy="268"
                         rx="66"
                         ry="8.5"
@@ -1224,7 +1238,7 @@ export function LeadConversionFunnel({
 
                       {/* Count & % Printed Inside the 3D Cold / Dead Mini-Cone */}
                       <text
-                        x="956"
+                        x="1010"
                         y="306"
                         textAnchor="middle"
                         fill="#ffffff"
@@ -1235,7 +1249,7 @@ export function LeadConversionFunnel({
                         {loading && !funnel ? "..." : `${coldCount.toLocaleString("en-IN")} · ${coldPct}%`}
                       </text>
                       <text
-                        x="956"
+                        x="1010"
                         y="323"
                         textAnchor="middle"
                         fill="#fda4af"
@@ -1248,15 +1262,15 @@ export function LeadConversionFunnel({
 
                       {/* Right Connector Line, Dot & Circular Badge (X) */}
                       <line
-                        x1="1006"
+                        x1="1060"
                         y1="300"
-                        x2="1064"
+                        x2="1118"
                         y2="300"
                         stroke="#be123c"
                         strokeWidth={isColdSelected || isColdHovered ? 3.4 : 2.5}
                       />
                       <circle
-                        cx="1004"
+                        cx="1058"
                         cy="300"
                         r={isColdSelected ? 6.5 : 5}
                         fill="#0f2537"
@@ -1264,7 +1278,7 @@ export function LeadConversionFunnel({
                         strokeWidth="1.8"
                       />
                       <circle
-                        cx="1092"
+                        cx="1146"
                         cy="300"
                         r={isColdSelected || isColdHovered ? 28 : 26}
                         fill="#be123c"
@@ -1273,7 +1287,7 @@ export function LeadConversionFunnel({
                         filter="url(#badgeDropShadow)"
                       />
                       <text
-                        x="1092"
+                        x="1146"
                         y="309"
                         textAnchor="middle"
                         fill="#ffffff"
@@ -1285,20 +1299,20 @@ export function LeadConversionFunnel({
                       </text>
 
                       {/* Breakdown Sub-Pills Below Spout: KServe NQ + % & Sales Cold + % */}
-                      <g transform="translate(804, 392)">
+                      <g transform="translate(846, 392)">
                         <rect
                           x="0"
                           y="0"
                           rx="8"
                           ry="8"
-                          width="158"
+                          width="164"
                           height="24"
                           fill="#f8fafc"
                           stroke="#cbd5e1"
                           strokeWidth="1.3"
                         />
                         <text
-                          x="79"
+                          x="82"
                           y="15.5"
                           textAnchor="middle"
                           fill="#1e293b"
@@ -1310,20 +1324,20 @@ export function LeadConversionFunnel({
                             : `KServe NQ: ${coldKserveNq.toLocaleString("en-IN")} (${coldKserveNqPct}%)`}
                         </text>
                       </g>
-                      <g transform="translate(970, 392)">
+                      <g transform="translate(1018, 392)">
                         <rect
                           x="0"
                           y="0"
                           rx="8"
                           ry="8"
-                          width="160"
+                          width="166"
                           height="24"
                           fill="#fff1f2"
                           stroke="#fecdd3"
                           strokeWidth="1.3"
                         />
                         <text
-                          x="80"
+                          x="83"
                           y="15.5"
                           textAnchor="middle"
                           fill="#9f1239"
