@@ -3,6 +3,7 @@ import { secureEqual } from '@/lib/trigger-monitor/security'
 import { readMonitor,monitorTransaction } from '@/lib/trigger-monitor/store'
 import { scanAccount, syncProcesses, mapProject } from '@/lib/trigger-monitor/google'
 import { runAlerts } from '@/lib/trigger-monitor/alerts'
+import { syncIssues } from '@/lib/trigger-monitor/issues'
 export const runtime='nodejs'
 export const maxDuration=300
 export async function GET(req:NextRequest){
@@ -20,6 +21,8 @@ export async function GET(req:NextRequest){
   const dayAgo=new Date(Date.now()-86400000).toISOString()
   for(const p of state.projects.filter(p=>connected.some(a=>a.email===p.email)&&(!p.mappedAt||p.mappedAt<dayAgo)).slice(0,10)){if(Date.now()-started>240000)break;try{await mapProject(p.email,p.scriptId);mapped++}catch{failed++}}
   await monitorTransaction(s=>{s.heartbeat=new Date().toISOString()})
+  // Open issues for new problems, reopen fixes that did not hold.
+  await monitorTransaction(s=>{syncIssues(s)})
   // Instant emails: new failures, stopped triggers, broken or expiring Google connections.
   const alerts=await runAlerts().catch(e=>{console.warn('[trigger-alerts]',e);return {sent:0}})
   return NextResponse.json({scanned:accounts.length,synced,mapped,failed,alertsSent:alerts.sent},{headers:{'Cache-Control':'no-store'}})

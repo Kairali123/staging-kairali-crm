@@ -19,6 +19,10 @@ Each account owner adds their email and clicks **Connect Google**. The CRM then 
 - **Slow**: one of the last 3 runs timed out or used 80%+ of the run limit (6 min Gmail, 30 min Workspace).
 - **Snooze** (1 h–7 days) keeps a known problem below active ones and out of alerts. **Fix notes** keep up to 30 notes per trigger.
 
+### Issues and bulk linking (adapted from the main CRM, stored in the same state row)
+- `lib/trigger-monitor/issues.ts`: one issue per trigger. The cron opens a New issue when a trigger turns Failed or Stopped running (suggested priority), and reopens "Fix Applied / Monitoring" to In Progress when it fails again. People move issues New → Acknowledged → In Progress → Fix Applied / Monitoring → Resolved / Ignored; every change is kept in the issue history (max 50) with the signed-in name. Never closed automatically. Ignored triggers send no alerts.
+- `lib/trigger-monitor/csv-import.ts`: CSV `account, script, project_name` (flexible headers; Script ID or URL). Preview shows per-row results; import links new scripts and asks Google for title/sheet/functions for ~40 s, the cron maps the rest (10 per run).
+
 The connector below (v1) still accepts telemetry so scripts that already have it keep working; it is no longer needed.
 
 ## Setup (v1 connector — legacy)

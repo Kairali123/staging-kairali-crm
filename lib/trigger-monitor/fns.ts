@@ -4,6 +4,7 @@
 // when that script ID is known (Drive scan for standalone scripts, manual registration for bound ones).
 // We keep per-function aggregates, never every run: one busy account produces ~11k runs a day.
 import type { MonitorState } from './model'
+import type { Issue } from './issues'
 
 export type GoogleProcess = { projectName?: string; functionName?: string; processType?: string; processStatus?: string; startTime?: string; duration?: string }
 export type FnRun = { at: string; ok: boolean; status: string; durationMs?: number }
@@ -21,6 +22,8 @@ export type FnStat = {
   notes?: { at: string; by: string; text: string }[]
   /** Which failure streak / missed gap was last alerted, so each is emailed once. */
   alertedFor?: string
+  /** Current or last issue for this trigger (see issues.ts). */
+  issue?: Issue
 }
 
 const OK = new Set(['COMPLETED'])

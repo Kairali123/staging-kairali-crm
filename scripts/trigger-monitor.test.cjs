@@ -117,3 +117,29 @@ test('Sheet › Project › Function: same sheet shares a block, unlinked projec
  assert.equal(g[1].status,'Missed');assert.equal(g.filter(x=>x.name==='Untitled project').length,2,'different accounts stay separate');
  assert.equal(g.find(x=>x.name==='Other').status,'Snoozed');assert.ok(g.findIndex(x=>x.name==='Other')<g.findIndex(x=>x.name==='Untitled project'&&x.status==='Healthy'),'snoozed problem above healthy');
 });
+const issues=load('lib/trigger-monitor/issues.ts'),csv=load('lib/trigger-monitor/csv-import.ts');
+test('issues: open once with suggested priority, reopen after a failed fix, resolved then a new problem opens a new issue, ignored stays quiet',()=>{
+ const {s}=setup();const f5=[0,1,2,3,4].map(i=>proc('P','bad','FAILED',now-(i+1)*60000));fns.ingestProcesses(s,email,[...f5,proc('P','flaky','FAILED',now-60000),...[2,3,4,5,6,7,8,9].map(i=>proc('P','flaky','COMPLETED',now-i*60000))],now);
+ assert.equal(JSON.stringify(issues.syncIssues(s,now)),JSON.stringify({opened:2,reopened:0}));assert.equal(JSON.stringify(issues.syncIssues(s,now)),JSON.stringify({opened:0,reopened:0}),'idempotent');
+ const bad=s.fns.find(f=>f.functionName==='bad'),flaky=s.fns.find(f=>f.functionName==='flaky');assert.equal(bad.issue.priority,'High');assert.equal(flaky.issue.priority,'Low');
+ issues.changeIssue(bad,{status:'Fix Applied / Monitoring',note:'Fixed range'},'Asha',now+1000);assert.equal(bad.issue.history[0].by,'Asha');assert.match(bad.issue.history[0].action,/New → Fix Applied/);
+ fns.ingestProcesses(s,email,[proc('P','bad','FAILED',now+2000)],now+3000);assert.equal(issues.syncIssues(s,now+3000).reopened,1);assert.equal(bad.issue.status,'In Progress');
+ issues.changeIssue(bad,{status:'Resolved'},'Asha',now+4000);assert.ok(bad.issue.resolvedAt);issues.syncIssues(s,now+5000);assert.equal(bad.issue.status,'New','still failing -> new issue');
+ issues.changeIssue(flaky,{status:'Ignored'},'Asha',now);issues.syncIssues(s,now+6000);assert.equal(flaky.issue.status,'Ignored');
+ assert.throws(()=>issues.changeIssue(flaky,{},'Asha'),/Nothing to change/);
+});
+test('CSV: flexible headers, URL or ID, unknown account / bad script / duplicate / already linked are reported per row',()=>{
+ const text='Owner Email,Script URL,Project\n'+email+',https://script.google.com/home/projects/abcdefghij123/edit,Leads\n'+email+',abcdefghij123,dup\nnobody@x.com,abcdefghij999,\n'+email+',not a script,\n'+email+','+scriptId+',Stock\n';
+ const rows=csv.previewScriptCsv(text,[email],new Set([m.projectKey(email,scriptId)]));
+ assert.equal(JSON.stringify(rows.map(r=>r.status)),JSON.stringify(['new','error','error','error','exists']));assert.equal(rows[0].scriptId,'abcdefghij123');
+ assert.match(rows[1].errors[0],/duplicate/);assert.match(rows[2].errors[0],/not added/);assert.match(rows[3].errors[0],/not a Script ID/);
+ assert.throws(()=>csv.previewScriptCsv('script\nx',[email],new Set()),/account/);
+ assert.equal(JSON.stringify(csv.parseCsv('a,"b,""c"""\r\n1,2')),JSON.stringify([['a','b,"c"'],['1','2']]));
+});
+test('API: CSV import links new scripts; issue changes are recorded with the signed-in name',async()=>{
+ const {s}=setup();apiState=s;const admin={role:'super_admin',name:'Asha'};
+ const res=await api.POST(req({action:'csvImport',csv:'account,script\n'+email+',newscript_123\n'+email+','+scriptId},admin));const body=await res.json();
+ assert.equal(res.status,200);assert.equal(body.added,1);assert.equal(body.skipped,1);assert.ok(s.projects.some(p=>p.scriptId==='newscript_123'));
+ fns.ingestProcesses(s,email,[proc('P','bad','FAILED',Date.now()-60000)],Date.now());issues.syncIssues(s);
+ assert.equal((await api.POST(req({action:'issue',key:fns.fnKey(email,'P','bad'),status:'In Progress',note:'Looking'},admin))).status,200);assert.equal(s.fns[0].issue.status,'In Progress');assert.equal(s.fns[0].issue.history[0].by,'Asha');
+});

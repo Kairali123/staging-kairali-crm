@@ -17,7 +17,7 @@ export function planAlerts(s: MonitorState, origin: string, now = Date.now(), to
   // 1. Trigger problems, grouped per recipient (assigned developer, else the default alert list).
   const due: { row: FnRow; mark: string }[] = []
   for (const row of fnDashboard(s, now).rows) {
-    if (row.snoozed) continue
+    if (row.snoozed || row.issue?.status === 'Ignored') continue
     const mark = row.status === 'Failed' ? 'F:' + row.recent[row.consecutiveFailures - 1]?.at : row.status === 'Missed' ? 'M:' + row.lastRunAt : null
     if (mark && row.alertedFor !== mark) due.push({ row, mark })
   }
