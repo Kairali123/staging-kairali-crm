@@ -203,6 +203,7 @@ export default function KtahvOperationsReportView({
   const [asOfKey, setAsOfKey] = useState<string>(() => getTodayIstKey());
   const [activeTab, setActiveTab] = useState<ReportTab>("dashboard");
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const [pmsPopupBookingId, setPmsPopupBookingId] = useState<string | null>(null);
   const [showCollectionsModal, setShowCollectionsModal] = useState(false);
 
   // Room Board filters
@@ -316,7 +317,11 @@ export default function KtahvOperationsReportView({
   const filteredRoomGroups = useMemo(() => {
     const q = roomSearch.trim().toLowerCase();
     const filtered = report.roomBoard.filter((tile) => {
-      if (roomStatusFilter !== "all" && tile.status !== roomStatusFilter) return false;
+      if (roomStatusFilter === "vacant") {
+        if (tile.status !== "vacant" && tile.status !== "arrival_due") return false;
+      } else if (roomStatusFilter !== "all" && tile.status !== roomStatusFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         tile.roomNumber.toLowerCase().includes(q) ||
@@ -1123,10 +1128,22 @@ export default function KtahvOperationsReportView({
                   <div className="flex flex-wrap items-center gap-2">
                     {[
                       { id: "all", label: `All (${report.roomBoard.length})` },
-                      { id: "occupied", label: `Occupied (${report.roomStatusCounts.occupied})` },
-                      { id: "vacant", label: `Vacant (${report.roomStatusCounts.vacant})` },
-                      { id: "departure_due", label: `Departure Due (${report.roomStatusCounts.departureDue})` },
-                      { id: "overdue", label: `Overdue (${report.overdueCheckoutsCount})` },
+                      {
+                        id: "occupied",
+                        label: `Occupied (${report.roomBoard.filter((t) => t.status === "occupied").length})`,
+                      },
+                      {
+                        id: "vacant",
+                        label: `Vacant (${report.roomBoard.filter((t) => t.status === "vacant" || t.status === "arrival_due").length})`,
+                      },
+                      {
+                        id: "departure_due",
+                        label: `Departure Due (${report.roomBoard.filter((t) => t.status === "departure_due").length})`,
+                      },
+                      {
+                        id: "overdue",
+                        label: `Overdue (${report.roomBoard.filter((t) => t.status === "overdue").length})`,
+                      },
                     ].map((f) => (
                       <button
                         key={f.id}
@@ -1153,7 +1170,15 @@ export default function KtahvOperationsReportView({
                   </div>
                 </div>
 
-                {filteredRoomGroups.map(([category, tiles]) => (
+                {filteredRoomGroups.length === 0 ? (
+                  <div className="rounded-2xl bg-white border border-slate-200/80 p-10 text-center">
+                    <p className="text-sm font-semibold text-slate-800">No rooms match this filter</p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Try switching the status filter or clearing the search box.
+                    </p>
+                  </div>
+                ) : (
+                  filteredRoomGroups.map(([category, tiles]) => (
                   <div
                     key={category}
                     className="rounded-2xl bg-white border border-slate-200/80 p-4 space-y-3"
@@ -1224,7 +1249,7 @@ export default function KtahvOperationsReportView({
                       })}
                     </div>
                   </div>
-                ))}
+                )))}
               </div>
             )}
 
@@ -1930,12 +1955,222 @@ export default function KtahvOperationsReportView({
         </div>
       )}
 
-      {/* ── Existing Booking Detail Popup (for 1-click drill-down) ──────── */}
-      {selectedBookingId && (
+      {/* ── Instant Live Booking & Room Inspector Modal (MySQL-backed) ─── */}
+      {selectedBookingId && (() => {
+        const summary =
+          report.departuresList.find((s) => s.bookingId === selectedBookingId) ||
+          report.inHouseList.find((s) => s.bookingId === selectedBookingId) ||
+          report.arrivalsToday.find((s) => s.bookingId === selectedBookingId) ||
+          report.roomBoard.find((t) => t.currentBooking?.bookingId === selectedBookingId)?.currentBooking ||
+          report.roomBoard.find((t) => t.arrivingBooking?.bookingId === selectedBookingId)?.arrivingBooking ||
+          report.tariffAuditRows.find((s) => s.bookingId === selectedBookingId) ||
+          null;
+        const rawBooking =
+          summary?.booking ||
+          bookings.find((b) => b.bookingId === selectedBookingId || b.id === selectedBookingId) ||
+          null;
+
+        const guestName = summary?.guestName || rawBooking?.guestName || "Guest";
+        const roomLabel = summary?.primaryRoom || rawBooking?.roomNumber || "Unassigned";
+        const roomCat = summary?.roomCategory || rawBooking?.roomCategory || rawBooking?.roomType || "-";
+        const checkIn = summary ? formatDisplayDate(summary.checkInKey) : (rawBooking?.checkIn || "-");
+        const checkOut = summary ? formatDisplayDate(summary.checkOutKey) : (rawBooking?.checkOut || "-");
+        const totalInr = summary ? summary.totalAmountInr : Number(rawBooking?.amount || 0);
+        const receivedInr = summary ? summary.receivedInr : Number(rawBooking?.amountRecieved || 0);
+        const pendingInr = summary ? summary.pendingInr : Math.max(0, totalInr - receivedInr);
+        const piLink = rawBooking?.piLink;
+        const mobile = rawBooking?.mobile || "-";
+        const email = rawBooking?.email || "-";
+
+        return (
+          <div
+            className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+            onClick={() => setSelectedBookingId(null)}
+          >
+            <div
+              className="w-full max-w-2xl max-h-[88vh] rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div
+                className={`px-5 py-4 border-b flex flex-wrap items-center justify-between gap-3 ${
+                  summary?.isOverdueCheckout
+                    ? "bg-rose-50 border-rose-200"
+                    : "bg-indigo-50/70 border-indigo-100"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-xs font-extrabold text-indigo-700">
+                      {selectedBookingId}
+                    </span>
+                    <span className="rounded-md bg-slate-900 text-white px-2 py-0.5 text-xs font-bold">
+                      Room {roomLabel}
+                    </span>
+                    {summary?.isOverdueCheckout && (
+                      <span className="rounded-full bg-rose-600 text-white px-2.5 py-0.5 text-[11px] font-bold">
+                        Overdue ({summary.overdueDays}d)
+                      </span>
+                    )}
+                    {summary && !summary.isOverdueCheckout && summary.isCheckedIn && (
+                      <span className="rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-[11px] font-bold">
+                        Checked In
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-base font-extrabold text-slate-900 mt-1.5 truncate">
+                    {guestName}
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    {roomCat} · {summary?.pax ?? 1} pax · {summary?.country || rawBooking?.country || "India"}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setSelectedBookingId(null)}
+                  className="bg-white"
+                >
+                  Close
+                </Button>
+              </div>
+
+              {/* Body */}
+              <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Check-In</p>
+                    <p className="font-bold text-slate-900 mt-0.5">{checkIn}</p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Check-Out</p>
+                    <p className={`font-bold mt-0.5 ${summary?.isOverdueCheckout ? "text-rose-600" : "text-slate-900"}`}>
+                      {checkOut}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Nights</p>
+                    <p className="font-bold text-slate-900 mt-0.5">{summary?.nights ?? "-"}</p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Booking Agent</p>
+                    <p className="font-bold text-slate-900 mt-0.5 truncate">
+                      {summary?.agent || rawBooking?.bookingTakenBy || "-"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Financial Summary */}
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="rounded-xl border border-slate-200 p-3">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Invoice Total</p>
+                    <p className="text-sm font-extrabold text-slate-900 mt-0.5">
+                      {formatInrFull(totalInr)}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+                    <p className="text-[10px] font-bold uppercase text-emerald-700">Collected</p>
+                    <p className="text-sm font-extrabold text-emerald-700 mt-0.5">
+                      {formatInrFull(receivedInr)}
+                    </p>
+                  </div>
+                  <div
+                    className={`rounded-xl border p-3 ${
+                      pendingInr > 100
+                        ? "border-rose-200 bg-rose-50/50"
+                        : "border-emerald-200 bg-emerald-50/40"
+                    }`}
+                  >
+                    <p className="text-[10px] font-bold uppercase text-slate-600">Pending Balance</p>
+                    <p
+                      className={`text-sm font-extrabold mt-0.5 ${
+                        pendingInr > 100 ? "text-rose-600" : "text-emerald-700"
+                      }`}
+                    >
+                      {pendingInr > 100 ? formatInrFull(pendingInr) : "Settled"}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Guest & Programme Details */}
+                <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+                  <div className="px-3.5 py-2.5 flex justify-between gap-4">
+                    <span className="text-slate-500">Contact</span>
+                    <span className="font-semibold text-slate-900 text-right">
+                      {mobile} {email !== "-" ? `· ${email}` : ""}
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 flex justify-between gap-4">
+                    <span className="text-slate-500">Programme / Package</span>
+                    <span className="font-semibold text-slate-900 text-right">
+                      {summary?.programmeName || rawBooking?.programmeName || "-"}
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 flex justify-between gap-4">
+                    <span className="text-slate-500">Accounts / Front Office Status</span>
+                    <span className="font-semibold text-slate-900 text-right">
+                      Accounts: {rawBooking?.accountsVerifyStatus || "Pending"} · FO:{" "}
+                      {rawBooking?.frontOfficeStatus || "Pending"}
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-2.5 flex justify-between gap-4">
+                    <span className="text-slate-500">Source</span>
+                    <span className="font-semibold text-slate-900 text-right">
+                      {summary?.source || rawBooking?.bSource || rawBooking?.source || "-"}
+                    </span>
+                  </div>
+                  {summary && summary.specialRequests.length > 0 && (
+                    <div className="px-3.5 py-2.5 flex justify-between gap-4 bg-amber-50/50">
+                      <span className="text-amber-800 font-semibold">Special Requests</span>
+                      <span className="font-semibold text-amber-950 text-right">
+                        {summary.specialRequests.join(" · ")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Footer Actions */}
+              <div className="px-5 py-3 border-t border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {piLink && (
+                    <a
+                      href={piLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 text-xs font-semibold transition-colors"
+                    >
+                      View PI
+                    </a>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const id = selectedBookingId;
+                      setSelectedBookingId(null);
+                      setPmsPopupBookingId(id);
+                    }}
+                    className="h-8 text-xs font-semibold bg-white"
+                  >
+                    Open Full PMS Sheet
+                  </Button>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => setSelectedBookingId(null)} className="h-8 text-xs bg-white">
+                  Close
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ── Optional Legacy PMS Detail Popup ───────────────────────────── */}
+      {pmsPopupBookingId && (
         <BookingDetailPopup
           isOpen={true}
-          onClose={() => setSelectedBookingId(null)}
-          bookingId={selectedBookingId}
+          onClose={() => setPmsPopupBookingId(null)}
+          bookingId={pmsPopupBookingId}
         />
       )}
     </div>

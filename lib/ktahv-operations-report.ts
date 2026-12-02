@@ -399,10 +399,16 @@ function extractRoomNumbers(rawRoom: string | undefined, knownRoomsUpper: Map<st
       resolved.push(knownRoomsUpper.get(upper)!);
       continue;
     }
-    // Try stripping "-SHORTFORM" suffix (e.g. "101-DLX" -> "101")
-    const base = upper.split("-")[0]?.trim();
+    // Try stripping "-SHORTFORM" or "(...)" suffix (e.g. "101-DLX", "101 (Deluxe)")
+    const base = upper.split(/[-(\s]+/)[0]?.trim();
     if (base && knownRoomsUpper.has(base)) {
       resolved.push(knownRoomsUpper.get(base)!);
+      continue;
+    }
+    // Try extracting leading/embedded room number (e.g. "Room 101" / "Villa 12")
+    const numMatch = upper.match(/\b([A-Z]?\d+[A-Z]?)\b/);
+    if (numMatch && knownRoomsUpper.has(numMatch[1])) {
+      resolved.push(knownRoomsUpper.get(numMatch[1])!);
       continue;
     }
     resolved.push(token);
@@ -831,6 +837,26 @@ export function buildOperationsReport(
       arrivingBooking: arr,
     };
   });
+
+  // Ensure any overdue checkout whose room is unassigned or not in ktahv_room
+  // still appears as a clickable red box on the Room Board
+  const representedOverdueIds = new Set(
+    roomBoard
+      .filter((t) => t.status === "overdue" && t.currentBooking)
+      .map((t) => t.currentBooking!.bookingId)
+  );
+  for (const ov of overdueCheckouts) {
+    if (representedOverdueIds.has(ov.bookingId)) continue;
+    boardOverdue += 1;
+    roomBoard.push({
+      roomNumber: ov.primaryRoom !== "Unassigned" ? ov.primaryRoom : `Unassigned (${ov.bookingId.replace(/^KTAHV-PMS-/i, "#")})`,
+      roomCategory: ov.roomCategory || "Unassigned / Other",
+      bedCategory: ov.roomType || "",
+      maxCapacityAdult: ov.pax || 2,
+      status: "overdue",
+      currentBooking: ov,
+    });
+  }
 
   // 9. Guest Mix (In-House by Guest Type & Nationality)
   const typeCountMap = new Map<string, number>();
