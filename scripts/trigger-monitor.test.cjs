@@ -85,3 +85,21 @@ test('slow flag near the run limit; snoozed problems sort below active ones',()=
 test('alerts: one email per failure streak, to assignee else defaults; snoozed never alerts',()=>{const {s}=setup();s.alertEmails=['team@example.com'];fns.ingestProcesses(s,email,[proc('Stock tracker','a','FAILED',now-120000),proc('Stock tracker','b','FAILED',now-120000),proc('Stock tracker','c','FAILED',now-120000)],now);s.fns.find(f=>f.functionName==='b').assignee='dev@example.com';s.fns.find(f=>f.functionName==='c').snoozedUntil=new Date(now+3600000).toISOString();let plan=alerts.planAlerts(s,'https://crm.example.com',now,0);assert.equal(JSON.stringify(plan.map(e=>e.to[0]).sort()),JSON.stringify(['dev@example.com','team@example.com']));assert.ok(!JSON.stringify(plan).includes('>c<'));plan.forEach(e=>alerts.applyMarks(s,e.marks));assert.equal(alerts.planAlerts(s,'https://crm.example.com',now,0).length,0);fns.ingestProcesses(s,email,[proc('Stock tracker','a','FAILED',now-60000)],now);assert.equal(alerts.planAlerts(s,'https://crm.example.com',now,0).length,0,'same streak');fns.ingestProcesses(s,email,[proc('Stock tracker','a','COMPLETED',now-30000)],now);fns.ingestProcesses(s,email,[proc('Stock tracker','a','FAILED',now-10000)],now);assert.equal(alerts.planAlerts(s,'https://crm.example.com',now,0).length,1,'new streak')});
 test('alerts: broken connection emailed once and cleared on recovery; expiry warned a day ahead',()=>{const {s}=setup();s.accounts[0].refreshToken='x';s.accounts[0].syncError='Permission missing or expired.';s.accounts[0].connectedAt=new Date(now-6.5*86400000).toISOString();let plan=alerts.planAlerts(s,'https://crm.example.com',now,7);assert.equal(plan.length,2);assert.ok(plan.every(e=>e.to.includes(email)));plan.forEach(e=>alerts.applyMarks(s,e.marks));assert.equal(alerts.planAlerts(s,'https://crm.example.com',now,7).length,0);s.accounts[0].syncError=undefined;plan=alerts.planAlerts(s,'https://crm.example.com',now,7);assert.equal(plan.length,1);assert.equal(plan[0].to.length,0);alerts.applyMarks(s,plan[0].marks);assert.equal(s.accounts[0].alertedSyncError,undefined)});
 test('API: notes and snooze are saved on the trigger',async()=>{const {s}=setup();apiState=s;fns.ingestProcesses(s,email,[proc('Stock tracker','a','FAILED',Date.now()-60000)],Date.now());const key=fns.fnKey(email,'Stock tracker','a');const admin={role:'super_admin',name:'Asha'};assert.equal((await api.POST(req({action:'note',key,text:'Fixed quota'},admin))).status,200);assert.equal(s.fns[0].notes[0].by,'Asha');assert.equal((await api.POST(req({action:'snooze',key,hours:4,reason:'deploying'},admin))).status,200);assert.ok(Date.parse(s.fns[0].snoozedUntil)>Date.now());assert.equal((await api.POST(req({action:'snooze',key,hours:0},admin))).status,200);assert.equal(s.fns[0].snoozedUntil,undefined)});
+test('likely cause: picks the right rule from real run patterns',()=>{
+ const rows=()=>fns.fnDashboard(s2,now).rows,s2=setup().s,find=fn=>rows().find(r=>r.functionName===fn).diagnosis.cause;
+ const at=(i)=>now-i*30*60000,run=(fn,status,dur,i)=>({...proc('P',fn,status,at(i)),duration:dur===undefined?undefined:dur+'s'});
+ fns.ingestProcesses(s2,email,[0,1,2,3].map(i=>run('getDataFromAI','FAILED',2,i)),now);
+ fns.ingestProcesses(s2,email,[run('saveConversionToDrive','TIMED_OUT',1800,0),run('saveConversionToDrive','COMPLETED',900,1)],now);
+ fns.ingestProcesses(s2,email,[run('sendCallAnalysisToSql','FAILED',undefined,0),run('sendCallAnalysisToSql','COMPLETED',9,1)],now);
+ fns.ingestProcesses(s2,email,[0,1,2,3].map(i=>run('forNewCheckInPriceCalculation','FAILED',[14,170,12,30][i],i)),now);
+ fns.ingestProcesses(s2,email,[run('flaky','FAILED',40,0),run('flaky','COMPLETED',35,1),run('flaky','COMPLETED',38,2)],now);
+ fns.ingestProcesses(s2,email,[0,1,2,3,4].map(i=>({...proc('P','overlap',i?'COMPLETED':'FAILED',now-i*5*60000),duration:'420s'})),now);
+ fns.ingestProcesses(s2,email,[run('fine','COMPLETED',3,0)],now);
+ assert.match(find('getDataFromAI'),/within seconds/);
+ assert.match(find('saveConversionToDrive'),/time limit/);
+ assert.match(find('sendCallAnalysisToSql'),/without a duration/);
+ assert.match(find('forNewCheckInPriceCalculation'),/every time partway/);
+ assert.match(find('flaky'),/only sometimes/);
+ assert.match(find('overlap'),/overlap/);
+ assert.equal(rows().find(r=>r.functionName==='fine').diagnosis,null);
+});
