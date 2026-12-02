@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LEADS_CACHE_CLEARED_EVENT } from "@/lib/leads-cache-control";
 import type { CallsReport, CallsRow, CallsDateGroup } from "@/lib/calls-report";
 
 // Types live in lib/calls-report (shared with the API route); re-exported so existing imports keep working.
@@ -9,67 +10,63 @@ export type { CallsEmployeeRow, CallsDateGroup, CallsRow, CallsReport } from "@/
 interface UseCallsDataReturn {
   callsData: CallsRow[];
   dateGroups: CallsDateGroup[];
-  /** True only while there is nothing to show yet. Background refreshes do not set it. */
+  /** True only while there is nothing to show yet. Re-loads do not set it. */
   loading: boolean;
-  /** True while a request is in flight, including background refreshes of data already on screen. */
+  /** True while a request is in flight, including re-loads of data already on screen. */
   refreshing: boolean;
   error: string | null;
-  /** ISO time the server last pulled the data from its source. */
+  /** ISO time the data was read from SQL. */
   fetchedAt: string | null;
   refetch: () => void;
 }
 
-type Snapshot = { report: CallsReport; fetchedAt: string };
+type Loaded = { report: CallsReport; fetchedAt: string };
 
-// Survives client-side navigation: coming back to the page renders immediately from here.
-let snapshot: Snapshot | null = null;
-let inflight: Promise<Snapshot> | null = null;
+// No cache: nothing is kept between visits. Every page open (and every refetch) reads SQL again.
+const AUTO_REFRESH_MS = 30 * 60 * 1000;
 
 // Stable references so memoised filters do not re-run while there is no data.
 const EMPTY_ROWS: CallsRow[] = [];
 const EMPTY_GROUPS: CallsDateGroup[] = [];
 
-async function requestReport(force: boolean): Promise<Snapshot> {
-  if (!force && inflight) return inflight;
-  const run = (async () => {
-    const res = await fetch(force ? "/api/calls-report?refresh=1" : "/api/calls-report", { credentials: "same-origin" });
-    const json = await res.json().catch(() => null);
-    if (!res.ok || !json?.success) throw new Error(json?.error || `Request failed (${res.status})`);
-    return { report: json.data as CallsReport, fetchedAt: json.fetchedAt as string };
-  })();
-  inflight = run;
-  try {
-    return await run;
-  } finally {
-    if (inflight === run) inflight = null;
-  }
+async function requestReport(): Promise<Loaded> {
+  const res = await fetch("/api/calls-report", { credentials: "same-origin", cache: "no-store" });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json?.success) throw new Error(json?.error || `Request failed (${res.status})`);
+  return { report: json.data as CallsReport, fetchedAt: json.fetchedAt as string };
 }
 
 export default function useCallsData(): UseCallsDataReturn {
-  const [data, setData] = useState<Snapshot | null>(snapshot);
+  const [data, setData] = useState<Loaded | null>(null);
   const [refreshing, setRefreshing] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
+  const reqId = useRef(0);
 
-  const load = useCallback(async (force: boolean) => {
+  const load = useCallback(async () => {
+    const id = ++reqId.current;
     setRefreshing(true);
     setError(null);
     try {
-      const next = await requestReport(force);
-      snapshot = next;
-      if (alive.current) setData(prev => (prev && prev.fetchedAt === next.fetchedAt ? prev : next));
+      const next = await requestReport();
+      if (alive.current && id === reqId.current) setData(next);
     } catch (err) {
       console.error("Calls API error:", err);
-      if (alive.current) setError(err instanceof Error ? err.message : "Failed to fetch calls data");
+      if (alive.current && id === reqId.current) setError(err instanceof Error ? err.message : "Failed to fetch calls data");
     } finally {
-      if (alive.current) setRefreshing(false);
+      if (alive.current && id === reqId.current) setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
     alive.current = true;
-    load(false);
-    return () => { alive.current = false; };
+    load();
+    // Keep the open page current: re-read SQL every 30 min.
+    const timer = setInterval(load, AUTO_REFRESH_MS);
+    // The header's "Clear Cache" button: re-read SQL.
+    const onCacheCleared = () => { load(); };
+    window.addEventListener(LEADS_CACHE_CLEARED_EVENT, onCacheCleared);
+    return () => { alive.current = false; clearInterval(timer); window.removeEventListener(LEADS_CACHE_CLEARED_EVENT, onCacheCleared); };
   }, [load]);
 
   return {
@@ -79,6 +76,6 @@ export default function useCallsData(): UseCallsDataReturn {
     refreshing,
     error,
     fetchedAt: data?.fetchedAt ?? null,
-    refetch: () => { load(true); },
+    refetch: () => { load(); },
   };
 }
