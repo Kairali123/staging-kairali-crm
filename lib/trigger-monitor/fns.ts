@@ -128,7 +128,7 @@ export function fnDashboard(s: MonitorState, now = Date.now()) {
       ...f, status, snoozed, slow, intervalMs: interval, limitMs: limit, ok24, fail24,
       diagnosis: diagnose({ status, recent: f.recent, consecutiveFailures, ok24, fail24, intervalMs: interval, limitMs: limit, slow }), successRate: ok24 + fail24 ? (ok24 / (ok24 + fail24)) * 100 : null, consecutiveFailures,
       lastFailureAt: f.recent.find(r => !r.ok)?.at, lastSuccessAt: f.recent.find(r => r.ok)?.at,
-      scriptId: project?.scriptId, sheetName: project?.sheetName, sheetOwner: project?.sheetOwner,
+      scriptId: project?.scriptId, sheetId: project?.sheetId, sheetName: project?.sheetName, sheetOwner: project?.sheetOwner,
       sheetUrl: project?.sheetId ? `https://docs.google.com/spreadsheets/d/${project.sheetId}/edit${authuser}` : null,
       scriptUrl: project ? `https://script.google.com/home/projects/${project.scriptId}/edit${authuser}` : null,
       logsUrl: project ? `https://script.google.com/home/projects/${project.scriptId}/executions${authuser}` : `https://script.google.com/home/executions${authuser}`,
