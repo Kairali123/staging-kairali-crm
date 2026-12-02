@@ -23,6 +23,7 @@ function card(r: FnRow, origin: string) {
   const facts = failed
     ? fact('Last failure', ist(r.lastFailureAt)) + fact('Last success', ist(r.lastSuccessAt)) + fact('Last 24h', `${r.ok24} passed / ${r.fail24} failed`)
     : fact('Last run', ist(r.lastRunAt)) + fact('Usually every', r.intervalMs ? `${Math.round(r.intervalMs / 60000)} min` : '—') + fact('Last 24h', `${r.ok24} passed / ${r.fail24} failed`)
+  const error = r.lastError ? `<tr><td style="padding:10px 12px;background:#fef2f2;border-radius:6px;${FONT}"><div style="font-size:12px;font-weight:700;color:#991b1b;">❌ Error from Google</div><div style="font-family:Consolas,Menlo,monospace;font-size:12px;color:#7f1d1d;margin-top:2px;line-height:1.5;white-space:pre-wrap;word-break:break-word;">${esc(r.lastError.message)}</div></td></tr><tr><td style="height:8px;line-height:8px;font-size:0;">&nbsp;</td></tr>` : ''
   const cause = r.diagnosis ? `<tr><td style="padding:10px 12px;background:#eef2ff;border-radius:6px;${FONT}"><div style="font-size:12px;font-weight:700;color:#3730a3;">💡 Likely cause</div><div style="font-size:12.5px;color:#1e293b;margin-top:2px;line-height:1.5;">${esc(r.diagnosis.cause)}</div><div style="font-size:12.5px;color:#1e293b;margin-top:6px;line-height:1.5;"><strong>Try first:</strong> ${esc(r.diagnosis.steps[0])}</div></td></tr><tr><td style="height:8px;line-height:8px;font-size:0;">&nbsp;</td></tr>` : ''
   return `<tr><td style="padding:0 0 12px 0;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-left:4px solid ${edge};border-radius:8px;background:#ffffff;">
@@ -32,7 +33,7 @@ function card(r: FnRow, origin: string) {
       <div style="margin-top:6px;font-size:12px;color:#475569;word-break:break-word;">Sheet: <strong>${esc(r.sheetName || 'Not linked')}</strong> · Account: ${esc(r.email)} · Developer: ${esc(r.assignee || 'Unassigned')}</div>
     </td></tr>
     <tr><td style="padding:4px 16px 8px 16px;"><table role="presentation" cellpadding="0" cellspacing="0"><tr>${facts}</tr></table></td></tr>
-    <tr><td style="padding:0 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${cause}</table></td></tr>
+    <tr><td style="padding:0 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${error}${cause}</table></td></tr>
     <tr><td style="padding:0 16px 14px 16px;">${button(r.logsUrl, 'Execution logs (exact error)', true)}${button(r.scriptUrl, 'Open script')}${button(r.sheetUrl, 'Open sheet')}${button(`${origin}/settings/automation/trigger-management?trigger=${encodeURIComponent(r.key)}`, 'View in CRM')}</td></tr>
   </table>
 </td></tr>`

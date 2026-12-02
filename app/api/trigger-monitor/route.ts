@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { administrator, sameOrigin, privateHeaders, hash, googleConnectionSetup } from '@/lib/trigger-monitor/security'
 import { dashboard, emailSchema, googleId, projectKey } from '@/lib/trigger-monitor/model'
 import { readMonitor, monitorTransaction } from '@/lib/trigger-monitor/store'
-import { scanAccount, syncProcesses, mapProject } from '@/lib/trigger-monitor/google'
+import { scanAccount, syncProcesses, mapProject, syncFailureEmails } from '@/lib/trigger-monitor/google'
 import { fnDashboard } from '@/lib/trigger-monitor/fns'
 import { STATUSES, PRIORITIES, changeIssue, syncIssues } from '@/lib/trigger-monitor/issues'
 import { previewScriptCsv } from '@/lib/trigger-monitor/csv-import'
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
    for(const r of add){if(Date.now()-started>40000)break;await mapProject(r.account,r.scriptId!).then(()=>mapped++).catch(()=>{})}
    return NextResponse.json({added:add.length,mapped,remaining:add.length-mapped,skipped:rows.length-add.length},{headers:privateHeaders})
   }
-  if(c.action==='sync'){try{const r=await syncProcesses(c.email,60);await monitorTransaction(s=>syncIssues(s));return NextResponse.json(r,{headers:privateHeaders})}catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Sync failed'},{status:502,headers:privateHeaders})}}
+  if(c.action==='sync'){try{const r=await syncProcesses(c.email,60);await syncFailureEmails(c.email);await monitorTransaction(s=>syncIssues(s));return NextResponse.json(r,{headers:privateHeaders})}catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Sync failed'},{status:502,headers:privateHeaders})}}
   const result=await monitorTransaction(s=>{
    if(c.action==='account') {if(!s.accounts.some(a=>a.email===c.email)){if(s.accounts.length>=50)throw Error('Maximum 50 accounts');s.accounts.push({email:c.email,addedAt:new Date().toISOString()})}return {saved:true}}
    if(c.action==='project') {if(!s.accounts.some(a=>a.email===c.email))throw Error('Add the account first');const key=projectKey(c.email,c.scriptId);if(!s.projects.some(p=>p.key===key)){if(s.projects.length>=1000)throw Error('Maximum 1000 projects');s.projects.push({key,email:c.email,scriptId:c.scriptId,name:c.name,discoveredAt:new Date().toISOString()})}

@@ -160,11 +160,16 @@ export default function TriggerManagement() {
 
       {detail && <section ref={detailRef} className="scroll-mt-24 rounded-xl border border-indigo-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{detail.projectName} → <span className="font-mono">{detail.functionName}</span></h2><button className={control} onClick={() => setSelected(null)}>Close</button></div>
+        {detail.lastError && <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4">
+          <p className="text-sm font-semibold text-red-900">❌ Error from Google <span className="font-normal text-red-700">· {stamp(detail.lastError.at)}{detail.lastError.trigger ? ` · ${detail.lastError.trigger} trigger` : ''}</span></p>
+          <pre className="mt-2 whitespace-pre-wrap break-words font-mono text-xs text-red-900">{detail.lastError.message}</pre>
+          <p className="mt-2 text-xs text-slate-500">From Google&apos;s failure email in {detail.email}.</p>
+        </div>}
         {detail.diagnosis && <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
           <p className="text-sm font-semibold text-indigo-900">💡 Likely cause &amp; quick fix</p>
           <p className="mt-1 text-sm text-slate-800">{detail.diagnosis.cause}</p>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">{detail.diagnosis.steps.map(step => <li key={step}>{step}</li>)}</ol>
-          <p className="mt-2 text-xs text-slate-500">Based on the run pattern (Google doesn&apos;t share the error text). <a href={detail.logsUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-700 underline">Confirm in Execution logs</a></p>
+          <p className="mt-2 text-xs text-slate-500">{detail.diagnosisFromError ? 'Based on the error message above.' : 'Based on the run pattern (no error email received yet).'} <a href={detail.logsUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-700 underline">Confirm in Execution logs</a></p>
         </div>}
         {detail.issue && (() => { const i = detail.issue; const okSince = detail.recent.filter(r => r.ok && r.at > i.statusAt).length; return <div className="mt-4 rounded-xl border border-slate-200 p-4">
           <div className="flex flex-wrap items-center gap-2"><p className="text-sm font-semibold">Issue</p><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${issueStyle(i.status)}`}>{i.status}</span><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${priorityStyle[i.priority]}`}>{i.priority} priority</span><span className="text-xs text-slate-500">{i.kind} · opened {ago(i.openedAt, data?.generatedAt)} · updated {ago(i.updatedAt, data?.generatedAt)}</span></div>
@@ -263,7 +268,7 @@ export default function TriggerManagement() {
     {tab === 'projects' && <div className="space-y-5">
       <section className="rounded-xl border bg-white p-5"><h2 className="mb-1 font-semibold">Google accounts</h2>
         {data?.accounts.map(a => <div key={a.email} className="flex flex-wrap items-center justify-between gap-3 border-t py-4">
-          <div><p className="break-all text-sm font-semibold">{a.email}</p><p className="text-xs text-slate-500">Last trigger sync: {stamp(a.processSyncedAt)}</p>{a.connected && a.connectedAt && data.tokenDays > 0 && Date.parse(data.generatedAt) > Date.parse(a.connectedAt) + (data.tokenDays - 1) * 86400000 && <p className="text-xs font-semibold text-orange-700">🔑 Connection expires around {stamp(new Date(Date.parse(a.connectedAt) + data.tokenDays * 86400000).toISOString())} — click Reconnect</p>}{a.syncError && <p className="text-xs text-red-700">{a.syncError}</p>}{a.scanError && <p className="text-xs text-red-700">{a.scanError}</p>}</div>
+          <div><p className="break-all text-sm font-semibold">{a.email}</p><p className="text-xs text-slate-500">Last trigger sync: {stamp(a.processSyncedAt)}</p>{a.connected && a.connectedAt && data.tokenDays > 0 && Date.parse(data.generatedAt) > Date.parse(a.connectedAt) + (data.tokenDays - 1) * 86400000 && <p className="text-xs font-semibold text-orange-700">🔑 Connection expires around {stamp(new Date(Date.parse(a.connectedAt) + data.tokenDays * 86400000).toISOString())} — click Reconnect</p>}{a.syncError && <p className="text-xs text-red-700">{a.syncError}</p>}{a.connected && (a.mailError ? <p className="text-xs text-amber-700">{a.mailError}</p> : a.mailSyncedAt && <p className="text-xs text-slate-500">Failure emails read: {stamp(a.mailSyncedAt)}</p>)}{a.scanError && <p className="text-xs text-red-700">{a.scanError}</p>}</div>
           <div className="flex flex-wrap gap-2">
             <button disabled={busy || !data.oauthReady} className={primary} onClick={() => connect(a.email)}>{a.connected ? 'Reconnect' : 'Connect Google'}</button>
             <button disabled={busy || !a.connected} className={control} onClick={() => perform(async () => { const r = await request('/api/trigger-monitor', { action: 'sync', email: a.email }); setNotice(`${r.runs} runs read.${r.partial ? ' Older runs were skipped.' : ''}`); setTab('dashboard') })}>Sync now</button>
@@ -344,7 +349,8 @@ export default function TriggerManagement() {
           <li>It goes to the trigger&apos;s <b>assigned developer</b>; if nobody is assigned, to the <b>Alert emails</b> list in Accounts &amp; Projects.</li>
           <li><b className="text-orange-700">Stopped running?</b> — a trigger that normally runs every few minutes/hours has missed about 3 of its usual runs. Check it was not deleted or lost permission.</li>
           <li><b>Slow</b> — recent runs are close to Google&apos;s run-time limit (6 min for Gmail, 30 min for company accounts). Fix it before it times out.</li>
-          <li><b>💡 Likely cause &amp; quick fix</b> (top of Details) — a best guess from the run pattern (how fast it fails, timeouts, overlapping runs, fails only sometimes) with steps to fix. Always confirm the exact error in Execution logs.</li>
+          <li><b>❌ Error from Google</b> (top of Details) — the exact error message and line, read from Google&apos;s &quot;Summary of failures&quot; email in the account&apos;s Gmail. It needs Gmail access (Reconnect and allow &quot;Read your email&quot;). Google sends that email once a day by default: open the script → Triggers → edit the trigger → <b>Failure notification settings: Notify me immediately</b> to see errors within minutes.</li>
+          <li><b>💡 Likely cause &amp; quick fix</b> — read from the error message when there is one; otherwise a best guess from the run pattern (how fast it fails, timeouts, overlapping runs, fails only sometimes). Always confirm in Execution logs.</li>
           <li><b>Snooze</b> (in Details) hides a known problem from the top of the list and stops its alerts for 1 hour to 7 days.</li>
           <li><b>Fix notes</b> (in Details) record what went wrong and how it was fixed, so the next person finds the answer quickly.</li>
           <li>The account owner is also emailed when their Google connection stops working or is about to expire, with a reminder to Reconnect.</li>
