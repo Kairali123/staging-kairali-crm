@@ -5892,7 +5892,15 @@ export default function SalesAccountsTeamPage() {
             </div>
 
             {/* ================= RIGHT SECTION ================= */}
-            <div className="flex w-full lg:w-auto justify-start lg:justify-end">
+            <div className="flex flex-col sm:flex-row w-full lg:w-auto items-stretch sm:items-center justify-start lg:justify-end gap-3">
+              <Button
+                type="button"
+                onClick={() => router.push("/fms/bookings/team/operations-report")}
+                className="bg-white text-teal-800 hover:bg-teal-50 font-semibold shadow-md border border-white/60 h-auto py-3 px-4 rounded-lg flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <BarChart3 className="h-4 w-4 text-teal-700" />
+                <span>Operations &amp; Occupancy Report</span>
+              </Button>
               <div
                 className="
             w-full sm:w-auto
