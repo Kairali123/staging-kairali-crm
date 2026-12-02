@@ -229,10 +229,10 @@ export default function KtahvOperationsReportView({
     () => [
       { name: "Occupied", value: report.roomStatusCounts.occupied, color: "#14b8a6" },
       { name: "Vacant", value: report.roomStatusCounts.vacant, color: "#f1efe8" },
-      { name: "Departure Due", value: report.roomStatusCounts.departureDue, color: "#4f46e5" },
+      { name: "Checked out", value: report.roomStatusCounts.checkedOut, color: "#4f46e5" },
       {
-        name: "Overdue / Unassigned",
-        value: report.roomStatusCounts.unassignedOrOverdue,
+        name: "Due Out / Overdue",
+        value: report.roomStatusCounts.departureDue + report.roomStatusCounts.unassignedOrOverdue,
         color: "#e879f9",
       },
     ],
@@ -828,19 +828,19 @@ export default function KtahvOperationsReportView({
                         <div className="flex items-center justify-between">
                           <span className="flex items-center gap-2 text-slate-600">
                             <span className="h-2.5 w-2.5 rounded-sm bg-indigo-600" />
-                            Departure Due
+                            Checked out
                           </span>
                           <span className="font-bold text-slate-900">
-                            {report.roomStatusCounts.departureDue}
+                            {report.roomStatusCounts.checkedOut}
                           </span>
                         </div>
                         <div className="flex items-center justify-between">
                           <span className="flex items-center gap-2 text-slate-600">
                             <span className="h-2.5 w-2.5 rounded-sm bg-fuchsia-400" />
-                            Overdue / Unassigned
+                            Due Out / Overdue
                           </span>
                           <span className="font-bold text-slate-900">
-                            {report.roomStatusCounts.unassignedOrOverdue}
+                            {report.roomStatusCounts.departureDue + report.roomStatusCounts.unassignedOrOverdue}
                           </span>
                         </div>
                       </div>
@@ -1137,6 +1137,10 @@ export default function KtahvOperationsReportView({
                         label: `Vacant (${report.roomBoard.filter((t) => t.status === "vacant" || t.status === "arrival_due").length})`,
                       },
                       {
+                        id: "checked_out",
+                        label: `Checked Out (${report.roomBoard.filter((t) => t.status === "checked_out").length})`,
+                      },
+                      {
                         id: "departure_due",
                         label: `Departure Due (${report.roomBoard.filter((t) => t.status === "departure_due").length})`,
                       },
@@ -1196,7 +1200,8 @@ export default function KtahvOperationsReportView({
                           occupied: "border-teal-300 bg-teal-50/70 text-teal-950",
                           vacant: "border-slate-200 bg-slate-50/60 text-slate-700",
                           arrival_due: "border-emerald-300 bg-emerald-50/70 text-emerald-950",
-                          departure_due: "border-indigo-300 bg-indigo-50/70 text-indigo-950",
+                          departure_due: "border-amber-300 bg-amber-50/70 text-amber-950",
+                          checked_out: "border-blue-300 bg-blue-50/70 text-blue-950",
                           overdue: "border-rose-300 bg-rose-50/80 text-rose-950",
                         }[tile.status];
 
@@ -1204,7 +1209,8 @@ export default function KtahvOperationsReportView({
                           occupied: { label: "Occupied", cls: "bg-teal-600 text-white" },
                           vacant: { label: "Vacant", cls: "bg-slate-200 text-slate-700" },
                           arrival_due: { label: "Arrival Due", cls: "bg-emerald-600 text-white" },
-                          departure_due: { label: "Due Out", cls: "bg-indigo-600 text-white" },
+                          departure_due: { label: "Due Out", cls: "bg-amber-600 text-white" },
+                          checked_out: { label: "Checked Out", cls: "bg-blue-600 text-white" },
                           overdue: { label: "Overdue", cls: "bg-rose-600 text-white" },
                         }[tile.status];
 
@@ -2012,7 +2018,12 @@ export default function KtahvOperationsReportView({
                         Overdue ({summary.overdueDays}d)
                       </span>
                     )}
-                    {summary && !summary.isOverdueCheckout && summary.isCheckedIn && (
+                    {summary?.isCheckedOut && (
+                      <span className="rounded-full bg-blue-600 text-white px-2.5 py-0.5 text-[11px] font-bold">
+                        Checked Out
+                      </span>
+                    )}
+                    {summary && !summary.isOverdueCheckout && !summary.isCheckedOut && summary.isCheckedIn && (
                       <span className="rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-[11px] font-bold">
                         Checked In
                       </span>

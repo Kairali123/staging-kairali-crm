@@ -69,7 +69,7 @@ export interface RoomBoardTile {
   roomCategory: string;
   bedCategory: string;
   maxCapacityAdult: number;
-  status: "occupied" | "vacant" | "arrival_due" | "departure_due" | "overdue";
+  status: "occupied" | "vacant" | "arrival_due" | "departure_due" | "checked_out" | "overdue";
   currentBooking?: OperationsBookingSummary;
   arrivingBooking?: OperationsBookingSummary;
 }
@@ -147,6 +147,7 @@ export interface OperationsReportData {
   roomStatusCounts: {
     occupied: number;
     vacant: number;
+    checkedOut: number;
     departureDue: number;
     unassignedOrOverdue: number;
   };
@@ -516,20 +517,28 @@ export function buildOperationsReport(
     const pendingInr = Math.max(0, totalAmountInr - receivedInr);
     const nightlyRateInr = totalAmountInr / nights;
 
+    const statusText = `${b.guestStatus || ""} ${b.bookingStatus || ""}`.toLowerCase();
     const isCheckedIn =
       b.checkInIdExist === true ||
       Boolean(b.guesttrackerdata?.arrivalstage?.arrival_actual?.trim()) ||
-      (b.frontOfficeStatus || "").toLowerCase().includes("verified") ||
-      (b.frontOfficeStatus || "").toLowerCase().includes("completed");
+      statusText.includes("checked in") ||
+      statusText.includes("checkedin");
 
-    const isCheckedOut =
+    const explicitCheckedOut =
       isStageCompleted(b.checkOutPersonStage, "1") ||
-      Boolean(b.guesttrackerdata?.departurestage?.departure_actual?.trim());
+      Boolean(b.guesttrackerdata?.departurestage?.departure_actual?.trim()) ||
+      statusText.includes("checked out") ||
+      statusText.includes("checkedout");
 
     const overdueDays = checkOutKey < asOfKey ? diffDaysKeys(checkOutKey, asOfKey) : 0;
-    // Only flag as overdue checkout if departure was within the last 14 days and checkout stage is not closed
+
+    // Business rule: if checkout date has passed and status is NOT checked-in,
+    // treat the stay as Checked Out (not Overdue).
+    const isCheckedOut = explicitCheckedOut || (overdueDays > 0 && !isCheckedIn);
+
+    // Only flag as overdue checkout if actually checked-in, checkout date passed (last 14d), and not checked out
     const isOverdueCheckout =
-      overdueDays > 0 && overdueDays <= 14 && !isCheckedOut && (isCheckedIn || pendingInr > 0);
+      overdueDays > 0 && overdueDays <= 14 && isCheckedIn && !isCheckedOut;
 
     const isVipOrRepeat =
       (b.repeat || "").toLowerCase() === "yes" ||
@@ -790,7 +799,17 @@ export function buildOperationsReport(
   }
   const departingByRoom = new Map<string, OperationsBookingSummary>();
   for (const s of departuresDueToday) {
-    for (const rn of s.roomNumbers) departingByRoom.set(rn, s);
+    if (!s.isCheckedOut) {
+      for (const rn of s.roomNumbers) departingByRoom.set(rn, s);
+    }
+  }
+  const checkedOutByRoom = new Map<string, OperationsBookingSummary>();
+  // Include rooms checked out today OR whose checkout date passed within last 14 days & not checked in
+  const recentlyCheckedOut = summaries
+    .filter((s) => s.isCheckedOut && (s.checkOutKey === asOfKey || (s.overdueDays > 0 && s.overdueDays <= 14)))
+    .sort((a, b) => a.checkOutKey.localeCompare(b.checkOutKey)); // latest wins in map
+  for (const s of recentlyCheckedOut) {
+    for (const rn of s.roomNumbers) checkedOutByRoom.set(rn, s);
   }
   const overdueByRoom = new Map<string, OperationsBookingSummary>();
   for (const s of overdueCheckouts) {
@@ -799,6 +818,7 @@ export function buildOperationsReport(
 
   let boardOccupied = 0;
   let boardVacant = 0;
+  let boardCheckedOut = 0;
   let boardDepartureDue = 0;
   let boardOverdue = 0;
 
@@ -807,6 +827,7 @@ export function buildOperationsReport(
     const occ = occupiedByRoom.get(rn);
     const arr = arrivingByRoom.get(rn);
     const dep = departingByRoom.get(rn);
+    const co = checkedOutByRoom.get(rn);
     const ov = overdueByRoom.get(rn);
 
     let status: RoomBoardTile["status"] = "vacant";
@@ -819,6 +840,9 @@ export function buildOperationsReport(
     } else if (dep) {
       status = "departure_due";
       boardDepartureDue += 1;
+    } else if (co) {
+      status = "checked_out";
+      boardCheckedOut += 1;
     } else if (arr) {
       status = "arrival_due";
       boardVacant += 1;
@@ -833,7 +857,7 @@ export function buildOperationsReport(
       bedCategory: rm.bedCategory || "",
       maxCapacityAdult: rm.maxCapacityAdult || 2,
       status,
-      currentBooking: ov || occ || dep,
+      currentBooking: ov || occ || dep || co,
       arrivingBooking: arr,
     };
   });
@@ -1128,6 +1152,7 @@ export function buildOperationsReport(
     roomStatusCounts: {
       occupied: boardOccupied,
       vacant: boardVacant,
+      checkedOut: boardCheckedOut,
       departureDue: boardDepartureDue,
       unassignedOrOverdue: boardOverdue + todayStats.unassignedCount,
     },
