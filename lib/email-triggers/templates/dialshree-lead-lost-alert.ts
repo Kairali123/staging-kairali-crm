@@ -75,7 +75,7 @@ export async function buildDialShreeLostExcel(data: DialShreeLostAlertData): Pro
 
   const sheet = wb.addWorksheet('Lost Leads', { views: [{ state: 'frozen', ySplit: 1 }] })
   sheet.columns = [
-    { header: '#', key: 'idx', width: 6 }, { header: 'Enquiry ID', key: 'id', width: 22 }, { header: 'DialShree Lead ID', key: 'dialer', width: 20 },
+    { header: 'S.No', key: 'idx', width: 6 }, { header: 'Enquiry ID', key: 'id', width: 22 }, { header: 'Dialer Sent Lead ID', key: 'dialer', width: 20 },
     { header: 'Client Name', key: 'name', width: 24 }, { header: 'Mobile', key: 'mobile', width: 18 }, { header: 'Email ID', key: 'email', width: 26 },
     { header: 'Company', key: 'company', width: 14 }, { header: 'Data Source', key: 'source', width: 20 }, { header: 'Sent Date', key: 'sent', width: 22 },
     { header: 'Days Pending', key: 'days', width: 14 }, { header: 'Urgency Tier', key: 'tier', width: 20 }, { header: 'Call Log Count', key: 'calls', width: 15 },
@@ -111,11 +111,12 @@ export function buildDialShreeLostAlertEmail(data: DialShreeLostAlertData, appUr
     <tr style="background:${i % 2 === 0 ? '#fff' : '#f8faff'};">
       <td style="padding:10px 12px;font-size:12px;color:#374151;border-bottom:1px solid #e5e7eb;white-space:nowrap;">${i + 1}</td>
       <td style="padding:10px 12px;font-size:12px;color:#374151;border-bottom:1px solid #e5e7eb;">
-        <strong>${esc(l.name_of_client || '—')}</strong><br>${dialer(l)}<br>
+        <strong>${esc(l.name_of_client || '—')}</strong><br>
         <span style="color:#64748b;font-size:11px;">${esc(l.mobile || '—')}</span><br>
         <span style="color:#64748b;font-size:11px;">${esc(l.email_id || '—')}</span>
       </td>
       <td style="padding:10px 12px;font-size:11px;color:#374151;border-bottom:1px solid #e5e7eb;font-family:monospace;word-break:break-all;">${esc(l.id)}</td>
+      <td style="padding:10px 12px;font-size:11px;color:#4338ca;border-bottom:1px solid #e5e7eb;font-family:monospace;word-break:break-all;">${esc(l.dialerLeadId || '—')}</td>
       <td style="padding:10px 12px;font-size:12px;color:#374151;border-bottom:1px solid #e5e7eb;">${esc(l.company || '—')}</td>
       <td style="padding:10px 12px;font-size:12px;color:#374151;border-bottom:1px solid #e5e7eb;">${esc(l.data_source || '—')}</td>
       <td style="padding:10px 12px;font-size:12px;color:#374151;border-bottom:1px solid #e5e7eb;white-space:nowrap;">${esc(fmtDateTime(l.sent_date))}</td>
@@ -186,7 +187,7 @@ export function buildDialShreeLostAlertEmail(data: DialShreeLostAlertData, appUr
     ${leads.length ? `
     <div class="desktop-table-wrap" style="overflow-x:auto;">
       <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;min-width:560px;">
-        <thead><tr style="background:#1e2a4a;"><th style="${th}">#</th><th style="${th}">Client Details</th><th style="${th}">Enquiry ID</th><th style="${th}">Company</th><th style="${th}">Source</th><th style="${th}">Sent Date</th><th style="${th}">Days Pending</th></tr></thead>
+        <thead><tr style="background:#1e2a4a;"><th style="${th}">S.No</th><th style="${th}">Client Details</th><th style="${th}">Enquiry ID</th><th style="${th}">Dialer Sent Lead ID</th><th style="${th}">Company</th><th style="${th}">Source</th><th style="${th}">Sent Date</th><th style="${th}">Days Pending</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>

@@ -19,6 +19,7 @@ interface DecidingLog {
 
 interface ReconciledLead {
     id: string;
+    dialerLeadId?: string;
     sentTaskId: string;
     name_of_client: string;
     mobile: string;
@@ -439,7 +440,7 @@ function CallLogsModal({
                             <table style={{ width: "100%", borderCollapse: "collapse" }}>
                                 <thead>
                                     <tr style={{ background: "#1e293b" }}>
-                                        <Th>#</Th>
+                                        <Th>S.No</Th>
                                         <Th>Call Start</Th>
                                         <Th>Duration</Th>
                                         <Th>Call Status</Th>
@@ -751,9 +752,10 @@ export default function DialShreeLeadLostPage() {
             setError(e.message || "Failed to export");
             return;
         }
-        const headers = ["Lead ID", "Client Name", "Mobile", "Company", "Data Source", "Sent Date", "No. of Days", "Status", "Call Count", "Outcome", "Call Status", "Reason"];
+        const headers = ["Lead ID", "Dialer Sent Lead ID", "Client Name", "Mobile", "Company", "Data Source", "Sent Date", "No. of Days", "Status", "Call Count", "Outcome", "Call Status", "Reason"];
         const rows = allLeads.map(l => [
             l.id,
+            l.dialerLeadId,
             l.name_of_client,
             l.mobile,
             l.company,
@@ -1292,9 +1294,10 @@ export default function DialShreeLeadLostPage() {
                             <table style={{ width: "100%", borderCollapse: "collapse" }}>
                                 <thead>
                                     <tr style={{ background: activeTab === "retry" || activeTab === "critical" ? "#7f1d1d" : "#1e1b4b" }}>
-                                        <Th>#</Th>
+                                        <Th>S.No</Th>
                                         <Th>Sent Date</Th>
                                         <Th>Lead ID</Th>
+                                        <Th>Dialer Sent Lead ID</Th>
                                         <Th>Client &amp; Phone</Th>
                                         <Th>Company &amp; Source</Th>
                                         <Th>Verdict</Th>
@@ -1317,6 +1320,7 @@ export default function DialShreeLeadLostPage() {
                                                 <Td style={{ fontWeight: 600, color: "#94a3b8" }}>{globalIdx}</Td>
                                                 <Td style={{ fontWeight: 600 }}>{r.dayKey}</Td>
                                                 <Td style={{ fontFamily: "monospace", fontSize: 11, color: "#2563eb" }}>{r.id}</Td>
+                                                <Td style={{ fontFamily: "monospace", fontSize: 11, color: "#4338ca" }}>{r.dialerLeadId || <span style={{ color: "#94a3b8" }}>—</span>}</Td>
                                                 <Td>
                                                     <div style={{ fontWeight: 700, color: "#111827" }}>{r.name_of_client || "—"}</div>
                                                     <div style={{ fontSize: 11, color: "#64748b" }}>{r.mobile || r.email_id || "—"}</div>

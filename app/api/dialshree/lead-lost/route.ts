@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPool } from "@/lib/db";
 import { getSessionUserResult } from "@/lib/authz";
+import { resolveDialshreeAgent } from "@/lib/lead-journey";
 import {
     RECEIVED_SHEET, CLASS_LABEL, REASON_NO_LOG, REASON_NOT_FINAL, MONTH_LONG,
     hasDialShreeAccess, classifyLog, norm, safeDateStr, isoDayIST, addDaysIso,
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
                         Full_Disposition, HangUp_Reason, Call_Type, Followup,
                         Followup_Date, IVR_URL, latest_recording_url,
                         lead_category, Timestamp,
-                        Remarks_History, Comment, Call_Notes, doer, agent_Id
+                        Remarks_History, Call_Notes, doer, agent_Id
                     FROM lead_fms
                     WHERE sheet_name = ? AND lead_id = ?
                     ORDER BY COALESCE(actual_time, Timestamp) ASC, sl_no ASC
@@ -68,8 +69,8 @@ export async function GET(request: NextRequest) {
                     followup_time: safeDateStr(r.Followup_Date),
                     ivr_url: r.latest_recording_url || r.IVR_URL || "",
                     transcription_view_url: "",
-                    doer: norm(r.doer) || norm(r.agent_Id),
-                    remarks: norm(r.Remarks_History) || norm(r.Comment) || norm(r.Call_Notes),
+                    doer: resolveDialshreeAgent(r.doer, r.agent_Id),
+                    remarks: norm(r.Remarks_History) || norm(r.Call_Notes),
                     calculated_qualification_status: r.lead_category || "",
                     classification: CLASS_LABEL[classifyLog(r, mode)],
                     timestamp: safeDateStr(r.Timestamp),
