@@ -1,15 +1,21 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { Activity, AlertTriangle, CheckCircle2, Clock3, ExternalLink, HelpCircle, Mail, Plus, RefreshCw, Search, X } from 'lucide-react'
+import { Activity, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock3, ExternalLink, HelpCircle, Mail, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { useAuth } from '@/hooks/use-auth'
 import type { Dashboard } from '@/lib/trigger-monitor/model'
 import type { FnRow } from '@/lib/trigger-monitor/fns'
+import { groupBySheet } from '@/lib/trigger-monitor/dashboard-groups'
 
 type Data = Dashboard & { functions: FnRow[]; alertEmails: string[]; tokenDays: number; oauthReady: boolean; cronConfigured: boolean; googleSetup: { ready: boolean; missing: string[]; callbackUrl: string | null } }
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 disabled:opacity-50'
 const primary = 'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50'
+// Relative to when the server built the data, so it never reads "in the future" on a skewed browser clock.
+const ago = (iso?: string | null, now?: string) => { if (!iso || !now) return '—'; const m = Math.max(0, Math.round((Date.parse(now) - Date.parse(iso)) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
+const problem = (s: string) => s === 'Failed' || s === 'Missed'
+function RateBar({ ok, bad }: { ok: number; bad: number }) { const total = ok + bad; return total ? <div className="mt-1.5 flex h-1.5 w-full max-w-[9rem] overflow-hidden rounded-full bg-slate-200" role="img" aria-label={`${ok} passed, ${bad} failed`}><div className="bg-emerald-500" style={{ width: `${ok / total * 100}%` }} /><div className="bg-red-500" style={{ width: `${bad / total * 100}%` }} /></div> : null }
+function Toggle({ open, onClick, label }: { open: boolean; onClick: () => void; label: string }) { return <button type="button" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${label}`} onClick={onClick} className="mt-0.5 shrink-0 rounded-md border border-slate-300 bg-white p-1 text-slate-700 hover:bg-slate-100">{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button> }
 const stamp = (s?: string) => (s ? new Date(s).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—')
 const secs = (ms?: number) => (ms === undefined ? '—' : `${(ms / 1000).toFixed(1)}s`)
 const badge: Record<string, string> = { Failed: 'bg-red-100 text-red-800', Missed: 'bg-orange-100 text-orange-800', Healthy: 'bg-emerald-100 text-emerald-800', Idle: 'bg-slate-100 text-slate-700' }
@@ -50,6 +56,12 @@ export default function TriggerManagement() {
   const ok = all.reduce((n, t) => n + t.ok24, 0), failed = all.reduce((n, t) => n + t.fail24, 0)
   const filtered = all.filter(t => (account === 'all' || t.email === account) && (status === 'all' || t.status === status) && [t.email, t.projectName, t.functionName, t.sheetName].join(' ').toLowerCase().includes(query.toLowerCase()))
   const detail = all.find(t => t.key === selected)
+  const groups = groupBySheet(filtered)
+  // Blocks with an active problem start open; everything else starts closed. A search opens all matches.
+  const [openOverride, setOpenOverride] = useState<Record<string, boolean>>({})
+  const isOpen = (k: string, status: string) => (query ? true : openOverride[k] ?? problem(status))
+  const flip = (k: string, status: string) => setOpenOverride(o => ({ ...o, [k]: !isOpen(k, status) }))
+  const setAll = (open: boolean) => setOpenOverride(Object.fromEntries(groups.flatMap(g => [g.key, ...g.projects.map(p => g.key + '>' + p.key)]).map(k => [k, open])))
   const accountEmail = projectEmail || data?.accounts[0]?.email || ''
   const detailRef = useRef<HTMLElement>(null), guideRef = useRef<HTMLDialogElement>(null)
   // Bring the details panel into view when a trigger is opened (Details click or ?trigger= link from the email).
@@ -109,20 +121,36 @@ export default function TriggerManagement() {
           <select aria-label="Account filter" className={control} value={account} onChange={e => setAccount(e.target.value)}><option value="all">All accounts</option>{data?.accounts.map(a => <option key={a.email}>{a.email}</option>)}</select>
           <select aria-label="Status filter" className={control} value={status} onChange={e => setStatus(e.target.value)}>{['all', 'Failed', 'Missed', 'Healthy', 'Idle'].map(s => <option key={s} value={s}>{s === 'all' ? 'All statuses' : statusLabel(s)}</option>)}</select>
         </div></section>
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"><table className="w-full min-w-[1000px] text-left text-sm">
-        <thead className="bg-indigo-50 text-xs uppercase text-slate-600"><tr>{['Project / Function', 'Sheet', 'Account', 'Status', 'Passed / Failed (24h)', 'Last run', 'Actions'].map(h => <th key={h} className="p-4">{h}</th>)}</tr></thead>
-        <tbody>{filtered.map(t => <tr key={t.key} className={`border-t hover:bg-slate-50 ${t.key === selected ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-300' : t.status === 'Failed' ? 'bg-red-50/40' : ''}`}>
-          <td className="p-4"><div className="font-semibold">{t.projectName}</div><div className="mt-1 font-mono text-xs text-slate-500">{t.functionName}</div></td>
-          <td className="p-4 text-xs">{t.sheetName || <span className="text-slate-400">—</span>}</td>
-          <td className="p-4 text-xs">{t.email}</td>
-          <td className="p-4"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge[t.status]}`}>{statusLabel(t.status)}</span>{t.status === 'Failed' && <div className="mt-1 text-xs text-red-700">{t.consecutiveFailures} in a row</div>}<div className="mt-1 flex flex-wrap gap-1">{t.slow && <span className="rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">Slow</span>}{t.snoozed && <span className="rounded bg-slate-200 px-1.5 text-[11px] font-semibold text-slate-700">Snoozed</span>}{t.acknowledgedAt && <span className="text-xs text-slate-500">Acknowledged</span>}</div></td>
-          <td className="p-4">{t.successRate === null ? '—' : `${t.successRate.toFixed(1)}% passed`}<div className="text-xs text-slate-500">{t.ok24} passed · {t.fail24} failed</div></td>
-          <td className="p-4 text-xs">{stamp(t.lastRunAt)}{t.running && <div className="mt-1 text-indigo-700">Running now</div>}</td>
-          <td className="p-4"><button className="font-semibold text-indigo-700" onClick={() => { setSelected(t.key); setAssignee(t.assignee || '') }}>Details</button></td>
-        </tr>)}
-          {!filtered.length && <tr><td colSpan={7} className="p-12 text-center text-slate-500">{!data ? 'Loading…' : all.length ? 'No triggers match these filters.' : <>No triggers yet. <button className="font-semibold text-indigo-700 underline" onClick={() => openGuide('guide-connect')}>See how to connect an account</button></>}</td></tr>}
-        </tbody></table></div>
-      <p className="text-xs text-slate-500">{filtered.length} of {all.length} triggers</p>
+      {groups.length > 0 && <div className="flex flex-wrap items-center gap-2"><button className={control} onClick={() => setAll(true)}>Open all</button><button className={control} onClick={() => setAll(false)}>Close all</button></div>}
+      <div className="max-h-[75vh] overflow-auto rounded-xl border border-slate-200 bg-white shadow-sm"><table className="w-full min-w-[900px] table-fixed text-left text-sm">
+        <colgroup><col /><col className="w-40" /><col className="w-48" /><col className="w-44" /><col className="w-28" /></colgroup>
+        <thead className="sticky top-0 z-10 bg-indigo-50 text-xs uppercase text-slate-600 shadow-sm"><tr>{['Sheet › Project › Function', 'Status', 'Passed / Failed (24h)', 'Last run', 'Actions'].map(h => <th key={h} className="p-4">{h}</th>)}</tr></thead>
+        {groups.map(g => <tbody key={g.key} className="border-t-4 border-slate-200">
+          <tr className="border-l-4 border-l-indigo-600 bg-slate-100"><td colSpan={5} className="p-4"><div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2"><Toggle open={isOpen(g.key, g.status)} onClick={() => flip(g.key, g.status)} label={g.name} />
+              <div className="min-w-0"><p className="text-xs font-semibold uppercase text-slate-500">{g.isSheet ? 'Sheet' : 'Project · sheet not linked'}</p><p className="break-words text-base font-semibold">{g.name}</p>
+                <p className="break-all text-xs text-slate-500">{g.ownerLabel} · {g.projects.length} project{g.projects.length === 1 ? '' : 's'} · {g.functions.length} trigger{g.functions.length === 1 ? '' : 's'}</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">{(['Failed', 'Missed', 'Healthy', 'Idle'] as const).map(st => { const c = g.functions.filter(f => f.status === st).length; return c ? <span key={st} className={`rounded px-1.5 py-0.5 font-medium ${badge[st]}`}>{c} {statusLabel(st).toLowerCase()}</span> : null })}</div></div></div>
+            <div className="flex flex-wrap items-center gap-4"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge[g.status] || 'bg-slate-200 text-slate-700'}`}>{statusLabel(g.status)}</span>{g.isSheet && <GoogleLink url={g.sheetUrl}>Open sheet</GoogleLink>}</div>
+          </div></td></tr>
+          {isOpen(g.key, g.status) && g.projects.map(pr => { const pk = g.key + '>' + pr.key; return <Fragment key={pk}>
+            <tr className="border-l-4 border-l-indigo-300 border-t bg-slate-50"><td colSpan={5} className="py-3 pl-8 pr-4"><div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2"><Toggle open={isOpen(pk, pr.status)} onClick={() => flip(pk, pr.status)} label={pr.name} />
+                <div className="min-w-0"><p className="text-xs font-semibold uppercase text-indigo-700">Project</p><p className="break-words font-semibold">{pr.name}</p><p className="break-all text-xs text-slate-500">{pr.email} · {pr.functions.length} trigger{pr.functions.length === 1 ? '' : 's'}{pr.ok24 + pr.fail24 ? ` · ${pr.ok24} passed / ${pr.fail24} failed (24h)` : ''}</p></div></div>
+              <div className="flex flex-wrap items-center gap-4"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge[pr.status] || 'bg-slate-200 text-slate-700'}`}>{statusLabel(pr.status)}</span>{pr.linked ? <GoogleLink url={pr.scriptUrl}>Open script</GoogleLink> : <span className="text-xs text-slate-500">Script not linked — open Details to link</span>}</div>
+            </div></td></tr>
+            {isOpen(pk, pr.status) && pr.functions.map(t => <tr key={t.key} className={`border-l-4 border-t hover:bg-indigo-50/40 ${t.key === selected ? 'bg-indigo-50 border-l-indigo-500' : t.status === 'Failed' ? 'border-l-red-500' : t.status === 'Missed' ? 'border-l-orange-400' : 'border-l-emerald-400'}`}>
+              <td className="p-4 pl-16"><div className="break-all font-mono text-sm font-medium">{t.functionName}</div>{t.status === 'Failed' && <div className="mt-1 text-xs text-red-700">{t.consecutiveFailures} failed in a row</div>}</td>
+              <td className="p-4"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge[t.status]}`}>{statusLabel(t.status)}</span><div className="mt-1 flex flex-wrap gap-1">{t.slow && <span className="rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">Slow</span>}{t.snoozed && <span className="rounded bg-slate-200 px-1.5 text-[11px] font-semibold text-slate-700">Snoozed</span>}{t.acknowledgedAt && <span className="text-xs text-slate-500">Acknowledged</span>}</div></td>
+              <td className="p-4">{t.successRate === null ? '—' : `${t.successRate.toFixed(1)}% passed`}<div className="text-xs text-slate-500">{t.ok24} passed · {t.fail24} failed</div><RateBar ok={t.ok24} bad={t.fail24} /></td>
+              <td className="p-4 text-xs"><div className="text-sm font-medium text-slate-800">{ago(t.lastRunAt, data?.generatedAt)}</div><div className="text-slate-500">{stamp(t.lastRunAt)}</div>{t.running && <div className="mt-1 text-indigo-700">Running now</div>}</td>
+              <td className="p-4"><button className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => { setSelected(t.key); setAssignee(t.assignee || '') }}>Details</button></td>
+            </tr>)}
+          </Fragment> })}
+        </tbody>)}
+        {!groups.length && <tbody><tr><td colSpan={5} className="p-12 text-center text-slate-500">{!data ? 'Loading…' : all.length ? 'No triggers match these filters.' : <>No triggers yet. <button className="font-semibold text-indigo-700 underline" onClick={() => openGuide('guide-connect')}>See how to connect an account</button></>}</td></tr></tbody>}
+      </table></div>
+      <p className="text-xs text-slate-500">{groups.length} sheet/project block{groups.length === 1 ? '' : 's'} · {filtered.length} of {all.length} triggers</p>
 
       {detail && <section ref={detailRef} className="scroll-mt-24 rounded-xl border border-indigo-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{detail.projectName} → <span className="font-mono">{detail.functionName}</span></h2><button className={control} onClick={() => setSelected(null)}>Close</button></div>
@@ -240,6 +268,7 @@ export default function TriggerManagement() {
           <li><b className="text-emerald-700">Healthy</b> — the latest run completed.</li>
           <li><b>Idle</b> — no run in the last 24 hours (the trigger may be paused, deleted or on a long schedule).</li>
           <li><b>Passed / Failed (24h)</b> — finished runs in the last 24 hours. &quot;N in a row&quot; = consecutive failures.</li>
+          <li>Triggers are grouped as <b>Sheet › Project › Function</b>. Blocks with a problem open automatically; use the arrows (or Open all / Close all) to expand the rest. A project shows under its sheet once its script is linked.</li>
           <li>Click an account card to see only that account. Times are in IST; the page refreshes every 30 seconds.</li>
         </ul></section>
         <section id="guide-fix" className="scroll-mt-20"><h3>3. Fix a failing trigger</h3><ol>

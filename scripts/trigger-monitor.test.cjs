@@ -103,3 +103,17 @@ test('likely cause: picks the right rule from real run patterns',()=>{
  assert.match(find('overlap'),/overlap/);
  assert.equal(rows().find(r=>r.functionName==='fine').diagnosis,null);
 });
+const groups=load('lib/trigger-monitor/dashboard-groups.ts');
+test('Sheet › Project › Function: same sheet shares a block, unlinked projects never merge across accounts, worst first',()=>{
+ const row=(o)=>({key:o.fn+o.email+(o.scriptId||''),email:o.email||'a@x.com',projectName:o.project,functionName:o.fn,status:o.status||'Healthy',snoozed:!!o.snoozed,scriptId:o.scriptId,sheetId:o.sheetId,sheetName:o.sheetName,sheetUrl:o.sheetId?'https://docs.google.com/spreadsheets/d/'+o.sheetId+'/edit':null,scriptUrl:o.scriptId?'https://script.google.com/home/projects/'+o.scriptId+'/edit':null,ok24:1,fail24:o.status==='Failed'?2:0});
+ const g=groups.groupBySheet([
+  row({project:'Code',fn:'a',scriptId:'s1',sheetId:'sh1',sheetName:'Leads'}),
+  row({project:'Mailer',fn:'b',scriptId:'s2',sheetId:'sh1',sheetName:'Leads',status:'Failed'}),
+  row({project:'Untitled project',fn:'c'}),
+  row({project:'Untitled project',fn:'d',email:'b@x.com',status:'Missed'}),
+  row({project:'Other',fn:'e',status:'Failed',snoozed:true}),
+ ]);
+ assert.equal(g[0].name,'Leads');assert.equal(g[0].projects.length,2);assert.equal(g[0].projects[0].name,'Mailer');assert.equal(g[0].status,'Failed');assert.equal(g[0].fail24,2);
+ assert.equal(g[1].status,'Missed');assert.equal(g.filter(x=>x.name==='Untitled project').length,2,'different accounts stay separate');
+ assert.equal(g.find(x=>x.name==='Other').status,'Snoozed');assert.ok(g.findIndex(x=>x.name==='Other')<g.findIndex(x=>x.name==='Untitled project'&&x.status==='Healthy'),'snoozed problem above healthy');
+});
