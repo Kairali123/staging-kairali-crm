@@ -76,6 +76,27 @@ export function usualIntervalMs(f: FnStat): number | null {
   const gaps = f.recent.slice(0, -1).map((r, i) => Date.parse(r.at) - Date.parse(f.recent[i + 1].at)).filter(g => g > 0).sort((a, b) => a - b)
   return gaps.length >= 3 ? gaps[Math.floor(gaps.length / 2)] : null
 }
+export type Diagnosis = { cause: string; steps: string[] }
+const median = (xs: number[]) => { const v = xs.filter(x => x > 0).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : 0 }
+const mins = (ms: number) => (ms < 3600000 ? `${Math.max(1, Math.round(ms / 60000))} min` : `${(ms / 3600000).toFixed(1).replace(/\.0$/, '')} h`)
+
+/** Likely cause and quick fix, read from the run pattern only — Google's API does not return the
+ *  error text, so this is a best guess; the Execution logs show the exact error. First match wins. */
+export function diagnose(r: { status: string; recent: FnRun[]; consecutiveFailures: number; ok24: number; fail24: number; intervalMs: number | null; limitMs: number; slow: boolean }): Diagnosis | null {
+  const fails = r.recent.filter(x => !x.ok).slice(0, 3), last = fails[0]
+  const typical = median(r.recent.map(x => x.durationMs || 0)), limit = mins(r.limitMs)
+  const overlap = r.intervalMs !== null && typical > r.intervalMs
+  if (r.status === 'Missed') return { cause: `It usually runs every ${mins(r.intervalMs || 0)} but has stopped. The trigger was probably deleted or disabled, or its owner's authorization was removed (password change, account suspended, access revoked).`, steps: ['Open script → Triggers (clock icon) and check the trigger still exists; add it again if missing.', 'Run the function once from the editor and accept the permission prompt, signed in as the trigger owner.', 'If the owner left the company, recreate the trigger from an active account.'] }
+  if (r.status === 'Failed' && last && (last.status === 'TIMED_OUT' || (last.durationMs ?? 0) >= 0.95 * r.limitMs)) return { cause: `The run hit Google's ${limit} time limit and was stopped.`, steps: ['Read and write the sheet in bulk (getValues / setValues once), not cell by cell in a loop.', 'Process a fixed batch per run and save where you stopped (PropertiesService), so the next run continues.', 'Move slow external calls (UrlFetch, AI APIs) out of loops or batch them with fetchAll.'] }
+  if (overlap && (r.status === 'Failed' || r.slow)) return { cause: `A run usually takes ${mins(typical)} but the trigger fires every ${mins(r.intervalMs || 0)}, so runs overlap and fight over the same rows or quotas.`, steps: ['Wrap the function in LockService.getScriptLock().tryLock(…) and exit if another run is still working.', 'Make the trigger less frequent, or make each run do less work.'] }
+  if (r.status === 'Failed' && fails.length && fails.every(x => x.durationMs !== undefined && x.durationMs <= 3000)) return { cause: 'It fails within seconds of starting — usually missing authorization, a renamed or deleted sheet/tab/file, or an error in the first lines of code.', steps: ['Open the script and run the function manually: it will show the error, or ask for permission.', 'Check every sheet, tab and file name/ID the code uses still exists (getSheetByName returns null when a tab is renamed).', 'If the code was edited recently, look at the change first.'] }
+  if (r.status === 'Failed' && last && last.durationMs === undefined) return { cause: 'Google ended the run without a duration — typically a Google service error or a daily quota limit (emails, URL fetches, triggers run time).', steps: ['Open Execution logs: "Service invoked too many times" means a quota; "Service error / Server error" is temporary on Google\'s side.', 'For quotas, reduce how often it runs or how much it sends; for service errors, add a retry with Utilities.sleep.'] }
+  if (r.status === 'Failed' && r.ok24 > 0) return { cause: `It fails only sometimes (${r.fail24} of ${r.ok24 + r.fail24} runs in 24h) — usually a slow or failing external API, a temporary Google error, or unexpected data in some rows.`, steps: ['Wrap UrlFetch / external API calls in try/catch with 2–3 retries and muteHttpExceptions: true.', 'Check the failing runs in Execution logs for the row or value that breaks it, and guard against blank or wrong-format cells.'] }
+  if (r.status === 'Failed') return { cause: `It fails every time partway through (${r.consecutiveFailures} in a row) — a code error, often caused by a changed sheet layout (moved column, new header) or an API response that changed.`, steps: ['Open Execution logs to see the exact error and line number.', 'Compare the columns/headers the code expects with the sheet now; fix the code or restore the layout.', 'Run it manually after the fix and confirm the next scheduled run turns Healthy.'] }
+  if (r.slow) return { cause: `Recent runs are close to Google's ${limit} time limit; it will start timing out as the data grows.`, steps: ['Use bulk getValues / setValues instead of per-cell reads and writes.', 'Process in batches and save progress (PropertiesService) between runs.'] }
+  return null
+}
+
 /** Apps Script run-time limit: 6 min for consumer Gmail, 30 min for Workspace accounts. */
 const runLimitMs = (email: string) => (email.endsWith('@gmail.com') ? 6 : 30) * 60000
 
@@ -104,7 +125,8 @@ export function fnDashboard(s: MonitorState, now = Date.now()) {
     const project = sameName.find(p => p.functions?.includes(f.functionName)) || (sameName.length === 1 ? sameName[0] : undefined)
     const authuser = '?authuser=' + encodeURIComponent(f.email)
     return {
-      ...f, status, snoozed, slow, intervalMs: interval, limitMs: limit, ok24, fail24, successRate: ok24 + fail24 ? (ok24 / (ok24 + fail24)) * 100 : null, consecutiveFailures,
+      ...f, status, snoozed, slow, intervalMs: interval, limitMs: limit, ok24, fail24,
+      diagnosis: diagnose({ status, recent: f.recent, consecutiveFailures, ok24, fail24, intervalMs: interval, limitMs: limit, slow }), successRate: ok24 + fail24 ? (ok24 / (ok24 + fail24)) * 100 : null, consecutiveFailures,
       lastFailureAt: f.recent.find(r => !r.ok)?.at, lastSuccessAt: f.recent.find(r => r.ok)?.at,
       scriptId: project?.scriptId, sheetName: project?.sheetName, sheetOwner: project?.sheetOwner,
       sheetUrl: project?.sheetId ? `https://docs.google.com/spreadsheets/d/${project.sheetId}/edit${authuser}` : null,

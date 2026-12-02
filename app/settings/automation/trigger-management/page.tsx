@@ -126,6 +126,12 @@ export default function TriggerManagement() {
 
       {detail && <section ref={detailRef} className="scroll-mt-24 rounded-xl border border-indigo-200 bg-white p-5 shadow-sm">
         <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{detail.projectName} → <span className="font-mono">{detail.functionName}</span></h2><button className={control} onClick={() => setSelected(null)}>Close</button></div>
+        {detail.diagnosis && <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+          <p className="text-sm font-semibold text-indigo-900">💡 Likely cause &amp; quick fix</p>
+          <p className="mt-1 text-sm text-slate-800">{detail.diagnosis.cause}</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">{detail.diagnosis.steps.map(step => <li key={step}>{step}</li>)}</ol>
+          <p className="mt-2 text-xs text-slate-500">Based on the run pattern (Google doesn&apos;t share the error text). <a href={detail.logsUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-700 underline">Confirm in Execution logs</a></p>
+        </div>}
         <div className="mt-4 grid gap-4 md:grid-cols-3">{([
           ['Account (trigger runs as)', detail.email], ['Sheet', detail.sheetName || (detail.scriptId ? 'No sheet (standalone script) or not visible to this account' : 'Unknown — add the Script ID below')], ['Sheet owner', detail.sheetOwner || '—'],
           ['Trigger type', detail.processType === 'TIME_DRIVEN' ? 'Time-driven' : detail.processType === 'TRIGGER' ? 'Event (edit / form submit / etc.)' : detail.processType], ['Usually runs every', every(detail.intervalMs)], ['Consecutive failures', String(detail.consecutiveFailures)],
@@ -155,7 +161,6 @@ export default function TriggerManagement() {
           <button disabled={busy} className={primary}>Assign developer</button>
           <button disabled={busy || detail.status !== 'Failed'} type="button" className={control} onClick={() => perform(async () => { await request('/api/trigger-monitor', { action: 'acknowledge', key: detail.key }); setNotice('Acknowledged. It stays Failed until the next successful run.') })}>Acknowledge failure</button>
         </form>
-        {detail.slow && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">⏱ Recent runs are close to Google&apos;s {Math.round(detail.limitMs / 60000)}-minute run limit (or timed out). Split the work into smaller batches before it starts failing.</p>}
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border p-3">
           <span className="text-sm font-semibold">{detail.snoozed ? `Snoozed until ${stamp(detail.snoozedUntil)}${detail.snoozeReason ? ` — ${detail.snoozeReason}` : ''}` : 'Snooze alerts'}</span>
           {detail.snoozed
@@ -255,6 +260,7 @@ export default function TriggerManagement() {
           <li>It goes to the trigger&apos;s <b>assigned developer</b>; if nobody is assigned, to the <b>Alert emails</b> list in Accounts &amp; Projects.</li>
           <li><b className="text-orange-700">Stopped running?</b> — a trigger that normally runs every few minutes/hours has missed about 3 of its usual runs. Check it was not deleted or lost permission.</li>
           <li><b>Slow</b> — recent runs are close to Google&apos;s run-time limit (6 min for Gmail, 30 min for company accounts). Fix it before it times out.</li>
+          <li><b>💡 Likely cause &amp; quick fix</b> (top of Details) — a best guess from the run pattern (how fast it fails, timeouts, overlapping runs, fails only sometimes) with steps to fix. Always confirm the exact error in Execution logs.</li>
           <li><b>Snooze</b> (in Details) hides a known problem from the top of the list and stops its alerts for 1 hour to 7 days.</li>
           <li><b>Fix notes</b> (in Details) record what went wrong and how it was fixed, so the next person finds the answer quickly.</li>
           <li>The account owner is also emailed when their Google connection stops working or is about to expire, with a reminder to Reconnect.</li>
