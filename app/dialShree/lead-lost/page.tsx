@@ -620,6 +620,7 @@ export default function DialShreeLeadLostPage() {
     const [totals, setTotals] = useState<Totals>({ sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0, retryPending: 0, criticalLost: 0 });
     const [dailySummary, setDailySummary] = useState<DailySummaryRow[]>([]);
     const [leads, setLeads] = useState<ReconciledLead[]>([]);
+    const [exporting, setExporting] = useState(false);
     const [pagination, setPagination] = useState({ total: 0, page: 1, perPage: 25, totalPages: 1 });
     const [companies, setCompanies] = useState<string[]>([]);
     const [dispositions, setDispositions] = useState<string[]>([]);
@@ -717,8 +718,9 @@ export default function DialShreeLeadLostPage() {
 
     // Export CSV
     const handleExportCSV = async () => {
-        if (!leads.length) return;
-        // `leads` is only the current page; fetch every page for the active filters.
+        if (!leads.length || exporting) return;
+        setExporting(true);
+        // `leads` is only the current page; fetch every lead for the active filters in one request.
         let allLeads: ReconciledLead[] = [];
         try {
             const params = new URLSearchParams();
@@ -735,21 +737,13 @@ export default function DialShreeLeadLostPage() {
             if (debouncedSearch) params.set("search", debouncedSearch);
             if (activeTab === "retry") params.set("status", "RETRY_PENDING");
             else if (activeTab === "critical") params.set("status", "CRITICAL_LOST");
-            params.set("perPage", "200");
-
-            let p = 1;
-            let totalPages = 1;
-            do {
-                params.set("page", String(p));
-                const res = await fetch(`/api/dialshree/lead-lost?${params.toString()}`, { cache: "no-store" });
-                if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-                const data = await res.json();
-                allLeads = allLeads.concat(data.leads || []);
-                totalPages = data.pagination?.totalPages || 1;
-                p++;
-            } while (p <= totalPages);
+            params.set("perPage", "all");
+            const res = await fetch(`/api/dialshree/lead-lost?${params.toString()}`, { cache: "no-store" });
+            if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
+            allLeads = (await res.json()).leads || [];
         } catch (e: any) {
             setError(e.message || "Failed to export");
+            setExporting(false);
             return;
         }
         const headers = ["Lead ID", "Dialer Sent Lead ID", "Client Name", "Mobile", "Company", "Data Source", "Sent Date", "No. of Days", "Status", "Call Count", "Outcome", "Call Status", "Reason"];
@@ -776,6 +770,7 @@ export default function DialShreeLeadLostPage() {
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        setExporting(false);
     };
 
     // Calculate rates
@@ -891,7 +886,7 @@ export default function DialShreeLeadLostPage() {
 
                     <button
                         onClick={handleExportCSV}
-                        disabled={loading || leads.length === 0}
+                        disabled={loading || exporting || leads.length === 0}
                         style={{
                             height: 36,
                             padding: "0 14px",
@@ -904,7 +899,7 @@ export default function DialShreeLeadLostPage() {
                             color: "#fff"
                         }}
                     >
-                        📥 Export CSV
+                        {exporting ? "⏳ Exporting…" : "📥 Export CSV"}
                     </button>
                 </div>
             </div>

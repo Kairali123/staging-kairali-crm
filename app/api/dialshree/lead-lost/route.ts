@@ -128,7 +128,10 @@ export async function GET(request: NextRequest) {
             const filterDisposition = searchParams.get("disposition") || "all";
             const search = (searchParams.get("search") || "").toLowerCase().trim();
             const page = Math.max(1, parseInt(searchParams.get("page") || "1"));
-            const perPage = Math.min(200, Math.max(10, parseInt(searchParams.get("perPage") || "25")));
+            // perPage=all returns every lead in one response, for the CSV export
+            // (paging would re-run the whole month's reconciliation once per page).
+            const wantAll = searchParams.get("perPage") === "all";
+            const perPage = wantAll ? Number.MAX_SAFE_INTEGER : Math.min(200, Math.max(10, parseInt(searchParams.get("perPage") || "25")));
 
             // Scope filters (Day / Company / Data Source / Search) narrow both the
             // leads table AND the KPI totals / Daily Summary below, so the "Retry
