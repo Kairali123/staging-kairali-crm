@@ -7,12 +7,17 @@ import { useAuth } from '@/hooks/use-auth'
 import type { Dashboard } from '@/lib/trigger-monitor/model'
 import type { FnRow } from '@/lib/trigger-monitor/fns'
 import { groupBySheet } from '@/lib/trigger-monitor/dashboard-groups'
+import { STATUSES, PRIORITIES, OPEN_STATUSES, type IssueStatus, type Priority } from '@/lib/trigger-monitor/issues'
+import { CSV_TEMPLATE, type CsvRow } from '@/lib/trigger-monitor/csv-import'
 
 type Data = Dashboard & { functions: FnRow[]; alertEmails: string[]; tokenDays: number; oauthReady: boolean; cronConfigured: boolean; googleSetup: { ready: boolean; missing: string[]; callbackUrl: string | null } }
 const control = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 disabled:opacity-50'
 const primary = 'rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50'
 // Relative to when the server built the data, so it never reads "in the future" on a skewed browser clock.
 const ago = (iso?: string | null, now?: string) => { if (!iso || !now) return '—'; const m = Math.max(0, Math.round((Date.parse(now) - Date.parse(iso)) / 60000)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
+const priorityStyle: Record<string, string> = { High: 'bg-red-600 text-white', Medium: 'bg-amber-100 text-amber-900', Low: 'bg-slate-100 text-slate-700' }
+const issueStyle = (s: string) => (s === 'Resolved' ? 'bg-emerald-100 text-emerald-800' : s === 'Ignored' ? 'bg-slate-200 text-slate-600' : s === 'New' ? 'bg-red-100 text-red-800' : 'bg-indigo-100 text-indigo-800')
+const isOpenIssue = (s?: string) => Boolean(s && (OPEN_STATUSES as readonly string[]).includes(s))
 const problem = (s: string) => s === 'Failed' || s === 'Missed'
 function RateBar({ ok, bad }: { ok: number; bad: number }) { const total = ok + bad; return total ? <div className="mt-1.5 flex h-1.5 w-full max-w-[9rem] overflow-hidden rounded-full bg-slate-200" role="img" aria-label={`${ok} passed, ${bad} failed`}><div className="bg-emerald-500" style={{ width: `${ok / total * 100}%` }} /><div className="bg-red-500" style={{ width: `${bad / total * 100}%` }} /></div> : null }
 function Toggle({ open, onClick, label }: { open: boolean; onClick: () => void; label: string }) { return <button type="button" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${label}`} onClick={onClick} className="mt-0.5 shrink-0 rounded-md border border-slate-300 bg-white p-1 text-slate-700 hover:bg-slate-100">{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button> }
@@ -38,8 +43,10 @@ export default function TriggerManagement() {
   const { user, isLoading } = useAuth(), isAdmin = ['super_admin', 'super admin'].includes(String(user?.role || '').trim().toLowerCase())
   const [data, setData] = useState<Data | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState(() => params.get('connection') === 'success' ? 'Google account connected. Its triggers are being loaded; this can take a minute.' : params.get('connection') === 'failed' ? 'Google connection failed. Sign in with the same account you added and allow all requested access.' : '')
-  const [tab, setTab] = useState<'dashboard' | 'projects'>('dashboard'), [email, setEmail] = useState(''), [account, setAccount] = useState('all'), [query, setQuery] = useState(''), [status, setStatus] = useState('all')
+  const [tab, setTab] = useState<'dashboard' | 'issues' | 'projects'>('dashboard'), [email, setEmail] = useState(''), [account, setAccount] = useState('all'), [query, setQuery] = useState(''), [status, setStatus] = useState('all')
   const [selected, setSelected] = useState<string | null>(params.get('trigger')), [assignee, setAssignee] = useState(''), [scriptInput, setScriptInput] = useState(''), [note, setNote] = useState(''), [snoozeHours, setSnoozeHours] = useState(4), [snoozeReason, setSnoozeReason] = useState(''), [alertList, setAlertList] = useState<string | null>(null)
+  const [issueEdit, setIssueEdit] = useState<{ status?: IssueStatus; priority?: Priority; note: string }>({ note: '' }), [issueView, setIssueView] = useState<'open' | 'all' | 'closed'>('open')
+  const [csvText, setCsvText] = useState(''), [csvRows, setCsvRows] = useState<CsvRow[] | null>(null)
   const [projectEmail, setProjectEmail] = useState(''), [scriptId, setScriptId] = useState(''), [projectName, setProjectName] = useState('')
   const refresh = useCallback(async () => { try { setData(await request('/api/trigger-monitor')); setError('') } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load dashboard') } }, [])
   useEffect(() => {
@@ -112,7 +119,7 @@ export default function TriggerManagement() {
       {a.syncError && <p className="mt-1 text-xs text-red-700">{a.syncError}</p>}
     </button>)}</div>
 
-    <nav className="flex flex-wrap gap-2 border-b pb-3" aria-label="Trigger management sections">{([['dashboard', 'Trigger Dashboard'], ['projects', 'Accounts & Projects']] as const).map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)} className={tab === id ? primary : control}>{label}</button>)}</nav>
+    <nav className="flex flex-wrap gap-2 border-b pb-3" aria-label="Trigger management sections">{([['dashboard', 'Trigger Dashboard'], ['issues', `Issues${data ? ` (${all.filter(t => isOpenIssue(t.issue?.status)).length} open)` : ''}`], ['projects', 'Accounts & Projects']] as const).map(([id, label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)} className={tab === id ? primary : control}>{label}</button>)}</nav>
 
     {tab === 'dashboard' && <>
       <section className="rounded-xl border bg-white p-4"><div className="mb-3 flex items-center gap-2 font-semibold"><Search size={17} />Filters & Search</div>
@@ -141,10 +148,10 @@ export default function TriggerManagement() {
             </div></td></tr>
             {isOpen(pk, pr.status) && pr.functions.map(t => <tr key={t.key} className={`border-l-4 border-t hover:bg-indigo-50/40 ${t.key === selected ? 'bg-indigo-50 border-l-indigo-500' : t.status === 'Failed' ? 'border-l-red-500' : t.status === 'Missed' ? 'border-l-orange-400' : 'border-l-emerald-400'}`}>
               <td className="p-4 pl-16"><div className="break-all font-mono text-sm font-medium">{t.functionName}</div>{t.status === 'Failed' && <div className="mt-1 text-xs text-red-700">{t.consecutiveFailures} failed in a row</div>}</td>
-              <td className="p-4"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge[t.status]}`}>{statusLabel(t.status)}</span><div className="mt-1 flex flex-wrap gap-1">{t.slow && <span className="rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">Slow</span>}{t.snoozed && <span className="rounded bg-slate-200 px-1.5 text-[11px] font-semibold text-slate-700">Snoozed</span>}{t.acknowledgedAt && <span className="text-xs text-slate-500">Acknowledged</span>}</div></td>
+              <td className="p-4"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${badge[t.status]}`}>{statusLabel(t.status)}</span><div className="mt-1 flex flex-wrap gap-1">{t.slow && <span className="rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800">Slow</span>}{t.snoozed && <span className="rounded bg-slate-200 px-1.5 text-[11px] font-semibold text-slate-700">Snoozed</span>}{t.acknowledgedAt && <span className="text-xs text-slate-500">Acknowledged</span>}{isOpenIssue(t.issue?.status) && <span className={`rounded px-1.5 text-[11px] font-semibold ${issueStyle(t.issue!.status)}`}>Issue: {t.issue!.status}</span>}</div></td>
               <td className="p-4">{t.successRate === null ? '—' : `${t.successRate.toFixed(1)}% passed`}<div className="text-xs text-slate-500">{t.ok24} passed · {t.fail24} failed</div><RateBar ok={t.ok24} bad={t.fail24} /></td>
               <td className="p-4 text-xs"><div className="text-sm font-medium text-slate-800">{ago(t.lastRunAt, data?.generatedAt)}</div><div className="text-slate-500">{stamp(t.lastRunAt)}</div>{t.running && <div className="mt-1 text-indigo-700">Running now</div>}</td>
-              <td className="p-4"><button className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => { setSelected(t.key); setAssignee(t.assignee || '') }}>Details</button></td>
+              <td className="p-4"><button className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => { setSelected(t.key); setAssignee(t.assignee || ''); setIssueEdit({ note: '' }) }}>Details</button></td>
             </tr>)}
           </Fragment> })}
         </tbody>)}
@@ -160,6 +167,19 @@ export default function TriggerManagement() {
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">{detail.diagnosis.steps.map(step => <li key={step}>{step}</li>)}</ol>
           <p className="mt-2 text-xs text-slate-500">Based on the run pattern (Google doesn&apos;t share the error text). <a href={detail.logsUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-700 underline">Confirm in Execution logs</a></p>
         </div>}
+        {detail.issue && (() => { const i = detail.issue; const okSince = detail.recent.filter(r => r.ok && r.at > i.statusAt).length; return <div className="mt-4 rounded-xl border border-slate-200 p-4">
+          <div className="flex flex-wrap items-center gap-2"><p className="text-sm font-semibold">Issue</p><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${issueStyle(i.status)}`}>{i.status}</span><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${priorityStyle[i.priority]}`}>{i.priority} priority</span><span className="text-xs text-slate-500">{i.kind} · opened {ago(i.openedAt, data?.generatedAt)} · updated {ago(i.updatedAt, data?.generatedAt)}</span></div>
+          {i.status === 'Fix Applied / Monitoring' && <p className="mt-2 text-sm text-slate-700">{okSince ? `✅ ${okSince} successful run${okSince === 1 ? '' : 's'} since the fix. Resolve the issue when you are confident.` : 'Waiting for the next successful run to confirm the fix.'}</p>}
+          <form className="mt-3 flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); void perform(async () => { await request('/api/trigger-monitor', { action: 'issue', key: detail.key, status: issueEdit.status, priority: issueEdit.priority, note: issueEdit.note || undefined }); setIssueEdit({ note: '' }); setNotice('Issue updated.') }) }}>
+            <select aria-label="Issue status" className={control} value={issueEdit.status ?? i.status} onChange={e => setIssueEdit(v => ({ ...v, status: e.target.value as IssueStatus }))}>{STATUSES.map(x => <option key={x}>{x}</option>)}</select>
+            <select aria-label="Issue priority" className={control} value={issueEdit.priority ?? i.priority} onChange={e => setIssueEdit(v => ({ ...v, priority: e.target.value as Priority }))}>{PRIORITIES.map(x => <option key={x}>{x}</option>)}</select>
+            <input aria-label="Issue comment" maxLength={1000} placeholder="Comment (optional)" value={issueEdit.note} onChange={e => setIssueEdit(v => ({ ...v, note: e.target.value }))} className={`${control} min-w-0 flex-1`} />
+            <button disabled={busy || (!issueEdit.note.trim() && (issueEdit.status ?? i.status) === i.status && (issueEdit.priority ?? i.priority) === i.priority)} className={primary}>Update issue</button>
+          </form>
+          <details className="mt-3"><summary className="cursor-pointer text-xs font-medium text-indigo-700">History ({i.history.length})</summary>
+            <ul className="mt-2 space-y-1.5">{i.history.map(h => <li key={h.at + h.action} className="text-xs text-slate-600"><span className="font-medium text-slate-800">{h.action}</span>{h.note ? ` — ${h.note}` : ''}<span className="text-slate-400"> · {h.by} · {stamp(h.at)}</span></li>)}</ul>
+          </details>
+        </div> })()}
         <div className="mt-4 grid gap-4 md:grid-cols-3">{([
           ['Account (trigger runs as)', detail.email], ['Sheet', detail.sheetName || (detail.scriptId ? 'No sheet (standalone script) or not visible to this account' : 'Unknown — add the Script ID below')], ['Sheet owner', detail.sheetOwner || '—'],
           ['Trigger type', detail.processType === 'TIME_DRIVEN' ? 'Time-driven' : detail.processType === 'TRIGGER' ? 'Event (edit / form submit / etc.)' : detail.processType], ['Usually runs every', every(detail.intervalMs)], ['Consecutive failures', String(detail.consecutiveFailures)],
@@ -211,6 +231,28 @@ export default function TriggerManagement() {
       </section>}
     </>}
 
+    {tab === 'issues' && (() => {
+      const rank = (st: string) => (isOpenIssue(st) ? 0 : 1), prio: Record<string, number> = { High: 0, Medium: 1, Low: 2 }
+      const list = all.filter(t => t.issue && (issueView === 'all' || (issueView === 'open') === isOpenIssue(t.issue.status)))
+        .sort((a, b) => rank(a.issue!.status) - rank(b.issue!.status) || prio[a.issue!.priority] - prio[b.issue!.priority] || a.issue!.openedAt.localeCompare(b.issue!.openedAt))
+      return <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2"><select aria-label="Issue view" className={control} value={issueView} onChange={e => setIssueView(e.target.value as typeof issueView)}><option value="open">Open issues</option><option value="closed">Resolved &amp; ignored</option><option value="all">All issues</option></select><button type="button" className="text-xs font-medium text-indigo-700 underline" onClick={() => openGuide('guide-issues')}>How issues work</button></div>
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm"><table className="w-full min-w-[900px] text-left text-sm">
+          <thead className="bg-indigo-50 text-xs uppercase text-slate-600"><tr>{['Trigger', 'Issue', 'Priority', 'Developer', 'Opened', 'Last update', ''].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead>
+          <tbody>{list.map(t => <tr key={t.key} className="border-t hover:bg-slate-50">
+            <td className="p-3"><div className="font-semibold">{t.projectName} → <span className="font-mono">{t.functionName}</span></div><div className="text-xs text-slate-500">{t.email}{t.sheetName ? ` · ${t.sheetName}` : ''}</div></td>
+            <td className="p-3"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${issueStyle(t.issue!.status)}`}>{t.issue!.status}</span><div className="mt-1 text-xs text-slate-500">{t.issue!.kind} · now {statusLabel(t.status)}</div></td>
+            <td className="p-3"><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${priorityStyle[t.issue!.priority]}`}>{t.issue!.priority}</span></td>
+            <td className="p-3 text-xs">{t.assignee || <span className="text-slate-400">Unassigned</span>}</td>
+            <td className="p-3 text-xs">{ago(t.issue!.openedAt, data?.generatedAt)}</td>
+            <td className="p-3 text-xs">{ago(t.issue!.updatedAt, data?.generatedAt)}<div className="text-slate-500">{t.issue!.history[0]?.action}</div></td>
+            <td className="p-3"><button className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100" onClick={() => { setTab('dashboard'); setSelected(t.key); setAssignee(t.assignee || ''); setIssueEdit({ note: '' }) }}>Open</button></td>
+          </tr>)}
+            {!list.length && <tr><td colSpan={7} className="p-10 text-center text-slate-500">{issueView === 'open' ? '✅ No open issues.' : 'No issues in this view.'}</td></tr>}
+          </tbody></table></div>
+      </section>
+    })()}
+
     {tab === 'projects' && data && !data.oauthReady && <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5">
       <h2 className="font-semibold">Complete Google connection setup</h2>
       <p className="text-sm">Missing server configuration: {data.googleSetup.missing.join(', ')}. Add these in the Vercel project environment variables, then redeploy.</p>
@@ -235,6 +277,20 @@ export default function TriggerManagement() {
           <button type="button" className="text-xs font-medium text-indigo-700 underline" onClick={() => openGuide('guide-alerts')}>Who gets alerts?</button>
         </form>
         <p className="mt-3 text-xs text-slate-500">Last background sync: {stamp(data?.heartbeat)}{data && !data.cronConfigured && <span className="text-red-700"> · CRON_SECRET missing — background sync will not run</span>}</p>
+      </section>
+
+      <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">Bulk link scripts (CSV)</h2>
+        <p className="mt-1 flex flex-wrap gap-3 text-xs"><a className="font-medium text-indigo-700 underline" href={`data:text/csv;charset=utf-8,${encodeURIComponent(CSV_TEMPLATE)}`} download="trigger-scripts-template.csv">Download template</a><button type="button" className="font-medium text-indigo-700 underline" onClick={() => openGuide('guide-csv')}>How to fill it</button></p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input aria-label="CSV file" type="file" accept=".csv,text/csv" className="text-sm" onChange={e => { const file = e.target.files?.[0]; if (file) void file.text().then(t => { setCsvText(t); setCsvRows(null) }) }} />
+        </div>
+        <textarea aria-label="CSV text" rows={4} placeholder={'account,script,project_name\nowner@kairali.com,<Script ID or URL>,Leads automation'} value={csvText} onChange={e => { setCsvText(e.target.value); setCsvRows(null) }} className={`${control} mt-2 w-full font-mono text-xs`} />
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button disabled={busy || !csvText.trim()} className={control} onClick={() => perform(async () => { const r = await request('/api/trigger-monitor', { action: 'csvPreview', csv: csvText }); setCsvRows(r.rows) })}>Preview</button>
+          <button disabled={busy || !csvRows?.some(r => r.status === 'new')} className={primary} onClick={() => perform(async () => { const r = await request('/api/trigger-monitor', { action: 'csvImport', csv: csvText }); setCsvRows(null); setCsvText(''); setNotice(`${r.added} script${r.added === 1 ? '' : 's'} linked; ${r.mapped} checked with Google now${r.remaining ? `, ${r.remaining} more within the next background syncs` : ''}. ${r.skipped} row${r.skipped === 1 ? '' : 's'} skipped (already linked or invalid).`) })}>Import {csvRows ? csvRows.filter(r => r.status === 'new').length : ''} new</button>
+        </div>
+        {csvRows && <div className="mt-3 max-h-72 overflow-auto rounded-lg border"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-slate-50"><tr><th className="p-2">Row</th><th className="p-2">Account</th><th className="p-2">Script ID</th><th className="p-2">Name</th><th className="p-2">Result</th></tr></thead>
+          <tbody>{csvRows.map(r => <tr key={r.line} className="border-t"><td className="p-2">{r.line}</td><td className="p-2">{r.account}</td><td className="break-all p-2 font-mono">{r.scriptId || '—'}</td><td className="p-2">{r.name || '—'}</td><td className={`p-2 font-medium ${r.status === 'error' ? 'text-red-700' : r.status === 'new' ? 'text-emerald-700' : 'text-slate-500'}`}>{r.status === 'error' ? r.errors.join('; ') : r.status === 'new' ? 'Will be linked' : 'Already linked'}</td></tr>)}</tbody></table></div>}
       </section>
 
       <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">Link a sheet&apos;s script (shows the sheet name on its triggers)</h2>
@@ -294,14 +350,26 @@ export default function TriggerManagement() {
           <li><b>Fix notes</b> (in Details) record what went wrong and how it was fixed, so the next person finds the answer quickly.</li>
           <li>The account owner is also emailed when their Google connection stops working or is about to expire, with a reminder to Reconnect.</li>
         </ul></section>
-        <section id="guide-help" className="scroll-mt-20"><h3>6. Common problems</h3><ul>
+        <section id="guide-issues" className="scroll-mt-20"><h3>6. Issues</h3><ul>
+          <li>When a trigger starts failing or stops running, an <b>issue</b> opens automatically with a suggested priority (High: 5+ failures in a row or a frequent trigger stopped; Low: fails only occasionally).</li>
+          <li>Move it along in <b>Details → Issue</b>: <b>New → Acknowledged → In Progress → Fix Applied / Monitoring → Resolved</b>, or <b>Ignored</b> for known noise (no alerts). Add a comment with each step.</li>
+          <li>After <b>Fix Applied / Monitoring</b>, the card counts successful runs since the fix. If it fails again, the issue reopens to In Progress automatically.</li>
+          <li>Issues are never closed automatically — a person resolves them. Every change is kept in the issue history with name and time.</li>
+          <li>The <b>Issues</b> tab lists open issues by priority and age; click <b>Open</b> to jump to the trigger.</li>
+        </ul></section>
+        <section id="guide-csv" className="scroll-mt-20"><h3>7. Bulk link scripts (CSV)</h3><ol>
+          <li>Click <b>Download template</b> in Accounts &amp; Projects. Columns: <code>account</code> (the Google account that owns the trigger, already added on this page), <code>script</code> (Script ID or the script editor URL), <code>project_name</code> (optional).</li>
+          <li>Choose the file (or paste the rows) and click <b>Preview</b>. Each row shows <b>Will be linked</b>, <b>Already linked</b> or the error to fix.</li>
+          <li>Click <b>Import</b>. Google then confirms each script&apos;s name, sheet and functions; large files finish during the next background syncs.</li>
+        </ol></section>
+        <section id="guide-help" className="scroll-mt-20"><h3>8. Common problems</h3><ul>
           <li><b>&quot;Turn ON Google Apps Script API&quot;</b> — the account owner opens script.google.com/home/usersettings and switches it ON, then clicks Sync now.</li>
           <li><b>&quot;Permission missing or expired&quot;</b> — click <b>Reconnect</b>. While the Google app is in Testing mode, access expires every 7 days.</li>
-          <li><b>Connect button is disabled</b> — server setup is incomplete (see section 7).</li>
-          <li><b>&quot;Access blocked&quot; / &quot;not a test user&quot;</b> — add the account under Test users in Google Cloud (section 7).</li>
+          <li><b>Connect button is disabled</b> — server setup is incomplete (see section 9).</li>
+          <li><b>&quot;Access blocked&quot; / &quot;not a test user&quot;</b> — add the account under Test users in Google Cloud (section 9).</li>
           <li><b>A trigger is missing</b> — it appears after it runs at least once under a connected account.</li>
         </ul></section>
-        <section id="guide-admin" className="scroll-mt-20"><h3>7. One-time admin setup (Google Cloud + Vercel)</h3><ol>
+        <section id="guide-admin" className="scroll-mt-20"><h3>9. One-time admin setup (Google Cloud + Vercel)</h3><ol>
           <li>Google Cloud project → <b>Library</b>: enable <b>Google Apps Script API</b> and <b>Google Drive API</b>.</li>
           <li><b>OAuth consent screen</b>: Audience <b>External</b>; add every account under <b>Test users</b>; under Data access add the scopes <code>drive.metadata.readonly</code>, <code>script.processes</code>, <code>script.projects.readonly</code>.</li>
           <li><b>Clients → Create client → Web application</b>; redirect URI: <code className="break-all">{data?.googleSetup.callbackUrl || '<app url>/api/trigger-monitor/callback'}</code></li>
