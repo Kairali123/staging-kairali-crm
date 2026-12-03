@@ -5,6 +5,7 @@
 // We keep per-function aggregates, never every run: one busy account produces ~11k runs a day.
 import type { MonitorState } from './model'
 import type { Issue } from './issues'
+import { errorHint, type FnError } from './failure-email'
 
 export type GoogleProcess = { projectName?: string; functionName?: string; processType?: string; processStatus?: string; startTime?: string; duration?: string }
 export type FnRun = { at: string; ok: boolean; status: string; durationMs?: number }
@@ -24,6 +25,8 @@ export type FnStat = {
   alertedFor?: string
   /** Current or last issue for this trigger (see issues.ts). */
   issue?: Issue
+  /** Error text from Google's failure emails, newest first (see failure-email.ts). */
+  errors?: FnError[]
 }
 
 const OK = new Set(['COMPLETED'])
@@ -127,10 +130,14 @@ export function fnDashboard(s: MonitorState, now = Date.now()) {
     const sameName = s.projects.filter(p => p.email === f.email && p.name === f.projectName)
     const project = sameName.find(p => p.functions?.includes(f.functionName)) || (sameName.length === 1 ? sameName[0] : undefined)
     const authuser = '?authuser=' + encodeURIComponent(f.email)
+    // Error text from a failure email sent for this failing streak (or the day before it) beats the pattern guess.
+    const lastFailureAt = f.recent.find(r => !r.ok)?.at
+    const lastError = status === 'Failed' && f.errors?.[0] && lastFailureAt && Date.parse(f.errors[0].at) >= Date.parse(lastFailureAt) - 86400000 ? f.errors[0] : undefined
     return {
       ...f, status, snoozed, slow, intervalMs: interval, limitMs: limit, ok24, fail24,
-      diagnosis: diagnose({ status, recent: f.recent, consecutiveFailures, ok24, fail24, intervalMs: interval, limitMs: limit, slow }), successRate: ok24 + fail24 ? (ok24 / (ok24 + fail24)) * 100 : null, consecutiveFailures,
-      lastFailureAt: f.recent.find(r => !r.ok)?.at, lastSuccessAt: f.recent.find(r => r.ok)?.at,
+      lastError, diagnosisFromError: Boolean(lastError),
+      diagnosis: lastError ? errorHint(lastError.message) : diagnose({ status, recent: f.recent, consecutiveFailures, ok24, fail24, intervalMs: interval, limitMs: limit, slow }), successRate: ok24 + fail24 ? (ok24 / (ok24 + fail24)) * 100 : null, consecutiveFailures,
+      lastFailureAt, lastSuccessAt: f.recent.find(r => r.ok)?.at,
       scriptId: project?.scriptId, sheetId: project?.sheetId, sheetName: project?.sheetName, sheetOwner: project?.sheetOwner,
       sheetUrl: project?.sheetId ? `https://docs.google.com/spreadsheets/d/${project.sheetId}/edit${authuser}` : null,
       scriptUrl: project ? `https://script.google.com/home/projects/${project.scriptId}/edit${authuser}` : null,

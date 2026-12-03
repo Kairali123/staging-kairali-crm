@@ -5,7 +5,7 @@ const sandboxEnv={NEXTAUTH_SECRET:'test-only-secret-that-is-longer-than-32-bytes
 function load(file){file=path.resolve(file);if(cache[file])return cache[file].exports;const module={exports:{}};cache[file]=module;const req=id=>{
  if(id==='@/lib/authz'||id==='../authz')return {getSessionUser:req=>req.testUser||null};
  if(id==='@/lib/trigger-monitor/store')return {readMonitor:async()=>apiState,monitorTransaction:async fn=>{apiWrites++;return fn(apiState)}};
- if(id==='@/lib/trigger-monitor/google')return {scanAccount:async()=>({discovered:0}),syncProcesses:async()=>({runs:0}),mapProject:async()=>{}};
+ if(id==='@/lib/trigger-monitor/google')return {scanAccount:async()=>({discovered:0}),syncProcesses:async()=>({runs:0}),mapProject:async()=>{},syncFailureEmails:async()=>({emails:0,stored:0})};
  if(id.startsWith('@/'))return load(id.slice(2)+'.ts');
  if(id.startsWith('.'))return load(path.resolve(path.dirname(file),id+'.ts'));
  return require(id)};
@@ -142,4 +142,22 @@ test('API: CSV import links new scripts; issue changes are recorded with the sig
  assert.equal(res.status,200);assert.equal(body.added,1);assert.equal(body.skipped,1);assert.ok(s.projects.some(p=>p.scriptId==='newscript_123'));
  fns.ingestProcesses(s,email,[proc('P','bad','FAILED',Date.now()-60000)],Date.now());issues.syncIssues(s);
  assert.equal((await api.POST(req({action:'issue',key:fns.fnKey(email,'P','bad'),status:'In Progress',note:'Looking'},admin))).status,200);assert.equal(s.fns[0].issue.status,'In Progress');assert.equal(s.fns[0].issue.history[0].by,'Asha');
+});
+
+const fe=load('lib/trigger-monitor/failure-email.ts');
+const failureHtml='<table><tr><th>Start</th><th>Function</th><th>Error Message</th><th>Trigger</th><th>End</th></tr><tr><td>10/5/26 1:27:14 PM IST</td><td>syncStock</td><td>TypeError: Cannot read properties of undefined (reading &#39;split&#39;)<br>    at syncStock(SecondStage:59:36)</td><td>time-based</td><td>10/5/26 1:27:18 PM IST</td></tr></table>';
+test('failure email: parses the table, IST time and error text; ignores other subjects',()=>{
+ assert.equal(fe.parseFailureEmail('Hello',failureHtml),null);
+ const rows=fe.parseFailureEmail('Summary of failures for Google Apps Script: Stock tracker',failureHtml);
+ assert.equal(rows.length,1);assert.equal(rows[0].projectName,'Stock tracker');assert.equal(rows[0].functionName,'syncStock');
+ assert.equal(rows[0].at,'2026-10-05T07:57:14.000Z');assert.ok(rows[0].message.includes("reading 'split'"));assert.equal(fe.errorLocation(rows[0].message),'file SecondStage, line 59');
+});
+test('failure email: error text shows on the failing trigger, drives the diagnosis, and is stored once',()=>{
+ const {s}=setup();fns.ingestProcesses(s,email,[proc('Stock tracker','syncStock','FAILED',now-30*60000)],now);
+ const rows=fe.parseFailureEmail('Summary of failures for Google Apps Script: Stock tracker',failureHtml);
+ assert.equal(fe.ingestFailures(s,email,rows,new Date(now).toISOString()),1);assert.equal(fe.ingestFailures(s,email,rows,new Date(now).toISOString()),0);
+ assert.equal(fe.ingestFailures(s,'other@example.com',rows,new Date(now).toISOString()),0);
+ let r=fns.fnDashboard(s,now).rows[0];assert.ok(r.lastError.message.includes('split'));assert.equal(r.diagnosisFromError,true);assert.ok(r.diagnosis.cause.includes('line 59'));
+ assert.ok(mail.renderTriggerDigest(s,'https://crm.example.com',now).html.includes('Error from Google'));
+ fns.ingestProcesses(s,email,[proc('Stock tracker','syncStock','COMPLETED',now-1000)],now);r=fns.fnDashboard(s,now).rows[0];assert.equal(r.lastError,undefined);
 });

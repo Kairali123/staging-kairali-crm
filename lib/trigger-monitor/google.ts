@@ -3,7 +3,11 @@ import { decrypt, encrypt, appOrigin, googleClient } from './security'
 import { projectKey } from './model'
 import { readMonitor, monitorTransaction } from './store'
 import { ingestProcesses, type GoogleProcess } from './fns'
+import { SENDER, parseFailureEmail, ingestFailures } from './failure-email'
+export const GMAIL_SCOPE='https://www.googleapis.com/auth/gmail.readonly'
+/** Required scopes; Gmail (failure-email error text) is asked for but optional. */
 export const scopes = ['openid','email','https://www.googleapis.com/auth/drive.metadata.readonly','https://www.googleapis.com/auth/script.processes','https://www.googleapis.com/auth/script.projects.readonly']
+export const requestedScopes = [...scopes, GMAIL_SCOPE]
 export function oauthClient() {
   const {id,secret}=googleClient()
   if (!id || !secret) throw Error('Google OAuth is not configured')
@@ -46,6 +50,7 @@ export async function completeGoogleConnection(code: string, expectedEmail: stri
     if(tokens.refresh_token) a.refreshToken=encrypt(tokens.refresh_token)
     if(!a.refreshToken) throw Error('Offline access is required; reconnect and grant consent')
     a.connectedAt=new Date().toISOString();a.scanError=undefined;a.scanCursor=undefined
+    a.mailError=granted.includes(GMAIL_SCOPE)?undefined:'Gmail access not granted: error text will not be shown. Reconnect and allow "Read your email" to add it.'
   })
 }
 
@@ -111,5 +116,40 @@ export async function mapProject(email: string, scriptId: string) {
     const message=googleError(e)
     await monitorTransaction(s=>{const p=s.projects.find(x=>x.key===key);if(p){p.mapError=message;p.mappedAt=new Date().toISOString()}})
     throw Error(message)
+  }
+}
+
+type MailPart = { mimeType?: string; body?: { data?: string }; parts?: MailPart[]; headers?: { name: string; value: string }[] }
+function htmlOf(p: MailPart): string {
+  if (p.mimeType === 'text/html' && p.body?.data) return Buffer.from(p.body.data, 'base64url').toString('utf8')
+  for (const c of p.parts || []) { const h = htmlOf(c); if (h) return h }
+  return ''
+}
+/** Reads Google's "Summary of failures" emails from this account's own mailbox and stores the
+ *  error text on the matching triggers. Optional: without Gmail access it records why and returns. */
+export async function syncFailureEmails(email: string, maxMessages = 30) {
+  const startedAt = new Date()
+  try {
+    const { auth, account } = await authFor(email)
+    // Re-read the last hour each time (harmless: duplicates are skipped); first run looks back 3 days.
+    const since = account.mailSyncedAt ? Date.parse(account.mailSyncedAt) - 3600000 : startedAt.getTime() - 3 * 86400000
+    const q = `from:${SENDER} after:${Math.floor(since / 1000)}`
+    const list = (await auth.request<{ messages?: { id: string }[] }>({ url: `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${maxMessages}&q=${encodeURIComponent(q)}`, timeout: 20000 })).data.messages || []
+    const batches: { failures: NonNullable<ReturnType<typeof parseFailureEmail>>; receivedAt: string }[] = []
+    for (const { id } of list) {
+      const msg = (await auth.request<{ internalDate?: string; payload?: MailPart }>({ url: `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`, timeout: 20000 })).data
+      const subject = msg.payload?.headers?.find(h => h.name.toLowerCase() === 'subject')?.value || ''
+      const failures = parseFailureEmail(subject, htmlOf(msg.payload || {}))
+      if (failures?.length) batches.push({ failures, receivedAt: new Date(Number(msg.internalDate) || startedAt.getTime()).toISOString() })
+    }
+    let stored = 0
+    // ponytail: more than maxMessages failure emails since the last read -> the oldest are skipped; only the newest error matters.
+    await monitorTransaction(s => { for (const b of batches) stored += ingestFailures(s, email, b.failures, b.receivedAt); const a = s.accounts.find(x => x.email === email); if (a) { a.mailSyncedAt = startedAt.toISOString(); a.mailError = undefined } })
+    return { emails: list.length, stored }
+  } catch (e) {
+    const status = (e as { response?: { status?: number } })?.response?.status
+    const message = status === 403 || status === 401 ? 'Gmail access not granted: error text will not be shown. Reconnect and allow "Read your email" to add it.' : 'Reading failure emails failed; it will retry on the next sync.'
+    await monitorTransaction(s => { const a = s.accounts.find(x => x.email === email); if (a) a.mailError = message })
+    return { emails: 0, stored: 0, error: message }
   }
 }

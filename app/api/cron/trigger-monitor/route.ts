@@ -1,7 +1,7 @@
 import { NextRequest,NextResponse } from 'next/server'
 import { secureEqual } from '@/lib/trigger-monitor/security'
 import { readMonitor,monitorTransaction } from '@/lib/trigger-monitor/store'
-import { scanAccount, syncProcesses, mapProject } from '@/lib/trigger-monitor/google'
+import { scanAccount, syncProcesses, mapProject, syncFailureEmails } from '@/lib/trigger-monitor/google'
 import { runAlerts } from '@/lib/trigger-monitor/alerts'
 import { syncIssues } from '@/lib/trigger-monitor/issues'
 export const runtime='nodejs'
@@ -17,7 +17,9 @@ export async function GET(req:NextRequest){
   // Trigger runs for every connected account, then map up to 10 scripts whose project/sheet is unknown or older than a day.
   const started=Date.now(),connected=state.accounts.filter(a=>a.refreshToken).slice(0,20)
   let synced=0,mapped=0
-  for(const a of connected){if(Date.now()-started>200000)break;try{await syncProcesses(a.email,a.processSyncedAt?20:60);synced++}catch{failed++}}
+  for(const a of connected){if(Date.now()-started>200000)break;try{await syncProcesses(a.email,a.processSyncedAt?20:60);synced++}catch{failed++}
+   // Error text from Google's failure emails; never fails the run (no Gmail access is recorded on the account).
+   if(Date.now()-started<200000)await syncFailureEmails(a.email)}
   const dayAgo=new Date(Date.now()-86400000).toISOString()
   for(const p of state.projects.filter(p=>connected.some(a=>a.email===p.email)&&(!p.mappedAt||p.mappedAt<dayAgo)).slice(0,10)){if(Date.now()-started>240000)break;try{await mapProject(p.email,p.scriptId);mapped++}catch{failed++}}
   await monitorTransaction(s=>{s.heartbeat=new Date().toISOString()})
