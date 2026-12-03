@@ -1,7 +1,7 @@
 /**
  * DialShree Lead Lost Alert — same layout and flow as the KServe Lead Lost Alert.
- * Lists Critical Lost leads (sent to DialShree, no final disposition 72h+ after sending) from the
- * last 30 days, in day tiers 3–4 / 5–6 / 7+, using the exact reconciliation of /dialShree/lead-lost.
+ * Lists Critical Lost leads (sent to DialShree, no final disposition and not in the latest dialer hopper
+ * upload) from the last 30 days, in day tiers 0–4 / 5–6 / 7+, using the exact reconciliation of /dialShree/lead-lost.
  * Excel is attached and also downloadable from a signed link (no CRM login needed, expires in 7 days).
  */
 import ExcelJS from 'exceljs'
@@ -15,7 +15,7 @@ const LINK_TTL_MS = 7 * 86400000
 export interface DialShreeLostStats { total: number; tier3to4: number; tier5to6: number; tier7plus: number; noLog: number; notFinal: number }
 export interface DialShreeLostAlertData { reportDate: string; leads: PublicLead[]; stats: DialShreeLostStats }
 
-const tierOf = (days: number) => (days >= 7 ? '7+ Days (Critical)' : days >= 5 ? '5-6 Days (Overdue)' : '3-4 Days')
+const tierOf = (days: number) => (days >= 7 ? '7+ Days (Critical)' : days >= 5 ? '5-6 Days (Overdue)' : '0-4 Days')
 const tierColor = (days: number) => (days >= 7 ? '#dc2626' : days >= 5 ? '#d97706' : '#374151')
 
 /** Critical Lost leads sent in the 30 days up to and including reportDate (IST), oldest first. */
@@ -65,8 +65,8 @@ export async function buildDialShreeLostExcel(data: DialShreeLostAlertData): Pro
   summary.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } }
   summary.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } }
   summary.addRows([
-    { metric: 'Total Critical Lost Leads', count: stats.total, desc: `No final disposition 72h+ after sending (leads sent in the last ${WINDOW_DAYS} days)` },
-    { metric: '3 to 4 Days Pending', count: stats.tier3to4, desc: 'Pending 3–4 days since sending' },
+    { metric: 'Total Critical Lost Leads', count: stats.total, desc: `No final disposition and not in the latest dialer hopper file (leads sent in the last ${WINDOW_DAYS} days)` },
+    { metric: 'Up to 4 Days Pending', count: stats.tier3to4, desc: 'Pending 0–4 days since sending' },
     { metric: '5 to 6 Days Pending (Overdue)', count: stats.tier5to6, desc: 'Pending 5–6 days since sending' },
     { metric: '7+ Days Pending (Critical Escalation)', count: stats.tier7plus, desc: 'Pending 7 or more days since sending' },
     { metric: 'Lost - No Log Received', count: stats.noLog, desc: 'No call log received from DialShree at all' },
@@ -172,12 +172,12 @@ export function buildDialShreeLostAlertEmail(data: DialShreeLostAlertData, appUr
   </td></tr>
   <tr><td style="background:#fff;${side}"><!--email-intro--></td></tr>
   <tr><td class="content-padding" style="background:#fef2f2;${side}padding:14px 24px;font-size:13px;line-height:1.5;color:#991b1b;font-weight:700;">
-    ⚠️ ${stats.total} lead${stats.total !== 1 ? 's' : ''} sent to DialShree ${stats.total !== 1 ? 'have' : 'has'} not reached a final disposition (Critical Lost: 72+ hours pending).
+    ⚠️ ${stats.total} lead${stats.total !== 1 ? 's' : ''} sent to DialShree ${stats.total !== 1 ? 'have' : 'has'} not reached a final disposition (Critical Lost: not in the dialer hopper, so they will not be called again).
   </td></tr>
   <tr><td class="content-padding" style="background:#fff;padding:16px 24px;${side}">
     <table width="100%" cellpadding="0" cellspacing="0"><tr>
       ${kpi(stats.total, 'Total Critical Lost', '#fef2f2', '#dc2626', '#991b1b')}<td class="kpi-spacer" width="8"></td>
-      ${kpi(stats.tier3to4, '3–4 Days', '#f1f5f9', '#334155', '#334155')}<td class="kpi-spacer" width="8"></td>
+      ${kpi(stats.tier3to4, '0–4 Days', '#f1f5f9', '#334155', '#334155')}<td class="kpi-spacer" width="8"></td>
       ${kpi(stats.tier5to6, '5–6 Days (Overdue)', '#fef3c7', '#d97706', '#92400e')}<td class="kpi-spacer" width="8"></td>
       ${kpi(stats.tier7plus, '7+ Days (Critical)', '#fee2e2', '#991b1b', '#7f1d1d')}
     </tr></table>
@@ -198,7 +198,7 @@ export function buildDialShreeLostAlertEmail(data: DialShreeLostAlertData, appUr
     <div style="font-size:13px;font-weight:700;color:#92400e;">🎯 Action Required</div>
     <ul style="font-size:12px;color:#78350f;margin:8px 0 18px;padding-left:18px;line-height:1.7;">
       <li>Download the full Excel report to review every lost lead, its last outcome and the reason it is pending.</li>
-      <li>Call 7+ day leads first, then 5–6 day and 3–4 day leads; close each call with a final disposition.</li>
+      <li>Call 7+ day leads first, then 5–6 day and 0–4 day leads; close each call with a final disposition.</li>
       <li>"No Log" means the lead reached DialShree but was never called — please check it was queued.</li>
     </ul>
     <div style="text-align:center;">
