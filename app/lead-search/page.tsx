@@ -319,9 +319,9 @@ function renderJourneyCallCard(fu: FollowUp, idx: number, prevCall: FollowUp | n
     <div key={idx} className="space-y-2">
       {callGap && (
         <div className="flex items-center justify-center my-1.5">
-          <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-0.5 rounded-full flex items-center gap-1.5 shadow-xs">
-            <Clock className="h-3 w-3 text-amber-600" />
-            Time Gap from Previous Call: <strong className="text-amber-900">{callGap}</strong>
+          <span className="text-[10px] font-bold text-red-700 bg-red-50 border border-red-300 px-3 py-0.5 rounded-full flex items-center gap-1.5 shadow-xs">
+            <Clock className="h-3 w-3 text-red-600" />
+            Time Gap / TAT Delay from Previous Call: <strong className="text-red-900 font-extrabold">{callGap}</strong>
           </span>
         </div>
       )}
@@ -502,10 +502,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
   }
 
   const totalJourneyTat = isKserveNotQualified
-    ? calculateTat(lead.bufferArrival, lead.stagingDate || lead.assignedDate)
+    ? calculateTat(lead.bufferArrival, lead.stagingDate || lead.assignedDate || nowIso)
     : isDeleted
-    ? calculateTat(lead.bufferArrival, lead.assignedDate)
-    : calculateTat(lead.bufferArrival, lead.convertedDate || lastCall?.callDate || lead.assignedDate)
+    ? calculateTat(lead.bufferArrival, lead.assignedDate || nowIso)
+    : calculateTat(lead.bufferArrival, lead.convertedDate || lastCall?.callDate || lead.assignedDate || nowIso)
 
   // Current Ownership
   const currentOwner = isDeleted
@@ -518,6 +518,41 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
   // Time elapsed since last call
   const timeSinceLastCall = lastCall?.callDate ? calculateTat(lastCall.callDate, nowIso) : "—"
+
+  // Per-stage clear TAT delays (always resolved so every stage A..F shows its exact delay in red)
+  const tatStageA = lead.assignedDate
+    ? tatBufferToAssign
+    : calculateTat(lead.bufferArrival, nowIso)
+  const tatStageB =
+    !isDirect && tatBufferToStaging !== "—"
+      ? tatBufferToStaging
+      : tatStageA
+  const tatStageC = firstCall?.callDate
+    ? tatAssignToFirstCall
+    : isDeleted
+    ? tatStageA
+    : calculateTat(lead.assignedDate || lead.bufferArrival, nowIso)
+  const tatStageD =
+    intentFollowups.length > 0
+      ? evalFollowups.length > 0
+        ? calculateTat(intentFollowups[intentFollowups.length - 1].callDate, evalFollowups[0].callDate)
+        : isClosed
+        ? tatLastCallToOutcome
+        : timeSinceLastCall
+      : tatAssignToFirstCall !== "—"
+      ? tatAssignToFirstCall
+      : tatStageC
+  const tatStageE =
+    evalFollowups.length > 0
+      ? isConverted && lead.convertedDate
+        ? calculateTat(evalFollowups[evalFollowups.length - 1].callDate, lead.convertedDate)
+        : isClosed
+        ? tatLastCallToOutcome
+        : calculateTat(evalFollowups[evalFollowups.length - 1].callDate, nowIso)
+      : tatLastCallToOutcome !== "—"
+      ? tatLastCallToOutcome
+      : tatStageC
+  const tatStageF = totalJourneyTat
 
   const hasEvaluation =
     !isDeleted &&
@@ -555,6 +590,74 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
     if (isDeleted && stageNum > 3) return
     setActiveStage(prev => (prev === stageNum ? null : stageNum))
   }
+
+  const renderTopBoxLiveOverlay = (stageNum: number, isDarkText = false) => {
+    if (currentStageNumber !== stageNum) return null
+    const isWonHere = isConverted && stageNum === 6
+    const isEndedHere =
+      (isKserveNotQualified && stageNum === 2) ||
+      (isDeleted && stageNum === 3) ||
+      (isClosed && !isConverted && stageNum === 6)
+    return (
+      <>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent animate-journey-box-sheen"
+        />
+        <span
+          className={`mt-1 inline-flex items-center justify-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shadow-xs animate-journey-live-badge ${
+            isDarkText
+              ? "bg-slate-950 text-amber-300 border border-slate-800"
+              : "bg-black/35 text-amber-200 border border-white/40"
+          }`}
+        >
+          <span className="relative flex h-1.5 w-1.5">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-300 opacity-90" />
+            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-amber-300" />
+          </span>
+          {isWonHere ? "WON HERE" : isEndedHere ? "ENDED HERE" : "LIVE HERE"}
+        </span>
+      </>
+    )
+  }
+
+  const renderLiveStageCardBadge = (stageNum: number) => {
+    if (currentStageNumber !== stageNum) return null
+    const isWonHere = isConverted && stageNum === 6
+    const isEndedHere =
+      (isKserveNotQualified && stageNum === 2) ||
+      (isDeleted && stageNum === 3) ||
+      (isClosed && !isConverted && stageNum === 6)
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide border shadow-xs animate-journey-live-badge ${
+          isWonHere
+            ? "bg-emerald-600 text-white border-emerald-700"
+            : isEndedHere
+            ? "bg-rose-600 text-white border-rose-700"
+            : "bg-red-600 text-white border-red-700"
+        }`}
+      >
+        <span className="relative flex h-2 w-2">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-90" />
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-white" />
+        </span>
+        {isWonHere
+          ? "Converted Here"
+          : isEndedHere
+          ? "Stopped / Ended Here"
+          : "Live · Lead Stopped Here"}
+      </span>
+    )
+  }
+
+  const renderStageRedTatBadge = (label: string, tatValue: string) => (
+    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 border border-red-300 text-[11px] font-extrabold text-red-700 shadow-2xs whitespace-nowrap">
+      <Clock className="h-3 w-3 text-red-600 flex-shrink-0" />
+      <span>{label}:</span>
+      <strong className="text-red-800 underline decoration-red-400">{tatValue}</strong>
+    </span>
+  )
 
   return (
     <Dialog open onOpenChange={onClose}>
@@ -662,7 +765,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             </div>
 
             {/* 6 Color-Coded Funnel Stage Boxes: A (Red) -> B (Orange) -> C (Yellow) -> D (Green) -> E (Blue) -> F (Purple) */}
-            <div className="flex items-center overflow-x-auto pb-1 journey-scroll">
+            <div className="flex items-center overflow-x-auto py-1.5 px-1 journey-scroll">
               {/* Box A: Awareness (Red #d61f26) */}
               <div
                 onClick={() => toggleStage(1)}
@@ -671,8 +774,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     ? "linear-gradient(135deg, #ef4444, #991b1b)"
                     : "linear-gradient(135deg, #dc2626, #991b1b)",
                 }}
-                className={`flex-1 min-w-[125px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
-                  activeStage === 1
+                className={`relative overflow-hidden flex-1 min-w-[125px] px-2.5 py-2 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                  currentStageNumber === 1
+                    ? "animate-journey-current-box border-2 border-white"
+                    : activeStage === 1
                     ? "border-2 border-white shadow-[0_0_18px_rgba(239,68,68,0.65)] scale-[1.02]"
                     : "border border-red-300/80 shadow-xs"
                 }`}
@@ -686,10 +791,20 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 <span className="text-[10px] text-red-100 block truncate mt-0.5 font-medium">
                   Buffer Arrival
                 </span>
+                {renderTopBoxLiveOverlay(1)}
               </div>
 
               {/* Connector A -> B */}
-              <div className="h-[3px] w-3 sm:w-4 flex-shrink-0 bg-[#f97316]" />
+              <div
+                style={
+                  currentStageNumber >= 2
+                    ? { backgroundImage: "linear-gradient(90deg, #dc2626, #fde047, #f97316, #dc2626)" }
+                    : undefined
+                }
+                className={`h-[4px] w-3 sm:w-4 flex-shrink-0 rounded-full ${
+                  currentStageNumber >= 2 ? "animate-journey-connector" : "bg-orange-400/35"
+                }`}
+              />
 
               {/* Box B: Interest (Orange #f5821f) */}
               <div
@@ -701,8 +816,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     ? "linear-gradient(135deg, #fb923c, #c2410c)"
                     : "linear-gradient(135deg, rgba(249,115,22,0.35), rgba(194,65,12,0.35))",
                 }}
-                className={`flex-1 min-w-[125px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
-                  activeStage === 2
+                className={`relative overflow-hidden flex-1 min-w-[125px] px-2.5 py-2 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                  currentStageNumber === 2
+                    ? "animate-journey-current-box border-2 border-white"
+                    : activeStage === 2
                     ? "border-2 border-white shadow-[0_0_18px_rgba(251,146,60,0.65)] scale-[1.02]"
                     : isKserveNotQualified
                     ? "border-2 border-rose-300 shadow-[0_0_16px_rgba(251,113,133,0.5)]"
@@ -720,13 +837,23 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 <span className="text-[10px] text-orange-50 block truncate mt-0.5 font-medium">
                   {isKserveNotQualified ? "KServe Ended" : isDirect ? "Direct Bypass" : "KServe AI"}
                 </span>
+                {renderTopBoxLiveOverlay(2)}
               </div>
 
               {/* Stage C ONLY appears when NOT KServe Not Qualified */}
               {!isKserveNotQualified && (
                 <>
                   {/* Connector B -> C */}
-                  <div className={`h-[3px] w-3 sm:w-4 flex-shrink-0 ${currentStageNumber >= 3 ? "bg-[#facc15]" : "bg-yellow-400/35"}`} />
+                  <div
+                    style={
+                      currentStageNumber >= 3
+                        ? { backgroundImage: "linear-gradient(90deg, #f97316, #ffffff, #facc15, #f97316)" }
+                        : undefined
+                    }
+                    className={`h-[4px] w-3 sm:w-4 flex-shrink-0 rounded-full ${
+                      currentStageNumber >= 3 ? "animate-journey-connector" : "bg-yellow-400/35"
+                    }`}
+                  />
 
                   {/* Box C: Consideration (Yellow / Gold #facc15) */}
                   <div
@@ -738,14 +865,16 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                         ? "linear-gradient(135deg, #fde047, #eab308)"
                         : "linear-gradient(135deg, rgba(250,204,21,0.32), rgba(202,138,4,0.32))",
                     }}
-                    className={`flex-1 min-w-[130px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-105 active:scale-[0.98] ${
+                    className={`relative overflow-hidden flex-1 min-w-[130px] px-2.5 py-2 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-105 active:scale-[0.98] ${
                       isDeleted
                         ? "text-white border-2 border-rose-300 shadow-[0_0_16px_rgba(251,113,133,0.5)]"
                         : currentStageNumber >= 3 || activeStage === 3
                         ? "text-slate-950"
                         : "text-yellow-100"
                     } ${
-                      activeStage === 3
+                      currentStageNumber === 3
+                        ? "animate-journey-current-box border-2 border-white"
+                        : activeStage === 3
                         ? "border-2 border-white shadow-[0_0_18px_rgba(250,204,21,0.65)] scale-[1.02]"
                         : !isDeleted
                         ? "border border-yellow-300/85 shadow-xs"
@@ -775,6 +904,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     >
                       {isDeleted ? "Data Backup" : lead.assignedTo || "Sales Pending"}
                     </span>
+                    {renderTopBoxLiveOverlay(3, !isDeleted)}
                   </div>
                 </>
               )}
@@ -783,7 +913,16 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
               {!isKserveNotQualified && !isDeleted && (
                 <>
                   {/* Connector C -> D */}
-                  <div className={`h-[3px] w-3 sm:w-4 flex-shrink-0 ${currentStageNumber >= 4 ? "bg-[#22c55e]" : "bg-emerald-400/35"}`} />
+                  <div
+                    style={
+                      currentStageNumber >= 4
+                        ? { backgroundImage: "linear-gradient(90deg, #facc15, #ffffff, #22c55e, #facc15)" }
+                        : undefined
+                    }
+                    className={`h-[4px] w-3 sm:w-4 flex-shrink-0 rounded-full ${
+                      currentStageNumber >= 4 ? "animate-journey-connector" : "bg-emerald-400/35"
+                    }`}
+                  />
 
                   {/* Box D: Intent (Green #2ea44f — First Contact - Sales Pitch) */}
                   <div
@@ -794,8 +933,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                           ? "linear-gradient(135deg, #22c55e, #15803d)"
                           : "linear-gradient(135deg, rgba(34,197,94,0.34), rgba(21,128,61,0.34))",
                     }}
-                    className={`flex-1 min-w-[130px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
-                      activeStage === 4
+                    className={`relative overflow-hidden flex-1 min-w-[130px] px-2.5 py-2 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                      currentStageNumber === 4
+                        ? "animate-journey-current-box border-2 border-white"
+                        : activeStage === 4
                         ? "border-2 border-white shadow-[0_0_18px_rgba(34,197,94,0.65)] scale-[1.02]"
                         : "border border-emerald-300/80 shadow-xs"
                     }`}
@@ -809,10 +950,20 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     <span className="text-[10px] text-emerald-50 block truncate mt-0.5 font-medium">
                       First Contact · {intentFollowups.length} Call{intentFollowups.length === 1 ? "" : "s"}
                     </span>
+                    {renderTopBoxLiveOverlay(4)}
                   </div>
 
                   {/* Connector D -> E */}
-                  <div className={`h-[3px] w-3 sm:w-4 flex-shrink-0 ${currentStageNumber >= 5 ? "bg-[#0284c7]" : "bg-sky-400/35"}`} />
+                  <div
+                    style={
+                      currentStageNumber >= 5
+                        ? { backgroundImage: "linear-gradient(90deg, #22c55e, #ffffff, #0284c7, #22c55e)" }
+                        : undefined
+                    }
+                    className={`h-[4px] w-3 sm:w-4 flex-shrink-0 rounded-full ${
+                      currentStageNumber >= 5 ? "animate-journey-connector" : "bg-sky-400/35"
+                    }`}
+                  />
 
                   {/* Box E: Evaluation (Blue #0284c7 — Meeting - Followup - Negotiation) */}
                   <div
@@ -823,8 +974,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                           ? "linear-gradient(135deg, #0ea5e9, #0369a1)"
                           : "linear-gradient(135deg, rgba(14,165,233,0.34), rgba(3,105,161,0.34))",
                     }}
-                    className={`flex-1 min-w-[132px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
-                      activeStage === 5
+                    className={`relative overflow-hidden flex-1 min-w-[132px] px-2.5 py-2 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                      currentStageNumber === 5
+                        ? "animate-journey-current-box border-2 border-white"
+                        : activeStage === 5
                         ? "border-2 border-white shadow-[0_0_18px_rgba(56,189,248,0.65)] scale-[1.02]"
                         : "border border-sky-300/80 shadow-xs"
                     }`}
@@ -838,10 +991,20 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     <span className="text-[10px] text-sky-50 block truncate mt-0.5 font-medium">
                       Meeting/Followup · {evalFollowups.length}
                     </span>
+                    {renderTopBoxLiveOverlay(5)}
                   </div>
 
                   {/* Connector E -> F */}
-                  <div className={`h-[3px] w-3 sm:w-4 flex-shrink-0 ${currentStageNumber >= 6 ? "bg-[#a855f7]" : "bg-purple-400/35"}`} />
+                  <div
+                    style={
+                      currentStageNumber >= 6
+                        ? { backgroundImage: "linear-gradient(90deg, #0284c7, #ffffff, #a855f7, #0284c7)" }
+                        : undefined
+                    }
+                    className={`h-[4px] w-3 sm:w-4 flex-shrink-0 rounded-full ${
+                      currentStageNumber >= 6 ? "animate-journey-connector" : "bg-purple-400/35"
+                    }`}
+                  />
 
                   {/* Box F: Purchase (Purple #6d3b9e — Converted / Closing) */}
                   <div
@@ -852,8 +1015,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                           ? "linear-gradient(135deg, #9333ea, #581c87)"
                           : "linear-gradient(135deg, rgba(147,51,234,0.36), rgba(88,28,135,0.36))",
                     }}
-                    className={`flex-1 min-w-[125px] px-2.5 py-2.5 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
-                      activeStage === 6
+                    className={`relative overflow-hidden flex-1 min-w-[125px] px-2.5 py-2 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                      currentStageNumber === 6
+                        ? "animate-journey-current-box border-2 border-white"
+                        : activeStage === 6
                         ? "border-2 border-white shadow-[0_0_18px_rgba(168,85,247,0.65)] scale-[1.02]"
                         : "border border-purple-300/80 shadow-xs"
                     }`}
@@ -867,6 +1032,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     <span className="text-[10px] text-purple-100 block truncate mt-0.5 font-medium">
                       {isConverted ? "Converted ✓" : isClosed ? lead.finalStatus : "In Progress"}
                     </span>
+                    {renderTopBoxLiveOverlay(6)}
                   </div>
                 </>
               )}
@@ -876,11 +1042,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
           {/* Single-Line Inline Metrics Bar */}
           <div className="mt-3 rounded-xl bg-white/[0.07] border border-white/15 px-3.5 py-2.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="w-7 h-7 rounded-full bg-indigo-500/25 border border-indigo-400/30 flex items-center justify-center flex-shrink-0">
-                <Clock className="h-3.5 w-3.5 text-amber-300" />
+              <span className="w-7 h-7 rounded-full bg-red-500/25 border border-red-400/40 flex items-center justify-center flex-shrink-0">
+                <Clock className="h-3.5 w-3.5 text-red-300" />
               </span>
               <span className="text-xs text-slate-200 whitespace-nowrap">
-                Total Journey TAT: <strong className="text-sm font-extrabold text-amber-300 ml-0.5">{totalJourneyTat}</strong>
+                Total Journey TAT: <strong className="text-sm font-extrabold text-red-300 bg-red-500/20 border border-red-400/40 px-2 py-0.5 rounded-md ml-0.5">{totalJourneyTat}</strong>
               </span>
             </div>
 
@@ -971,17 +1137,24 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* STAGE A: AWARENESS — BUFFER ARRIVAL (RED #d61f26)         */}
             {/* ========================================================= */}
             <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#d61f26] ${
-              activeStage === 1
+              currentStageNumber === 1
+                ? "bg-white border-red-500 animate-journey-current-card"
+                : activeStage === 1
                 ? "bg-white border-red-400 ring-2 ring-red-100 shadow-md"
                 : "bg-white border-red-200/80 hover:border-red-300"
             }`}>
               <div 
                 onClick={() => toggleStage(1)}
-                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none bg-red-50/35 hover:bg-red-50/65 transition-colors"
+                className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
+                  currentStageNumber === 1 ? "bg-red-50/75 hover:bg-red-100/75" : "bg-red-50/35 hover:bg-red-50/65"
+                }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#d61f26]">
-                    A
+                  <div className="relative w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#d61f26]">
+                    {currentStageNumber === 1 && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-65" />
+                    )}
+                    <span className="relative">A</span>
                   </div>
                   <Badge className="bg-[#d61f26] text-white border-red-700 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
                     Awareness
@@ -991,6 +1164,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       <h4 className="text-sm font-bold text-slate-900">
                         Awareness — Buffer Arrival (Lead Ingestion)
                       </h4>
+                      {renderLiveStageCardBadge(1)}
                       <span className="text-slate-300">|</span>
                       <span className="text-xs text-slate-600 inline-flex items-center gap-1 font-medium">
                         <Calendar className="h-3.5 w-3.5 text-red-500" />
@@ -1003,11 +1177,14 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       Category: <strong className="text-slate-800">{lead.category || "—"}</strong>
                       <span className="mx-2 text-slate-300">|</span>
                       Company: <strong className="text-slate-800">{lead.company || "—"}</strong>
+                      <span className="mx-2 text-slate-300">|</span>
+                      <span className="text-red-600 font-bold">TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageA}</strong></span>
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                  {renderStageRedTatBadge("TAT Delay", tatStageA)}
                   <button 
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleStage(1) }}
@@ -1072,9 +1249,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                   </div>
 
                   <div className="flex items-center justify-center pt-2">
-                    <span className="text-xs font-bold text-red-800 bg-red-50 border border-red-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                    <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
                       <Clock className="h-3.5 w-3.5 text-red-600" />
-                      Delay from Ingestion to Sales Assignment: <strong className="text-red-950 underline">{tatBufferToAssign}</strong>
+                      {lead.assignedDate ? "Delay from Ingestion to Sales Assignment:" : "Unassigned Waiting TAT Delay:"}{" "}
+                      <strong className="text-red-900 font-extrabold underline">{tatStageA}</strong>
                     </span>
                   </div>
                 </div>
@@ -1085,7 +1263,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* STAGE B: INTEREST — ROUTING & QUALIFICATION (ORANGE)      */}
             {/* ========================================================= */}
             <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#f5821f] ${
-              activeStage === 2
+              currentStageNumber === 2
+                ? "bg-white border-red-500 animate-journey-current-card"
+                : activeStage === 2
                 ? isKserveNotQualified
                   ? "bg-white border-rose-400 ring-2 ring-rose-100 shadow-md"
                   : "bg-white border-orange-400 ring-2 ring-orange-100 shadow-md"
@@ -1094,14 +1274,21 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
               <div 
                 onClick={() => toggleStage(2)}
                 className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
-                  isKserveNotQualified ? "bg-rose-50/45 hover:bg-rose-50/70" : "bg-orange-50/40 hover:bg-orange-50/70"
+                  isKserveNotQualified
+                    ? "bg-rose-50/60 hover:bg-rose-50/80"
+                    : currentStageNumber === 2
+                    ? "bg-orange-100/65 hover:bg-orange-100/85"
+                    : "bg-orange-50/40 hover:bg-orange-50/70"
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className={`w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs ${
+                  <div className={`relative w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs ${
                     isKserveNotQualified ? "bg-rose-600" : "bg-[#f5821f]"
                   }`}>
-                    B
+                    {currentStageNumber === 2 && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-65" />
+                    )}
+                    <span className="relative">B</span>
                   </div>
                   <Badge className={`text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0 ${
                     isKserveNotQualified
@@ -1117,6 +1304,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                           ? "Interest — KServe AI Voice Not Qualified (Journey Ended)"
                           : `Interest — Routing Decision (${isDirect ? "Direct Route" : "KServe AI Voice"})`}
                       </h4>
+                      {renderLiveStageCardBadge(2)}
                       {isDirect ? (
                         <Badge className="bg-orange-100 text-orange-900 border border-orange-300 text-[10px] font-bold">
                           ⚡ Skipped AI Calling
@@ -1126,12 +1314,13 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       )}
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-1">
-                      Routing TAT Delay: <strong className="text-slate-800">{tatBufferToAssign}</strong> · {isDirect ? "Directly forwarded to sales dialer" : `KServe Agent: ${lead.kserveAgentName || "KServe AI Bot"}${lead.kserveDisposition ? ` · Outcome: ${lead.kserveDisposition}` : ""}`}
+                      <span className="text-red-600 font-bold">Routing TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageB}</strong></span> · {isDirect ? "Directly forwarded to sales dialer" : `KServe Agent: ${lead.kserveAgentName || "KServe AI Bot"}${lead.kserveDisposition ? ` · Outcome: ${lead.kserveDisposition}` : ""}`}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                  {renderStageRedTatBadge("TAT Delay", tatStageB)}
                   <button 
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleStage(2) }}
@@ -1208,10 +1397,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                               <polygon points="144,28 156,36 142,42" fill="#eab308" />
                             </svg>
                           </div>
-                          <div className="bg-orange-100 border border-orange-300 px-3 py-1 rounded-full shadow-xs text-center -mt-2">
-                            <span className="text-[11px] font-extrabold text-orange-900 flex items-center justify-center gap-1">
-                              <Clock className="h-3 w-3 text-orange-600" />
-                              Routing Delay TAT: <span className="underline decoration-orange-500">{tatBufferToAssign}</span>
+                          <div className="bg-red-50 border border-red-300 px-3 py-1 rounded-full shadow-xs text-center -mt-2">
+                            <span className="text-[11px] font-extrabold text-red-700 flex items-center justify-center gap-1">
+                              <Clock className="h-3 w-3 text-red-600" />
+                              Routing Delay TAT: <span className="underline decoration-red-500 text-red-900">{tatStageB}</span>
                             </span>
                           </div>
                         </div>
@@ -1246,8 +1435,8 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                           <span className="font-bold text-slate-800">{lead.kserveDisposition || "—"}</span>
                         </div>
                         <div>
-                          <span className="text-slate-400 font-medium block">Processing TAT:</span>
-                          <span className="font-bold text-orange-700">{tatBufferToStaging}</span>
+                          <span className="text-slate-400 font-medium block">Processing TAT Delay:</span>
+                          <span className="font-extrabold text-red-600">{tatStageB}</span>
                         </div>
                       </div>
                     </div>
@@ -1255,14 +1444,14 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
                   <div className="flex items-center justify-center pt-1">
                     {isKserveNotQualified ? (
-                      <span className="text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
-                        <XCircle className="h-3.5 w-3.5 text-rose-600" />
-                        KServe Marked Not Qualified — Journey Ended at B · Interest
+                      <span className="text-xs font-bold text-red-800 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                        <XCircle className="h-3.5 w-3.5 text-red-600" />
+                        KServe Marked Not Qualified — Journey Ended at B · Interest (TAT Delay: <strong className="text-red-950 underline">{tatStageB}</strong>)
                       </span>
                     ) : (
-                      <span className="text-xs font-bold text-orange-900 bg-orange-50 border border-orange-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
-                        <Clock className="h-3.5 w-3.5 text-orange-600" />
-                        Delay to Sales Assignment: <strong className="text-orange-950 underline">{tatBufferToAssign}</strong>
+                      <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                        <Clock className="h-3.5 w-3.5 text-red-600" />
+                        Delay to Sales Assignment: <strong className="text-red-900 font-extrabold underline">{tatStageA}</strong>
                       </span>
                     )}
                   </div>
@@ -1275,21 +1464,30 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* ========================================================= */}
             {!isKserveNotQualified && (
             <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#eab308] ${
-              activeStage === 3
+              currentStageNumber === 3
+                ? "bg-white border-red-500 animate-journey-current-card"
+                : activeStage === 3
                 ? "bg-white border-yellow-400 ring-2 ring-yellow-100 shadow-md"
                 : "bg-white border-yellow-300/80 hover:border-yellow-400"
             }`}>
               <div 
                 onClick={() => toggleStage(3)}
                 className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
-                  isDeleted ? "bg-rose-50/45 hover:bg-rose-50/70" : "bg-yellow-50/45 hover:bg-yellow-50/75"
+                  isDeleted
+                    ? "bg-rose-50/60 hover:bg-rose-50/80"
+                    : currentStageNumber === 3
+                    ? "bg-yellow-100/70 hover:bg-yellow-100/90"
+                    : "bg-yellow-50/45 hover:bg-yellow-50/75"
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 font-black text-sm shadow-xs ${
+                  <div className={`relative w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 font-black text-sm shadow-xs ${
                     isDeleted ? "bg-rose-600 text-white" : "bg-[#facc15] text-slate-950 border border-yellow-500/40"
                   }`}>
-                    C
+                    {currentStageNumber === 3 && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-65" />
+                    )}
+                    <span className="relative">C</span>
                   </div>
                   <Badge className={`text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0 ${
                     isDeleted
@@ -1307,6 +1505,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                           ? "Consideration — KServe AI Routing (Awaiting Sales Handoff)"
                           : "Consideration — Sales Assignment"}
                       </h4>
+                      {renderLiveStageCardBadge(3)}
                       <Badge
                         variant="outline"
                         className={`text-[10px] font-bold ${
@@ -1325,17 +1524,18 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-1">
                       {isDeleted ? (
-                        <>Delete Reason: <strong className="text-rose-700">{lead.assignReason || "No actionable enquiry details"}</strong></>
+                        <>Delete Reason: <strong className="text-rose-700">{lead.assignReason || "No actionable enquiry details"}</strong> · <span className="text-red-600 font-bold">TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageC}</strong></span></>
                       ) : isKserveOnly ? (
-                        <>Sent to KServe: <strong className="text-amber-800">{formatDate(lead.assignedDate)}</strong> · Not yet transferred to a Sales Person</>
+                        <>Sent to KServe: <strong className="text-amber-800">{formatDate(lead.assignedDate)}</strong> · <span className="text-red-600 font-bold">Waiting TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageC}</strong></span></>
                       ) : (
-                        <>Assigned On: <strong className="text-slate-800">{formatDate(lead.assignedDate)}</strong> · 1st Call TAT: <strong className="text-slate-800">{tatAssignToFirstCall}</strong></>
+                        <>Assigned On: <strong className="text-slate-800">{formatDate(lead.assignedDate)}</strong> · <span className="text-red-600 font-bold">{firstCall ? "1st Call TAT Delay:" : "Pending Call TAT Delay:"} <strong className="text-red-700 font-extrabold">{tatStageC}</strong></span></>
                       )}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                  {renderStageRedTatBadge(firstCall ? "1st Call Delay" : "TAT Delay", tatStageC)}
                   <button 
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleStage(3) }}
@@ -1374,9 +1574,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       <span className="text-slate-400 font-medium block mb-0.5">Assignment Timestamp:</span>
                       <span className="font-bold text-slate-800">{formatDate(lead.assignedDate)}</span>
                     </div>
-                    <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                      <span className="text-slate-400 font-medium block mb-0.5">Delay to 1st Outreach Call:</span>
-                      <span className="font-bold text-amber-700">{tatAssignToFirstCall}</span>
+                    <div className="bg-red-50/60 p-3 rounded-lg border border-red-200 shadow-xs">
+                      <span className="text-red-600 font-semibold block mb-0.5">{firstCall ? "Delay to 1st Outreach Call:" : "Waiting Delay Since Assignment:"}</span>
+                      <span className="font-extrabold text-red-700 text-sm">{tatStageC}</span>
                     </div>
                     {lead.assignReason && (
                       <div className={`p-3 rounded-lg border shadow-xs sm:col-span-2 lg:col-span-3 ${isDeleted ? "bg-rose-50/70 border-rose-200" : "bg-white border-slate-200"}`}>
@@ -1390,19 +1590,20 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
                   {isDeleted ? (
                     <div className="flex items-center justify-center pt-1">
-                      <span className="text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
-                        <XCircle className="h-3.5 w-3.5 text-rose-600" />
-                        Data Backup - Deleted — Journey Ended at C · Consideration
+                      <span className="text-xs font-bold text-red-800 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                        <XCircle className="h-3.5 w-3.5 text-red-600" />
+                        Data Backup - Deleted — Journey Ended at C · Consideration (TAT Delay: <strong className="text-red-950 underline">{tatStageC}</strong>)
                       </span>
                     </div>
-                  ) : firstCall ? (
+                  ) : (
                     <div className="flex items-center justify-center pt-1">
-                      <span className="text-xs font-bold text-amber-900 bg-yellow-50 border border-yellow-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
-                        <Clock className="h-3.5 w-3.5 text-amber-600" />
-                        Assignment → 1st Follow-up Call Delay: <strong className="text-amber-950 underline">{tatAssignToFirstCall}</strong>
+                      <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                        <Clock className="h-3.5 w-3.5 text-red-600" />
+                        {firstCall ? "Assignment → 1st Follow-up Call Delay:" : "Pending 1st Sales Call Waiting Delay:"}{" "}
+                        <strong className="text-red-900 font-extrabold underline">{tatStageC}</strong>
                       </span>
                     </div>
-                  ) : null}
+                  )}
                 </div>
               )}
             </div>
@@ -1417,17 +1618,24 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* STAGE D: INTENT — FIRST CONTACT - SALES PITCH (GREEN)     */}
             {/* ========================================================= */}
             <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#2ea44f] ${
-              activeStage === 4
+              currentStageNumber === 4
+                ? "bg-white border-red-500 animate-journey-current-card"
+                : activeStage === 4
                 ? "bg-white border-emerald-400 ring-2 ring-emerald-100 shadow-md"
                 : "bg-white border-emerald-200/85 hover:border-emerald-300"
             }`}>
               <div 
                 onClick={() => toggleStage(4)}
-                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none bg-emerald-50/40 hover:bg-emerald-50/70 transition-colors"
+                className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
+                  currentStageNumber === 4 ? "bg-emerald-100/65 hover:bg-emerald-100/85" : "bg-emerald-50/40 hover:bg-emerald-50/70"
+                }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#2ea44f]">
-                    D
+                  <div className="relative w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#2ea44f]">
+                    {currentStageNumber === 4 && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-65" />
+                    )}
+                    <span className="relative">D</span>
                   </div>
                   <Badge className="bg-[#2ea44f] text-white border-emerald-700 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
                     Intent
@@ -1437,17 +1645,19 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       <h4 className="text-sm font-bold text-slate-900">
                         Intent — First Contact - Sales Pitch
                       </h4>
+                      {renderLiveStageCardBadge(4)}
                       <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">
                         📞 {intentFollowups.length} Initial / Pitch Call{intentFollowups.length === 1 ? "" : "s"}
                       </Badge>
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-1">
-                      Currently With: <strong className="text-slate-800">{currentOwner}</strong> · 1st Call Delay: <strong className="text-emerald-700">{tatAssignToFirstCall}</strong> · Last Call → Final Outcome Delay: <strong className="text-emerald-800">{tatLastCallToOutcome}</strong>
+                      Currently With: <strong className="text-slate-800">{currentOwner}</strong> · <span className="text-red-600 font-bold">1st Call Delay: <strong className="text-red-700 font-extrabold">{tatAssignToFirstCall !== "—" ? tatAssignToFirstCall : tatStageC}</strong></span> · <span className="text-red-600 font-bold">Stage TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageD}</strong></span>
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                  {renderStageRedTatBadge("TAT Delay", tatStageD)}
                   <button 
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleStage(4) }}
@@ -1514,12 +1724,12 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     </div>
 
                     <div className="space-y-1">
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 flex items-center gap-1">
-                        <Clock className="h-3 w-3 text-rose-500" /> Delay Since Last Call
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-red-600 flex items-center gap-1">
+                        <Clock className="h-3 w-3 text-red-600" /> Delay Since Last Call
                       </span>
-                      <p className="text-sm font-extrabold text-rose-700">{timeSinceLastCall}</p>
-                      <span className="text-[11px] text-slate-500">
-                        {tatAssignToFirstCall !== "—" ? `1st Call Delay: ${tatAssignToFirstCall}` : "No delay recorded"}
+                      <p className="text-sm font-extrabold text-red-700">{timeSinceLastCall}</p>
+                      <span className="text-[11px] text-red-600 font-bold">
+                        {tatAssignToFirstCall !== "—" ? `1st Call Delay: ${tatAssignToFirstCall}` : `Waiting Delay: ${tatStageC}`}
                       </span>
                     </div>
                   </div>
@@ -1546,9 +1756,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                   )}
 
                   <div className="flex items-center justify-center pt-2">
-                    <span className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
-                      <Clock className="h-3.5 w-3.5 text-emerald-600" />
-                      Last Call → Final Outcome Delay: <strong className="text-emerald-950 underline">{tatLastCallToOutcome}</strong>
+                    <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                      <Clock className="h-3.5 w-3.5 text-red-600" />
+                      Stage D Intent TAT Delay: <strong className="text-red-900 font-extrabold underline">{tatStageD}</strong>
                     </span>
                   </div>
                 </div>
@@ -1559,17 +1769,24 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* STAGE E: EVALUATION — MEETING / FOLLOWUP / NEGOTIATION    */}
             {/* ========================================================= */}
             <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#0284c7] ${
-              activeStage === 5
+              currentStageNumber === 5
+                ? "bg-white border-red-500 animate-journey-current-card"
+                : activeStage === 5
                 ? "bg-white border-sky-400 ring-2 ring-sky-100 shadow-md"
                 : "bg-white border-sky-200/85 hover:border-sky-300"
             }`}>
               <div 
                 onClick={() => toggleStage(5)}
-                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none bg-sky-50/40 hover:bg-sky-50/70 transition-colors"
+                className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
+                  currentStageNumber === 5 ? "bg-sky-100/65 hover:bg-sky-100/85" : "bg-sky-50/40 hover:bg-sky-50/70"
+                }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#0284c7]">
-                    E
+                  <div className="relative w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#0284c7]">
+                    {currentStageNumber === 5 && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-65" />
+                    )}
+                    <span className="relative">E</span>
                   </div>
                   <Badge className="bg-[#0284c7] text-white border-sky-700 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
                     Evaluation
@@ -1579,17 +1796,19 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       <h4 className="text-sm font-bold text-slate-900">
                         Evaluation — Meeting - Followup - Negotiation
                       </h4>
+                      {renderLiveStageCardBadge(5)}
                       <Badge className="bg-sky-100 text-sky-900 border border-sky-300 text-[10px] font-bold">
                         🤝 {evalFollowups.length} Evaluation Follow-up{evalFollowups.length === 1 ? "" : "s"}
                       </Badge>
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-1">
-                      Last Call → Final Outcome Delay: <strong className="text-sky-800">{tatLastCallToOutcome}</strong> · {evalFollowups.length > 0 ? `Latest Eval: ${formatDate(evalFollowups[evalFollowups.length - 1].callDate)}` : "Awaiting Meeting / Follow-up / Negotiation"}
+                      <span className="text-red-600 font-bold">Evaluation TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageE}</strong></span> · {evalFollowups.length > 0 ? `Latest Eval: ${formatDate(evalFollowups[evalFollowups.length - 1].callDate)}` : "Awaiting Meeting / Follow-up / Negotiation"}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                  {renderStageRedTatBadge("TAT Delay", tatStageE)}
                   <button 
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleStage(5) }}
@@ -1639,9 +1858,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                   )}
 
                   <div className="flex items-center justify-center pt-2">
-                    <span className="text-xs font-bold text-sky-900 bg-sky-50 border border-sky-200 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
-                      <Clock className="h-3.5 w-3.5 text-sky-600" />
-                      Last Call → Final Outcome Delay: <strong className="text-sky-950 underline">{tatLastCallToOutcome}</strong>
+                    <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                      <Clock className="h-3.5 w-3.5 text-red-600" />
+                      Last Call → Final Outcome TAT Delay: <strong className="text-red-900 font-extrabold underline">{tatStageE}</strong>
                     </span>
                   </div>
                 </div>
@@ -1652,17 +1871,24 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* STAGE F: PURCHASE — FINAL CLOSING & CONVERSION (PURPLE)   */}
             {/* ========================================================= */}
             <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#6d3b9e] ${
-              activeStage === 6
+              currentStageNumber === 6
+                ? "bg-white border-red-500 animate-journey-current-card"
+                : activeStage === 6
                 ? "bg-white border-purple-400 ring-2 ring-purple-100 shadow-md"
                 : "bg-white border-purple-200/85 hover:border-purple-300"
             }`}>
               <div 
                 onClick={() => toggleStage(6)}
-                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none bg-purple-50/40 hover:bg-purple-50/70 transition-colors"
+                className={`p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors ${
+                  currentStageNumber === 6 ? "bg-purple-100/65 hover:bg-purple-100/85" : "bg-purple-50/40 hover:bg-purple-50/70"
+                }`}
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#6d3b9e]">
-                    F
+                  <div className="relative w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-[#6d3b9e]">
+                    {currentStageNumber === 6 && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-65" />
+                    )}
+                    <span className="relative">F</span>
                   </div>
                   <Badge className="bg-[#6d3b9e] text-white border-purple-800 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
                     Purchase
@@ -1672,6 +1898,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       <h4 className="text-sm font-bold text-slate-900">
                         {isConverted ? "Purchase — Deal Converted & Won" : isClosed ? "Purchase — Final Closing Outcome" : "Purchase — Current Closing Status"}
                       </h4>
+                      {renderLiveStageCardBadge(6)}
                       <Badge className={`text-[10px] font-bold px-2 py-0.5 ${getFinalStatusColor(lead.finalStatus)}`}>
                         {lead.finalStatus || "Follow-up In Progress"}
                       </Badge>
@@ -1682,12 +1909,13 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       )}
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-1">
-                      Total Pipeline TAT: <strong className="text-slate-800">{totalJourneyTat}</strong> · {lead.convertedDate ? `Closed on: ${formatDate(lead.convertedDate)}` : "Pending final purchase outcome"}
+                      <span className="text-red-600 font-bold">Total Pipeline TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageF}</strong></span> · {lead.convertedDate ? `Closed on: ${formatDate(lead.convertedDate)}` : "Pending final purchase outcome"}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
+                <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                  {renderStageRedTatBadge("Total TAT", tatStageF)}
                   <button 
                     type="button"
                     onClick={(e) => { e.stopPropagation(); toggleStage(6) }}
@@ -1735,11 +1963,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       )}
                     </div>
 
-                    <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
-                      <span className="text-slate-400 font-medium block mb-1">Total Pipeline Journey TAT:</span>
-                      <span className="font-extrabold text-slate-800 text-base flex items-center gap-1">
-                        <Clock className="h-4 w-4 text-purple-600" />
-                        {totalJourneyTat}
+                    <div className="bg-red-50/60 p-3.5 rounded-lg border border-red-200 shadow-xs">
+                      <span className="text-red-600 font-semibold block mb-1">Total Pipeline Journey TAT Delay:</span>
+                      <span className="font-extrabold text-red-700 text-base flex items-center gap-1">
+                        <Clock className="h-4 w-4 text-red-600" />
+                        {tatStageF}
                       </span>
                     </div>
                   </div>

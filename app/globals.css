@@ -405,6 +405,92 @@
   animation: funnelTitleShimmer 3.2s linear infinite;
 }
 
+/* View Journey Modal — Live Current Stage Box & Accordion Card Animations */
+@keyframes journeyCurrentBoxPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px #ffffff,
+      0 0 0 4px rgba(250, 204, 21, 0.45),
+      0 0 18px rgba(250, 204, 21, 0.75);
+    transform: translateY(0) scale(1.03);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2.5px #ffffff,
+      0 0 0 6px rgba(250, 204, 21, 0.85),
+      0 0 28px rgba(251, 191, 36, 0.95);
+    transform: translateY(-1.5px) scale(1.045);
+  }
+}
+
+.animate-journey-current-box {
+  animation: journeyCurrentBoxPulse 1.6s ease-in-out infinite;
+  z-index: 10;
+}
+
+@keyframes journeyBoxSheenSweep {
+  0% {
+    transform: translateX(-130%) skewX(-22deg);
+  }
+  65%,
+  100% {
+    transform: translateX(230%) skewX(-22deg);
+  }
+}
+
+.animate-journey-box-sheen {
+  animation: journeyBoxSheenSweep 2.4s ease-in-out infinite;
+}
+
+@keyframes journeyConnectorStream {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+.animate-journey-connector {
+  background-size: 200% 100%;
+  animation: journeyConnectorStream 1.4s linear infinite;
+}
+
+@keyframes journeyCurrentCardGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgba(220, 38, 38, 0.45),
+      0 4px 16px rgba(220, 38, 38, 0.14);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px rgba(220, 38, 38, 0.92),
+      0 6px 24px rgba(220, 38, 38, 0.28);
+  }
+}
+
+.animate-journey-current-card {
+  animation: journeyCurrentCardGlow 1.5s ease-in-out infinite;
+}
+
+@keyframes journeyLiveBadgeBlink {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(0.97);
+  }
+}
+
+.animate-journey-live-badge {
+  animation: journeyLiveBadgeBlink 1.25s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-funnel-band,
   .animate-funnel-callout,
@@ -414,7 +500,12 @@
   .animate-pending-dash,
   .animate-cone-sheen,
   .animate-funnel-ping,
-  .animate-funnel-shimmer-bar {
+  .animate-funnel-shimmer-bar,
+  .animate-journey-current-box,
+  .animate-journey-box-sheen,
+  .animate-journey-connector,
+  .animate-journey-current-card,
+  .animate-journey-live-badge {
     animation: none !important;
   }
 }
