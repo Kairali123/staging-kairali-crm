@@ -64,6 +64,10 @@ import {
   CheckCircle2,
   Plus,
   Minus,
+  Copy,
+  Check,
+  ExternalLink,
+  MessageSquare,
 } from "lucide-react"
 
 interface FollowUp {
@@ -83,6 +87,22 @@ interface FollowUp {
   source?: string
 }
 
+interface KserveAttempt {
+  id: string
+  kserveLeadId: string
+  callSubId?: string
+  callDate?: string
+  duration?: string
+  callStatus?: string
+  endReason?: string
+  disposition?: string
+  qualification?: string
+  summary?: string
+  remarks?: string
+  nextAction?: string
+  recordingUrl?: string
+}
+
 interface LeadJourney {
   leadId: string
   clientName: string
@@ -97,6 +117,18 @@ interface LeadJourney {
   category: string
   company: string
   companyRaw?: string
+  enquirySubject?: string
+  enquiryNotes?: string
+  conversationSummary?: string
+  websiteName?: string
+  preferredContact?: string
+  preferredContactTime?: string
+  enquiryCountry?: string
+  enquiryPriority?: string
+  bufferSheetName?: string
+  sentStatus?: string
+  orderTakenBy?: string
+  orderSavedStatus?: string
   assignedTo: string
   salesPerson?: string
   currentHolder?: string
@@ -109,8 +141,30 @@ interface LeadJourney {
   routingType?: string
   kserveStatus: string
   kserveRoute: string
+  kserveRecordId?: string
+  kserveLeadId?: string
+  kserveCallSubId?: string
   kserveAgentName: string
   kserveDisposition: string
+  kserveSummary?: string
+  kserveRemarks?: string
+  kserveNextAction?: string
+  kserveCallDuration?: string
+  kserveCallStartTime?: string
+  kserveCallEndTime?: string
+  kserveCallStatus?: string
+  kserveCallEndReason?: string
+  kserveFinalOutcome?: string
+  kserveCustomerIntent?: string
+  kserveEngagement?: string
+  kserveServiceCategory?: string
+  kserveNextAssigned?: string
+  kserveTargetChannel?: string
+  kserveRecordingUrl?: string
+  kserveTranscriptUrl?: string
+  kserveTranscript?: string
+  kserveAttemptCount?: number
+  kserveAttempts?: KserveAttempt[]
   qualificationStatus: string
   stagingDate: string
   finalStatus: string
@@ -390,6 +444,18 @@ function renderJourneyCallCard(fu: FollowUp, idx: number, prevCall: FollowUp | n
             </Badge>
           )}
 
+          {fu.plannedDate && formatDate(fu.plannedDate) !== "—" && (
+            <Badge variant="outline" className="text-[11px] font-semibold text-amber-800 bg-amber-50 border-amber-200 flex items-center gap-1">
+              <Calendar className="h-3 w-3 text-amber-600" /> Next Follow-up: {formatDate(fu.plannedDate)}
+            </Badge>
+          )}
+
+          {fu.source && (
+            <Badge variant="outline" className="text-[10px] text-slate-500 border-slate-200 bg-slate-50">
+              {fu.source === "fms" ? "DialShree / Sales FMS" : fu.source === "activity" ? "AppSheet Activity" : fu.source}
+            </Badge>
+          )}
+
           {fu.transferTo && (
             <Badge className="text-xs font-bold bg-purple-100 text-purple-800 border-purple-200 flex items-center gap-1 shadow-xs">
               <Share2 className="h-3 w-3 text-purple-600" />
@@ -399,7 +465,11 @@ function renderJourneyCallCard(fu: FollowUp, idx: number, prevCall: FollowUp | n
 
           {fu.recordingUrl && (
             <a
-              href={fu.recordingUrl}
+              href={
+                fu.recordingUrl.startsWith("http://")
+                  ? `/api/recording?url=${encodeURIComponent(fu.recordingUrl)}`
+                  : fu.recordingUrl
+              }
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 rounded-full transition-colors ml-auto shadow-xs"
@@ -584,11 +654,33 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
   // Accordion state: by default null = all stages minimized!
   const [activeStage, setActiveStage] = useState<number | null>(null)
+  const [copiedKserveKey, setCopiedKserveKey] = useState<string>("")
+  const [showKserveTranscript, setShowKserveTranscript] = useState<boolean>(false)
 
-  const toggleStage = (stageNum: number) => {
+  const handleCopyValue = (val: string, key: string) => {
+    if (!val) return
+    navigator.clipboard?.writeText(val).catch(() => {})
+    setCopiedKserveKey(key)
+    setTimeout(() => {
+      setCopiedKserveKey(prev => (prev === key ? "" : prev))
+    }, 1800)
+  }
+
+  const toggleStage = (stageNum: number, fromTopBar = false) => {
     if (isKserveNotQualified && stageNum > 2) return
     if (isDeleted && stageNum > 3) return
-    setActiveStage(prev => (prev === stageNum ? null : stageNum))
+    setActiveStage(prev => {
+      const next = prev === stageNum ? null : stageNum
+      if (next !== null && fromTopBar && typeof document !== "undefined") {
+        requestAnimationFrame(() => {
+          document.getElementById(`journey-stage-card-${stageNum}`)?.scrollIntoView({
+            behavior: "smooth",
+            block: "nearest",
+          })
+        })
+      }
+      return next
+    })
   }
 
   const renderTopBoxLiveOverlay = (stageNum: number, isDarkText = false) => {
@@ -768,7 +860,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             <div className="flex items-center overflow-x-auto py-1.5 px-1 journey-scroll">
               {/* Box A: Awareness (Red #d61f26) */}
               <div
-                onClick={() => toggleStage(1)}
+                onClick={() => toggleStage(1, true)}
                 style={{
                   background: activeStage === 1
                     ? "linear-gradient(135deg, #ef4444, #991b1b)"
@@ -808,7 +900,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
               {/* Box B: Interest (Orange #f5821f) */}
               <div
-                onClick={() => toggleStage(2)}
+                onClick={() => toggleStage(2, true)}
                 style={{
                   background: isKserveNotQualified
                     ? "linear-gradient(135deg, #be123c, #881337)"
@@ -857,7 +949,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
                   {/* Box C: Consideration (Yellow / Gold #facc15) */}
                   <div
-                    onClick={() => toggleStage(3)}
+                    onClick={() => toggleStage(3, true)}
                     style={{
                       background: isDeleted
                         ? "linear-gradient(135deg, #be123c, #881337)"
@@ -926,7 +1018,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
                   {/* Box D: Intent (Green #2ea44f — First Contact - Sales Pitch) */}
                   <div
-                    onClick={() => toggleStage(4)}
+                    onClick={() => toggleStage(4, true)}
                     style={{
                       background:
                         currentStageNumber >= 4 || activeStage === 4
@@ -967,7 +1059,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
                   {/* Box E: Evaluation (Blue #0284c7 — Meeting - Followup - Negotiation) */}
                   <div
-                    onClick={() => toggleStage(5)}
+                    onClick={() => toggleStage(5, true)}
                     style={{
                       background:
                         currentStageNumber >= 5 || activeStage === 5
@@ -1008,7 +1100,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
                   {/* Box F: Purchase (Purple #6d3b9e — Converted / Closing) */}
                   <div
-                    onClick={() => toggleStage(6)}
+                    onClick={() => toggleStage(6, true)}
                     style={{
                       background:
                         currentStageNumber >= 6 || activeStage === 6
@@ -1136,7 +1228,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* ========================================================= */}
             {/* STAGE A: AWARENESS — BUFFER ARRIVAL (RED #d61f26)         */}
             {/* ========================================================= */}
-            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#d61f26] ${
+            <div
+              id="journey-stage-card-1"
+              className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#d61f26] ${
               currentStageNumber === 1
                 ? "bg-white border-red-500 animate-journey-current-card"
                 : activeStage === 1
@@ -1213,13 +1307,25 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 <div className="p-4 sm:p-5 border-t border-red-100 bg-gradient-to-b from-red-50/30 to-white space-y-4">
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                      <span className="text-slate-400 font-medium block mb-0.5">Arrival Date &amp; Time:</span>
+                      <span className="text-slate-400 font-medium block mb-0.5">Buffer Arrival Date &amp; Time:</span>
                       <span className="font-bold text-slate-800">{formatDate(lead.bufferArrival)}</span>
                     </div>
+                    {lead.enquiryDate && lead.enquiryDate !== lead.bufferArrival && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Enquiry Captured Time:</span>
+                        <span className="font-bold text-slate-800">{formatDate(lead.enquiryDate)}</span>
+                      </div>
+                    )}
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                       <span className="text-slate-400 font-medium block mb-0.5">Verified Lead Source:</span>
-                      <span className="font-bold text-slate-800">{lead.leadSource || "Website / Organic"}</span>
+                      <span className="font-bold text-slate-800">{lead.verifiedSource || lead.leadSource || "Website / Organic"}</span>
                     </div>
+                    {lead.dataSource && lead.dataSource !== (lead.verifiedSource || lead.leadSource) && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Raw Data Source:</span>
+                        <span className="font-bold text-slate-800">{lead.dataSource}</span>
+                      </div>
+                    )}
                     <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                       <span className="text-slate-400 font-medium block mb-0.5">Lead Category:</span>
                       <span className="font-bold text-slate-800">{lead.category || "General"}</span>
@@ -1243,10 +1349,61 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                     {lead.email && (
                       <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs sm:col-span-2">
                         <span className="text-slate-400 font-medium block mb-0.5">Email ID:</span>
-                        <span className="font-bold text-slate-800">{lead.email}</span>
+                        <span className="font-bold text-slate-800 break-all">{lead.email}</span>
+                      </div>
+                    )}
+                    {lead.websiteName && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Website / Landing Source:</span>
+                        <span className="font-bold text-slate-800 break-all">{lead.websiteName}</span>
+                      </div>
+                    )}
+                    {(lead.preferredContact || lead.preferredContactTime) && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Preferred Contact / Time:</span>
+                        <span className="font-bold text-slate-800">
+                          {[lead.preferredContact, lead.preferredContactTime].filter(Boolean).join(" · ")}
+                        </span>
+                      </div>
+                    )}
+                    {(lead.enquiryCountry || lead.enquiryPriority) && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Country / Priority:</span>
+                        <span className="font-bold text-slate-800">
+                          {[lead.enquiryCountry, lead.enquiryPriority].filter(Boolean).join(" · ")}
+                        </span>
                       </div>
                     )}
                   </div>
+
+                  {(lead.enquirySubject || lead.conversationSummary || lead.enquiryNotes) && (
+                    <div className="bg-white p-3.5 rounded-xl border border-red-200/80 shadow-xs space-y-2 text-xs">
+                      {lead.enquirySubject && (
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                            Enquiry Subject:
+                          </span>
+                          <p className="font-bold text-slate-800 mt-0.5">{lead.enquirySubject}</p>
+                        </div>
+                      )}
+                      {lead.conversationSummary && (
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-red-700 block">
+                            Initial Enquiry / Conversation Summary:
+                          </span>
+                          <p className="text-slate-700 whitespace-pre-line leading-relaxed mt-0.5">{lead.conversationSummary}</p>
+                        </div>
+                      )}
+                      {lead.enquiryNotes && (
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                            Raw Enquiry Notes:
+                          </span>
+                          <p className="text-slate-600 whitespace-pre-line leading-relaxed mt-0.5">{lead.enquiryNotes}</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="flex items-center justify-center pt-2">
                     <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
@@ -1262,7 +1419,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* ========================================================= */}
             {/* STAGE B: INTEREST — ROUTING & QUALIFICATION (ORANGE)      */}
             {/* ========================================================= */}
-            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#f5821f] ${
+            <div
+              id="journey-stage-card-2"
+              className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#f5821f] ${
               currentStageNumber === 2
                 ? "bg-white border-red-500 animate-journey-current-card"
                 : activeStage === 2
@@ -1314,7 +1473,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       )}
                     </div>
                     <p className="text-xs text-slate-500 truncate mt-1">
-                      <span className="text-red-600 font-bold">Routing TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageB}</strong></span> · {isDirect ? "Directly forwarded to sales dialer" : `KServe Agent: ${lead.kserveAgentName || "KServe AI Bot"}${lead.kserveDisposition ? ` · Outcome: ${lead.kserveDisposition}` : ""}`}
+                      <span className="text-red-600 font-bold">Routing TAT Delay: <strong className="text-red-700 font-extrabold">{tatStageB}</strong></span>
+                      {" · "}
+                      {isDirect
+                        ? "Directly forwarded to sales dialer"
+                        : `KServe ID: ${lead.kserveLeadId || "Pending Dial"} · Agent: ${lead.kserveAgentName || "KServe AI Bot"}${lead.kserveDisposition ? ` · Outcome: ${lead.kserveDisposition}` : ""}`}
                     </p>
                   </div>
                 </div>
@@ -1348,8 +1511,8 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
               {activeStage === 2 && (
                 <div className="p-4 sm:p-5 border-t border-orange-100 bg-gradient-to-b from-orange-50/30 to-white space-y-4">
                   {isDirect ? (
-                    <div className="p-4 rounded-xl border border-orange-300 bg-gradient-to-br from-orange-50/80 via-amber-50/50 to-orange-50/60 shadow-xs">
-                      <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+                    <div className="p-4 rounded-xl border border-orange-300 bg-gradient-to-br from-orange-50/80 via-amber-50/50 to-orange-50/60 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between flex-wrap gap-2">
                         <div className="flex items-center gap-2">
                           <span className="flex h-2.5 w-2.5 relative">
                             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-75" />
@@ -1373,7 +1536,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                             <Bot className="h-4 w-4 text-slate-400" /> KServe Voice Queue
                           </div>
                           <p className="text-[11px] text-slate-500 mt-1">
-                            0 AI calls triggered. Lead skipped qualification queue.
+                            0 AI calls triggered (KServe ID: Not Applicable — Direct Route).
                           </p>
                         </div>
 
@@ -1407,38 +1570,327 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
                         <div className="md:col-span-4 bg-white border border-emerald-300 rounded-xl p-3 shadow-xs">
                           <div className="flex items-center gap-1.5 text-emerald-800 font-bold text-xs mb-1">
-                            <Sparkles className="h-4 w-4 text-emerald-600" /> Direct to Sales Agent
+                            <Sparkles className="h-4 w-4 text-emerald-600" /> Direct to Sales Agent / Queue
                           </div>
+                          <p className="text-[11px] text-slate-700 font-semibold mb-1">
+                            Target: <span className="text-emerald-900 font-extrabold">{lead.assignedTo || "Pending Assignment"}</span>
+                          </p>
                           <p className="text-[11px] text-slate-600 leading-snug">
                             <span className="font-semibold text-slate-800">Reason:</span>{" "}
                             {lead.assignReason || "Sent directly to sales dialer (Mobile Available & Call Preferred)"}
                           </p>
                         </div>
                       </div>
+
+                      {lead.conversationSummary && (
+                        <div className="bg-white/95 p-3 rounded-xl border border-orange-200 text-xs">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-orange-800 block mb-0.5">
+                            Enquiry / Routing Summary:
+                          </span>
+                          <p className="text-slate-700 whitespace-pre-line leading-relaxed">{lead.conversationSummary}</p>
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <div className="bg-white border border-orange-200 rounded-xl p-4 shadow-xs space-y-3">
-                      <div className="flex items-center justify-between flex-wrap gap-2">
-                        <div className="flex items-center gap-2">
+                    <div className="bg-white border border-orange-200 rounded-xl p-4 shadow-xs space-y-3.5">
+                      {/* Header Row */}
+                      <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-orange-100">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <Bot className="h-4 w-4 text-orange-600" />
-                          <span className="font-bold text-xs text-orange-950">KServe AI Voice Processing Details</span>
+                          <span className="font-extrabold text-xs sm:text-sm text-orange-950">
+                            KServe AI Voice Call, Summary &amp; Remarks
+                          </span>
+                          {(lead.kserveAttemptCount || 0) > 0 && (
+                            <Badge variant="outline" className="text-[10px] font-bold text-orange-800 bg-orange-50 border-orange-200">
+                              {lead.kserveAttemptCount} AI Call Attempt{lead.kserveAttemptCount === 1 ? "" : "s"}
+                            </Badge>
+                          )}
                         </div>
-                        {getKserveStatusBadge(lead.kserveStatus, lead.kserveRoute)}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {lead.kserveRecordingUrl && (
+                            <a
+                              href={
+                                lead.kserveRecordingUrl.startsWith("http://")
+                                  ? `/api/recording?url=${encodeURIComponent(lead.kserveRecordingUrl)}`
+                                  : lead.kserveRecordingUrl
+                              }
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1 rounded-full transition-colors shadow-2xs"
+                            >
+                              <Volume2 className="h-3 w-3 text-indigo-600" /> Listen KServe Audio
+                            </a>
+                          )}
+                          {lead.kserveTranscriptUrl && (
+                            <a
+                              href={lead.kserveTranscriptUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 px-2.5 py-1 rounded-full transition-colors shadow-2xs"
+                            >
+                              <ExternalLink className="h-3 w-3 text-slate-600" /> Transcript Sheet
+                            </a>
+                          )}
+                          {getKserveStatusBadge(lead.kserveStatus, lead.kserveRoute)}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                        <div>
-                          <span className="text-slate-400 font-medium block">KServe Agent:</span>
+
+                      {/* Prominent KServe ID + Call Sub ID Row */}
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+                        <div className="lg:col-span-8 bg-orange-50/60 p-3 rounded-xl border border-orange-200/90 flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-orange-800 block mb-0.5">
+                              KServe ID (AI Voice Lead ID):
+                            </span>
+                            {lead.kserveLeadId ? (
+                              <span className="font-mono font-bold text-slate-900 text-xs break-all select-all">
+                                {lead.kserveLeadId}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-amber-800 text-xs">
+                                Awaiting KServe Dial Generation (Initial Lead ID: <span className="font-mono">{lead.leadId}</span>)
+                              </span>
+                            )}
+                          </div>
+                          {lead.kserveLeadId && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(lead.kserveLeadId || "", "kserve-id")}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white hover:bg-orange-100 text-orange-900 border border-orange-300 text-[10px] font-bold transition-colors flex-shrink-0 cursor-pointer shadow-2xs"
+                              title="Copy KServe ID"
+                            >
+                              {copiedKserveKey === "kserve-id" ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-600" />
+                                  <span className="text-emerald-700">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3 text-orange-700" />
+                                  <span>Copy ID</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="lg:col-span-4 bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block mb-0.5">
+                              KServe Call Sub ID / Record:
+                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono font-extrabold text-slate-900 text-xs">
+                                {lead.kserveCallSubId || "—"}
+                              </span>
+                              {lead.kserveRecordId && (
+                                <Badge variant="outline" className="text-[10px] font-mono text-slate-600 border-slate-300 bg-white">
+                                  #{lead.kserveRecordId}
+                                </Badge>
+                              )}
+                            </div>
+                          </div>
+                          {lead.kserveCallSubId && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyValue(lead.kserveCallSubId || "", "kserve-sub")}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[10px] font-bold transition-colors flex-shrink-0 cursor-pointer"
+                              title="Copy Call Sub ID"
+                            >
+                              {copiedKserveKey === "kserve-sub" ? (
+                                <Check className="h-3 w-3 text-emerald-600" />
+                              ) : (
+                                <Copy className="h-3 w-3 text-slate-500" />
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Metadata Grid */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 text-xs">
+                        <div className="bg-slate-50/80 p-2.5 rounded-lg border border-slate-200/80">
+                          <span className="text-slate-400 font-medium block mb-0.5">KServe Agent:</span>
                           <span className="font-bold text-slate-800">{lead.kserveAgentName || "Automated AI Bot"}</span>
                         </div>
-                        <div>
-                          <span className="text-slate-400 font-medium block">KServe Disposition:</span>
-                          <span className="font-bold text-slate-800">{lead.kserveDisposition || "—"}</span>
+                        <div className="bg-slate-50/80 p-2.5 rounded-lg border border-slate-200/80">
+                          <span className="text-slate-400 font-medium block mb-0.5">KServe Call Date &amp; Time:</span>
+                          <span className="font-bold text-slate-800">
+                            {formatDate(lead.kserveCallStartTime || lead.stagingDate)}
+                          </span>
                         </div>
-                        <div>
-                          <span className="text-slate-400 font-medium block">Processing TAT Delay:</span>
-                          <span className="font-extrabold text-red-600">{tatStageB}</span>
+                        <div className="bg-slate-50/80 p-2.5 rounded-lg border border-slate-200/80">
+                          <span className="text-slate-400 font-medium block mb-0.5">Call Status &amp; Duration:</span>
+                          <span className="font-bold text-slate-800 capitalize">
+                            {lead.kserveCallStatus || "Queued"}
+                            {lead.kserveCallDuration ? ` · ${lead.kserveCallDuration}` : ""}
+                          </span>
+                        </div>
+                        <div className="bg-red-50/70 p-2.5 rounded-lg border border-red-200">
+                          <span className="text-red-600 font-semibold block mb-0.5">Processing TAT Delay:</span>
+                          <span className="font-extrabold text-red-700">{tatStageB}</span>
+                        </div>
+                        <div className="bg-slate-50/80 p-2.5 rounded-lg border border-slate-200/80">
+                          <span className="text-slate-400 font-medium block mb-0.5">KServe Disposition / Outcome:</span>
+                          <span className="font-bold text-slate-800">
+                            {lead.kserveFinalOutcome || lead.kserveDisposition || "—"}
+                          </span>
+                        </div>
+                        {lead.kserveCallEndReason && (
+                          <div className="bg-slate-50/80 p-2.5 rounded-lg border border-slate-200/80">
+                            <span className="text-slate-400 font-medium block mb-0.5">Call End Reason:</span>
+                            <span className="font-bold text-slate-800">{lead.kserveCallEndReason}</span>
+                          </div>
+                        )}
+                        {(lead.kserveCustomerIntent || lead.kserveEngagement) && (
+                          <div className="bg-slate-50/80 p-2.5 rounded-lg border border-slate-200/80">
+                            <span className="text-slate-400 font-medium block mb-0.5">Intent / Engagement:</span>
+                            <span className="font-bold text-slate-800 capitalize">
+                              {[
+                                lead.kserveCustomerIntent ? `Intent: ${lead.kserveCustomerIntent}` : "",
+                                lead.kserveEngagement ? `Engagement: ${lead.kserveEngagement}` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          </div>
+                        )}
+                        {(lead.kserveNextAssigned || lead.kserveTargetChannel || lead.kserveServiceCategory) && (
+                          <div className="bg-slate-50/80 p-2.5 rounded-lg border border-slate-200/80">
+                            <span className="text-slate-400 font-medium block mb-0.5">KServe Routed To:</span>
+                            <span className="font-bold text-slate-800">
+                              {[lead.kserveNextAssigned, lead.kserveTargetChannel, lead.kserveServiceCategory]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* KServe AI Call Summary + KServe Remarks / Additional Notes */}
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs pt-0.5">
+                        <div className="p-3.5 rounded-xl bg-orange-50/55 border border-orange-200/90 space-y-1.5">
+                          <div className="flex items-center gap-1.5 text-orange-900 font-extrabold text-[11px] uppercase tracking-wider">
+                            <Sparkles className="h-3.5 w-3.5 text-orange-600 flex-shrink-0" />
+                            <span>KServe AI Call Summary</span>
+                          </div>
+                          {lead.kserveSummary ? (
+                            <p className="text-slate-800 whitespace-pre-line leading-relaxed font-medium">
+                              {lead.kserveSummary}
+                            </p>
+                          ) : lead.conversationSummary ? (
+                            <div>
+                              <p className="text-slate-700 whitespace-pre-line leading-relaxed">
+                                {lead.conversationSummary}
+                              </p>
+                              <span className="text-[10px] text-slate-400 italic block mt-1">
+                                (Showing initial enquiry summary — KServe AI voice summary not yet generated)
+                              </span>
+                            </div>
+                          ) : (
+                            <p className="text-slate-400 italic">
+                              No KServe AI call summary generated yet (call pending or unanswered).
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-amber-50/55 border border-amber-200/90 space-y-2">
+                          <div className="flex items-center gap-1.5 text-amber-950 font-extrabold text-[11px] uppercase tracking-wider">
+                            <MessageSquare className="h-3.5 w-3.5 text-amber-600 flex-shrink-0" />
+                            <span>KServe Remarks &amp; Customer Notes</span>
+                          </div>
+                          {lead.kserveRemarks ? (
+                            <p className="text-slate-800 whitespace-pre-line leading-relaxed font-medium">
+                              {lead.kserveRemarks}
+                            </p>
+                          ) : (
+                            <p className="text-slate-500 italic">
+                              {lead.kserveSummary
+                                ? "No separate manual remarks — full context captured in KServe AI Call Summary."
+                                : lead.assignReason || "No KServe remarks recorded yet."}
+                            </p>
+                          )}
+                          {lead.kserveNextAction && (
+                            <div className="pt-1.5 border-t border-amber-200/80">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 block">
+                                KServe Recommended Next Action:
+                              </span>
+                              <p className="text-slate-800 font-semibold mt-0.5 leading-snug">
+                                {lead.kserveNextAction}
+                              </p>
+                            </div>
+                          )}
                         </div>
                       </div>
+
+                      {/* Collapsible KServe Call Transcript Snippet */}
+                      {lead.kserveTranscript && (
+                        <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/70">
+                          <button
+                            type="button"
+                            onClick={() => setShowKserveTranscript(prev => !prev)}
+                            className="w-full px-3.5 py-2 flex items-center justify-between text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <FileText className="h-3.5 w-3.5 text-orange-600" />
+                              KServe Voice Call Transcript
+                            </span>
+                            <span className="text-[11px] text-orange-700 font-extrabold">
+                              {showKserveTranscript ? "Hide Transcript ▲" : "View Transcript ▼"}
+                            </span>
+                          </button>
+                          {showKserveTranscript && (
+                            <div className="p-3.5 border-t border-slate-200 bg-white max-h-52 overflow-y-auto text-xs text-slate-700 whitespace-pre-line leading-relaxed font-normal">
+                              {lead.kserveTranscript}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Multi-attempt KServe Dial History when > 1 attempt exists */}
+                      {lead.kserveAttempts && lead.kserveAttempts.length > 1 && (
+                        <div className="pt-1 space-y-2">
+                          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                            All KServe AI Dial Attempts ({lead.kserveAttempts.length}):
+                          </span>
+                          <div className="space-y-2">
+                            {lead.kserveAttempts.map((att, idx) => (
+                              <div
+                                key={att.id || `${att.kserveLeadId}-${idx}`}
+                                className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/75 text-xs space-y-1"
+                              >
+                                <div className="flex items-center justify-between flex-wrap gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <Badge variant="outline" className="text-[10px] font-bold bg-white border-orange-200 text-orange-800">
+                                      Attempt #{lead.kserveAttempts!.length - idx}
+                                    </Badge>
+                                    <span className="font-mono text-[11px] font-bold text-slate-800 break-all">
+                                      KServe ID: {att.kserveLeadId || "—"}
+                                    </span>
+                                    {att.callSubId && (
+                                      <Badge variant="outline" className="text-[10px] font-mono bg-white text-slate-600 border-slate-300">
+                                        Sub: {att.callSubId}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  <span className="text-[11px] text-slate-500 font-medium">
+                                    {formatDate(att.callDate)}{att.duration ? ` · ${att.duration}` : ""}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-600">
+                                  Outcome: <strong className="text-slate-800">{att.disposition || att.callStatus || "—"}</strong>
+                                  {att.qualification ? ` · Qualification: ${att.qualification}` : ""}
+                                </div>
+                                {(att.remarks || att.summary) && (
+                                  <p className="text-[11px] text-slate-700 whitespace-pre-line pt-0.5">
+                                    {att.remarks || att.summary}
+                                  </p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1463,7 +1915,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* STAGE C: CONSIDERATION — SALES ASSIGNMENT (YELLOW #facc15)*/}
             {/* ========================================================= */}
             {!isKserveNotQualified && (
-            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#eab308] ${
+            <div
+              id="journey-stage-card-3"
+              className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#eab308] ${
               currentStageNumber === 3
                 ? "bg-white border-red-500 animate-journey-current-card"
                 : activeStage === 3
@@ -1578,6 +2032,26 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                       <span className="text-red-600 font-semibold block mb-0.5">{firstCall ? "Delay to 1st Outreach Call:" : "Waiting Delay Since Assignment:"}</span>
                       <span className="font-extrabold text-red-700 text-sm">{tatStageC}</span>
                     </div>
+                    {!isDeleted && (lead.salesPerson || lead.currentHolder) && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Current Active Owner / Sales Person:</span>
+                        <span className="font-bold text-slate-800">{lead.salesPerson || lead.currentHolder}</span>
+                      </div>
+                    )}
+                    {lead.bufferSheetName && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Buffer Sheet / Campaign:</span>
+                        <span className="font-bold text-slate-800">{lead.bufferSheetName}</span>
+                      </div>
+                    )}
+                    {lead.sentStatus && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Sent / Sync Status:</span>
+                        <span className="font-bold text-slate-800">
+                          {formatDate(lead.sentStatus) !== "—" ? formatDate(lead.sentStatus) : lead.sentStatus}
+                        </span>
+                      </div>
+                    )}
                     {lead.assignReason && (
                       <div className={`p-3 rounded-lg border shadow-xs sm:col-span-2 lg:col-span-3 ${isDeleted ? "bg-rose-50/70 border-rose-200" : "bg-white border-slate-200"}`}>
                         <span className={`font-semibold block mb-0.5 ${isDeleted ? "text-rose-700" : "text-slate-400"}`}>
@@ -1617,7 +2091,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* ========================================================= */}
             {/* STAGE D: INTENT — FIRST CONTACT - SALES PITCH (GREEN)     */}
             {/* ========================================================= */}
-            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#2ea44f] ${
+            <div
+              id="journey-stage-card-4"
+              className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#2ea44f] ${
               currentStageNumber === 4
                 ? "bg-white border-red-500 animate-journey-current-card"
                 : activeStage === 4
@@ -1768,7 +2244,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* ========================================================= */}
             {/* STAGE E: EVALUATION — MEETING / FOLLOWUP / NEGOTIATION    */}
             {/* ========================================================= */}
-            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#0284c7] ${
+            <div
+              id="journey-stage-card-5"
+              className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#0284c7] ${
               currentStageNumber === 5
                 ? "bg-white border-red-500 animate-journey-current-card"
                 : activeStage === 5
@@ -1870,7 +2348,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
             {/* ========================================================= */}
             {/* STAGE F: PURCHASE — FINAL CLOSING & CONVERSION (PURPLE)   */}
             {/* ========================================================= */}
-            <div className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#6d3b9e] ${
+            <div
+              id="journey-stage-card-6"
+              className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#6d3b9e] ${
               currentStageNumber === 6
                 ? "bg-white border-red-500 animate-journey-current-card"
                 : activeStage === 6
@@ -1970,12 +2450,40 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                         {tatStageF}
                       </span>
                     </div>
+
+                    <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                      <span className="text-slate-400 font-medium block mb-0.5">Closing / Active Sales Person:</span>
+                      <span className="font-bold text-slate-800">{lead.salesPerson || currentOwner || "—"}</span>
+                    </div>
+
+                    {lead.orderTakenBy && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Order Taken By:</span>
+                        <span className="font-bold text-slate-800">{lead.orderTakenBy}</span>
+                      </div>
+                    )}
+
+                    {lead.orderSavedStatus && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Order / Sales Saved Status:</span>
+                        <span className="font-bold text-slate-800">{lead.orderSavedStatus}</span>
+                      </div>
+                    )}
                   </div>
 
                   {lead.convertedDate && (
                     <div className="p-3 bg-purple-50 rounded-lg border border-purple-200 text-xs text-purple-950 flex items-center justify-between">
                       <span className="font-semibold">Deal Conversion Date:</span>
                       <span className="font-bold">{formatDate(lead.convertedDate)}</span>
+                    </div>
+                  )}
+
+                  {lead.latestRemarks && (
+                    <div className="p-3.5 bg-white rounded-xl border border-purple-200/85 shadow-xs text-xs space-y-1">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-800 block">
+                        Latest Sales / Closing Disposition Remarks:
+                      </span>
+                      <p className="text-slate-700 whitespace-pre-line leading-relaxed">{lead.latestRemarks}</p>
                     </div>
                   )}
                 </div>
@@ -2904,8 +3412,13 @@ export default function LeadSearchPage() {
 
   async function handleViewJourney(lead: LeadJourney) {
     setSelectedLead(lead)
-    // Always fetch complete follow-up records by exact leadId when followups are not yet loaded or incomplete
-    if (!lead.followups || lead.followups.length === 0 || lead.followups.length < (lead.totalFollowups || 0)) {
+    // Always fetch complete follow-up & KServe details by exact leadId when not yet loaded or incomplete
+    if (
+      !lead.followups ||
+      lead.followups.length === 0 ||
+      lead.followups.length < (lead.totalFollowups || 0) ||
+      (!lead.isDirectRoute && lead.kserveLeadId === undefined)
+    ) {
       try {
         const res = await fetch(`/api/lead-journey?leadId=${encodeURIComponent(lead.leadId)}`, { cache: "no-store" })
         const data = await res.json()

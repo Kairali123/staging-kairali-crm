@@ -285,6 +285,9 @@ const JOURNEY_SELECT = `
     mb.Name_of_Client,
     mb.Mobile,
     mb.Email_Id,
+    mb.Subjects             AS enquiry_subject,
+    LEFT(COALESCE(mb.Notes, ''), 2000) AS enquiry_raw_notes,
+    mb.WebSite_Name         AS website_name,
     COALESCE(mb.Date_Time, mb.Timestamp) AS enquiry_date,
     COALESCE(mb.Timestamp, mb.Date_Time) AS buffer_arrival,
     mb.actual_time          AS buffer_actual_time,
@@ -304,6 +307,11 @@ const JOURNEY_SELECT = `
     sbn.Lead_Relates_to_which_company,
     sbn.Lead_Category,
     sbn.Phone_Number_of_User,
+    sbn.Preferred_Way_to_Contact AS preferred_contact,
+    sbn.Contact_Time        AS preferred_contact_time,
+    sbn.Country             AS enquiry_country,
+    sbn.Priority            AS enquiry_priority,
+    sbn.Order_Taken_By      AS order_taken_by,
     sbn.Enquiry_Status_Last,
     sbn.status              AS staging_status,
     sbn.Converted_Amount,
@@ -314,6 +322,7 @@ const JOURNEY_SELECT = `
 
 interface BulkLeadEnrichment {
   kserve: Map<string, any>
+  kserveAll: Map<string, any[]>
   fmsConnected: Map<string, any>
   fmsLatest: Map<string, any>
   actConnected: Map<string, any>
@@ -554,12 +563,39 @@ function extractCleanSalesRemark(callNotes?: any, remarksHistory?: any): string 
   return cn
 }
 
+function cleanKserveText(val: any): string {
+  const s = safeStr(val).trim()
+  if (!s) return ''
+  if (/^(none(\s+stated|\s+provided|\s+mentioned|\s+available)?|n\/a|na|null|nil|-|--)$/i.test(s)) return ''
+  return s
+}
+
+function cleanKserveSummary(val: any): string {
+  const raw = cleanKserveText(val)
+  if (!raw) return ''
+  if (raw.includes('., ')) {
+    const parts = raw
+      .split(/\.,\s+/)
+      .map(p => p.trim().replace(/\.$/, ''))
+      .filter(Boolean)
+    if (parts.length > 1) {
+      return parts.map(p => `• ${p}.`).join('\n')
+    }
+  }
+  return raw
+}
+
+function stripKserveSuffix(id: string): string {
+  return String(id || '').trim().replace(/-T[0-9a-f]{20,}$/i, '')
+}
+
 async function loadBulkEnrichment(
   pool: any,
   leadIds: string[],
   leadArrivalMap?: Map<string, string>
 ): Promise<BulkLeadEnrichment> {
   const kserve = new Map<string, any>()
+  const kserveAll = new Map<string, any[]>()
   const fmsConnected = new Map<string, any>()
   const fmsLatest = new Map<string, any>()
   const actConnected = new Map<string, any>()
@@ -569,7 +605,7 @@ async function loadBulkEnrichment(
   const latestRemarks = new Map<string, string>()
 
   if (!leadIds.length) {
-    return { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks }
+    return { kserve, kserveAll, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks }
   }
 
   const recordFirstCall = (key: string, rawDate: any) => {
@@ -589,12 +625,17 @@ async function loadBulkEnrichment(
     chunks.push(validLeadIds.slice(i, i + 40))
   }
 
-  // 1. KServe (ai_voice_leads_received) — match both lead_id and initial_id
+  // 1. KServe (ai_voice_leads_received) — match both lead_id and initial_id, including KServe ID, summary & remarks
   const kservePromise = pool
     .query(
-      `SELECT lead_id, initial_id, calculated_qualification_status, assigned_mr, next_assigned_to,
-              final_call_status, date_time, call_status, call_end_reason, followup_status,
-              call_outcome, final_lead_outcome, lead_status
+      `SELECT id, lead_id, initial_id, call_sub_id, calculated_qualification_status,
+              assigned_mr, doer, next_assigned_to, assign_to_app_sheet_or_dialer,
+              final_call_status, date_time, call_start_time, call_end_time, call_duration_sec,
+              call_status, call_end_reason, followup_status, call_outcome, final_lead_outcome,
+              lead_status, customer_intent, customer_engagement_level, interest_level,
+              service_category, ai_call_summary, remarks, additional_notes, customer_context,
+              next_action_required, ivr_url, transcription_view_url,
+              LEFT(COALESCE(transcription, ''), 2500) AS transcription_snippet
          FROM ai_voice_leads_received
         WHERE lead_id IN (?) OR initial_id IN (?)
         ORDER BY id DESC`,
@@ -649,12 +690,25 @@ async function loadBulkEnrichment(
     Promise.all(actPromises),
   ])
 
-  // Populate KServe (newest row per lead wins — index by both lead_id and initial_id)
+  // Populate KServe (newest row per lead wins — index by both lead_id and initial_id, plus full history)
+  const addKserveAttempt = (key: string, row: any) => {
+    if (!key) return
+    let arr = kserveAll.get(key)
+    if (!arr) {
+      arr = []
+      kserveAll.set(key, arr)
+    }
+    if (!arr.some(existing => existing.id && row.id && existing.id === row.id)) {
+      arr.push(row)
+    }
+  }
   for (const r of kRows[0] || []) {
     const k = String(r.lead_id || '').trim()
     const initId = String(r.initial_id || '').trim()
     if (k && !kserve.has(k)) kserve.set(k, r)
     if (initId && !kserve.has(initId)) kserve.set(initId, r)
+    addKserveAttempt(k, r)
+    if (initId && initId !== k) addKserveAttempt(initId, r)
   }
 
   // Merge all fms rows sorted by sl_no DESC and track unique call records per base lead_id
@@ -770,7 +824,7 @@ async function loadBulkEnrichment(
     if (!latestRemarks.has(k)) latestRemarks.set(k, rem)
   }
 
-  return { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks }
+  return { kserve, kserveAll, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks }
 }
 
 async function loadFollowups(pool: any, leadId: string, minValidDate?: string) {
@@ -952,7 +1006,7 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
     const arr = safeDate(r.enquiry_date || r.buffer_arrival)
     if (lid && arr) leadArrivalMap.set(lid, arr)
   }
-  const { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks } =
+  const { kserve, kserveAll, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks } =
     await loadBulkEnrichment(pool, leadIds, leadArrivalMap)
 
   const results = []
@@ -962,6 +1016,7 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
     const altMobile = safeStr(row.Phone_Number_of_User)
 
     const k = kserve.get(leadId)
+    const kList = kserveAll.get(leadId) || (k ? [k] : [])
     const rawAssignedTo = safeStr(row.assigned_to).trim()
     const rawAssignReason = safeStr(row.assign_reason).trim()
     const isDeletedLead = /data\s*backup.*delete|deleted/i.test(rawAssignedTo)
@@ -1146,13 +1201,95 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       (lastConnectedFu && extractCleanSalesRemark(lastConnectedFu.callNotes, '')) ||
       (lastFu && extractCleanSalesRemark(lastFu.callNotes, '')) ||
       ''
+    const conversationSummary = cleanKserveText(row.conversation_summary)
+
+    // Extract clean KServe summary, remarks, additional notes & call metadata across attempts (newest non-empty wins)
+    const pickFromKList = (fn: (item: any) => string): string => {
+      for (const item of kList) {
+        const val = fn(item)
+        if (val) return val
+      }
+      return ''
+    }
+    const kserveLeadId = safeStr(k?.lead_id).trim() || pickFromKList(item => safeStr(item?.lead_id).trim())
+    const kserveRecordId = k?.id ? String(k.id) : pickFromKList(item => (item?.id ? String(item.id) : ''))
+    const kserveCallSubId = safeStr(k?.call_sub_id).trim() || pickFromKList(item => safeStr(item?.call_sub_id).trim())
+    const kserveSummary = pickFromKList(item => cleanKserveSummary(item?.ai_call_summary))
+    const kserveExplicitRemarks = pickFromKList(item => cleanKserveText(item?.remarks))
+    const kserveAdditionalNotes = pickFromKList(item => cleanKserveText(item?.additional_notes))
+    const kserveCustomerContext = pickFromKList(item => cleanKserveText(item?.customer_context))
+    const kserveNextAction = pickFromKList(item => cleanKserveText(item?.next_action_required))
+    const kserveRemarksParts = [kserveExplicitRemarks, kserveAdditionalNotes, kserveCustomerContext].filter(
+      (part, idx, arr) => Boolean(part) && arr.findIndex(x => x.toLowerCase() === part.toLowerCase()) === idx
+    )
+    const kserveRemarks = kserveRemarksParts.join('\n')
+    const kserveCallDuration = safeStr(k?.call_duration_sec).trim() || pickFromKList(item => safeStr(item?.call_duration_sec).trim())
+    const kserveCallStartTime =
+      safeDate(k?.call_start_time || k?.date_time) ||
+      pickFromKList(item => safeDate(item?.call_start_time || item?.date_time))
+    const kserveCallEndTime = safeDate(k?.call_end_time) || pickFromKList(item => safeDate(item?.call_end_time))
+    const kserveCallStatus = cleanKserveText(k?.call_status) || pickFromKList(item => cleanKserveText(item?.call_status))
+    const kserveCallEndReason = cleanKserveText(k?.call_end_reason) || pickFromKList(item => cleanKserveText(item?.call_end_reason))
+    const kserveFinalOutcome =
+      cleanKserveText(k?.final_lead_outcome || k?.call_outcome) ||
+      pickFromKList(item => cleanKserveText(item?.final_lead_outcome || item?.call_outcome))
+    const kserveCustomerIntent =
+      cleanKserveText(k?.customer_intent || k?.interest_level) ||
+      pickFromKList(item => cleanKserveText(item?.customer_intent || item?.interest_level))
+    const kserveEngagement =
+      cleanKserveText(k?.customer_engagement_level) ||
+      pickFromKList(item => cleanKserveText(item?.customer_engagement_level))
+    const kserveServiceCategory =
+      cleanKserveText(k?.service_category) ||
+      pickFromKList(item => cleanKserveText(item?.service_category))
+    const kserveTargetChannel =
+      cleanKserveText(k?.assign_to_app_sheet_or_dialer) ||
+      pickFromKList(item => cleanKserveText(item?.assign_to_app_sheet_or_dialer))
+    const kserveRecordingUrl = safeStr(k?.ivr_url).trim() || pickFromKList(item => safeStr(item?.ivr_url).trim())
+    const kserveTranscriptUrl =
+      safeStr(k?.transcription_view_url).trim() ||
+      pickFromKList(item => safeStr(item?.transcription_view_url).trim())
+    const kserveTranscript =
+      cleanKserveText(k?.transcription_snippet) ||
+      pickFromKList(item => cleanKserveText(item?.transcription_snippet))
+    const kserveAttempts = kList.map(item => {
+      const remParts = [
+        cleanKserveText(item?.remarks),
+        cleanKserveText(item?.additional_notes),
+        cleanKserveText(item?.customer_context),
+      ].filter((p, idx, arr) => Boolean(p) && arr.findIndex(x => x.toLowerCase() === p.toLowerCase()) === idx)
+      return {
+        id: item?.id ? String(item.id) : '',
+        kserveLeadId: safeStr(item?.lead_id).trim(),
+        callSubId: safeStr(item?.call_sub_id).trim(),
+        callDate: safeDate(item?.call_start_time || item?.date_time),
+        duration: safeStr(item?.call_duration_sec).trim(),
+        callStatus: cleanKserveText(item?.call_status),
+        endReason: cleanKserveText(item?.call_end_reason),
+        disposition: safeStr(item?.final_call_status || item?.final_lead_outcome || item?.call_end_reason).trim(),
+        qualification: safeStr(item?.calculated_qualification_status).trim(),
+        summary: cleanKserveSummary(item?.ai_call_summary),
+        remarks: remParts.join('\n'),
+        nextAction: cleanKserveText(item?.next_action_required),
+        recordingUrl: safeStr(item?.ivr_url).trim(),
+      }
+    })
+
     const resolvedLatestRemarks =
       isDeletedLead
         ? assignReason
         : fuRemark ||
           latestRemarks.get(leadId) ||
-          safeStr(row.conversation_summary).trim() ||
+          kserveRemarks ||
+          kserveSummary ||
+          conversationSummary ||
           ''
+
+    const rawNotes = cleanKserveText(row.enquiry_raw_notes)
+    const enquiryNotes =
+      rawNotes && !/^https?:\/\//i.test(rawNotes) && rawNotes.toLowerCase() !== conversationSummary.toLowerCase()
+        ? rawNotes
+        : ''
 
     results.push({
       leadId,
@@ -1168,6 +1305,18 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       category: safeStr(row.Lead_Category),
       company: normalizeCompany(row.Lead_Relates_to_which_company, row.KAPPL_KTAHV),
       companyRaw: safeStr(row.Lead_Relates_to_which_company || row.KAPPL_KTAHV),
+      enquirySubject: cleanKserveText(row.enquiry_subject),
+      enquiryNotes,
+      conversationSummary,
+      websiteName: cleanKserveText(row.website_name),
+      preferredContact: cleanKserveText(row.preferred_contact),
+      preferredContactTime: cleanKserveText(row.preferred_contact_time),
+      enquiryCountry: cleanKserveText(row.enquiry_country),
+      enquiryPriority: cleanKserveText(row.enquiry_priority),
+      bufferSheetName: cleanKserveText(row.sheet_name),
+      sentStatus: safeDate(row.sent_status) || cleanKserveText(row.sent_status),
+      orderTakenBy: cleanKserveText(row.order_taken_by),
+      orderSavedStatus: cleanKserveText(connFms?.Order_Sales_Saved_Staus || fms?.Order_Sales_Saved_Staus),
       assignedTo: assignedToDisplay,
       salesPerson,
       currentHolder,
@@ -1180,8 +1329,30 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       routingType,
       kserveStatus,
       kserveRoute: routingType,
-      kserveAgentName: safeStr(k?.assigned_mr),
+      kserveRecordId,
+      kserveLeadId,
+      kserveCallSubId,
+      kserveAgentName: safeStr(k?.assigned_mr || k?.doer),
       kserveDisposition: safeStr(k?.final_call_status || k?.final_lead_outcome || k?.call_end_reason),
+      kserveSummary,
+      kserveRemarks,
+      kserveNextAction,
+      kserveCallDuration,
+      kserveCallStartTime,
+      kserveCallEndTime,
+      kserveCallStatus,
+      kserveCallEndReason,
+      kserveFinalOutcome,
+      kserveCustomerIntent,
+      kserveEngagement,
+      kserveServiceCategory,
+      kserveNextAssigned,
+      kserveTargetChannel,
+      kserveRecordingUrl,
+      kserveTranscriptUrl,
+      kserveTranscript,
+      kserveAttemptCount: kserveAttempts.length,
+      kserveAttempts,
       qualificationStatus: kserveStatus,
       stagingDate: safeDate(k?.date_time),
       finalStatus,
@@ -1207,8 +1378,8 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
 export async function fetchExactLeadJourney(pool: any, leadId: string) {
   const trimmed = leadId.trim()
   if (!trimmed) return []
-  const baseId = stripSalesFollowupSuffix(trimmed)
-  const idCandidates = [...new Set([trimmed, baseId].filter(Boolean))]
+  const baseId = stripKserveSuffix(stripSalesFollowupSuffix(trimmed))
+  const idCandidates = [...new Set([trimmed, stripSalesFollowupSuffix(trimmed), baseId].filter(Boolean))]
   const [rows]: any = await pool.query(
     `${JOURNEY_SELECT}
      WHERE mb.lead_id IN (?)
@@ -1222,8 +1393,8 @@ export async function fetchExactLeadJourney(pool: any, leadId: string) {
 export async function fetchLeadJourney(pool: any, q: string) {
   const trimmed = q.trim()
   if (!trimmed) return []
-  const baseId = stripSalesFollowupSuffix(trimmed)
-  const idCandidates = [...new Set([trimmed, baseId].filter(Boolean))]
+  const baseId = stripKserveSuffix(stripSalesFollowupSuffix(trimmed))
+  const idCandidates = [...new Set([trimmed, stripSalesFollowupSuffix(trimmed), baseId].filter(Boolean))]
   const qtype = detectQueryType(trimmed)
 
   // Step 1: Resolve matching lead_ids using InnoDB covering secondary indexes (avoids ORDER BY Timestamp full-table scans)
@@ -1313,7 +1484,7 @@ export async function fetchLeadJourney(pool: any, q: string) {
     const mobIds = await resolveSlNosToLeadIds(byMobSl)
     matchedIds = [...new Set([...collectIds(byId), ...collectIds(byPrefix), ...mobIds])]
     if (matchedIds.length === 0) {
-      const [[byNameSl], [byIdContains]]: any = await Promise.all([
+      const [[byNameSl], [byIdContains], [byKserveId]]: any = await Promise.all([
         pool.query(
           `SELECT sl_no FROM master_buffer USE INDEX (idx_master_name) WHERE Name_of_Client LIKE ? ORDER BY sl_no DESC LIMIT 50`,
           [`%${trimmed}%`]
@@ -1322,9 +1493,18 @@ export async function fetchLeadJourney(pool: any, q: string) {
           `SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id LIKE ? ORDER BY sl_no DESC LIMIT 50`,
           [`%${baseId}%`]
         ),
+        pool
+          .query(
+            `SELECT initial_id, lead_id FROM ai_voice_leads_received WHERE lead_id = ? OR call_sub_id = ? ORDER BY id DESC LIMIT 10`,
+            [trimmed, trimmed]
+          )
+          .catch(() => [[]]),
       ])
       const nameIds = await resolveSlNosToLeadIds(byNameSl)
-      matchedIds = [...new Set([...collectIds(byIdContains), ...nameIds])]
+      const kserveMappedIds = (byKserveId || [])
+        .flatMap((r: any) => [safeStr(r.initial_id).trim(), stripKserveSuffix(safeStr(r.lead_id).trim())])
+        .filter(Boolean)
+      matchedIds = [...new Set([...kserveMappedIds, ...collectIds(byIdContains), ...nameIds])]
     }
   } else {
     const [[byId], [byNameSl]]: any = await Promise.all([
