@@ -1,23 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { getSessionUser } from '@/lib/authz'
+import { safeDate, safeStr } from '@/lib/lead-journey'
 
 export const dynamic = 'force-dynamic'
-
-function safeDate(val: any, fallback = ''): string {
-  if (val === null || val === undefined || val === '') return fallback
-  try {
-    const d = val instanceof Date ? val : new Date(String(val))
-    if (isNaN(d.getTime())) return fallback
-    return d.toISOString()
-  } catch { return fallback }
-}
-
-function safeStr(val: any): string {
-  if (val === null || val === undefined) return ''
-  if (val instanceof Date) return safeDate(val)
-  return String(val)
-}
 
 export async function GET(
   req: NextRequest,

@@ -426,8 +426,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
   const isDirect = lead.isDirectRoute ?? (!lead.stagingDate && !lead.kserveAgentName && !lead.kserveStatus)
   const isDeleted = Boolean(lead.isDeleted) || /data\s*backup.*delete|deleted/i.test(lead.assignedTo || "")
   const isKserveOnly = Boolean(lead.isKserveOnly)
+  const hasAnyHumanCalls = (lead.followups?.length || 0) > 0 || (lead.totalFollowups || 0) > 0
   const isKserveNotQualified =
     !isDeleted &&
+    !hasAnyHumanCalls &&
     (Boolean(lead.isKserveNotQualified) ||
       (!isDirect &&
         /\b(non|not)\b|un-?qualified|disqualified|rejected/i.test(lead.kserveStatus || "") &&
@@ -457,17 +459,20 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
     (lead.leadStatus === "Converted" ||
       Boolean(lead.conversionAmount && lead.conversionAmount > 0) ||
       Boolean(lead.convertedDate) ||
-      /convert|order|book|won|paid/.test(combinedStatusText))
+      /convert|order|book|won|paid|enrolled|admission/.test(combinedStatusText))
+
+  const isColdOrRejected =
+    isDeleted ||
+    isKserveNotQualified ||
+    lead.leadStatus === "Cold" ||
+    /not interested|cold|lost|invalid|junk|wrong|spam|dnd|duplicate|cancel|disqualif|non-?qualified|not qualified|did not enquire|irrelevant|\bdead\b(?!\s*call\s*max)|closed lost|fake/.test(
+      combinedStatusText
+    )
 
   const isClosed =
     !isDeleted &&
     !isKserveNotQualified &&
-    (isConverted ||
-      Boolean(
-        combinedStatusText.includes("cold") ||
-        combinedStatusText.includes("lost") ||
-        combinedStatusText.includes("not interest")
-      ))
+    (isConverted || isColdOrRejected)
 
   // Last Call -> Final Outcome Delay
   const nowIso = new Date().toISOString()
@@ -1719,12 +1724,14 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
 
                     <div className="bg-white p-3.5 rounded-lg border border-slate-200 shadow-xs">
                       <span className="text-slate-400 font-medium block mb-1">Deal Converted Value:</span>
-                      {lead.conversionAmount && lead.conversionAmount > 0 ? (
-                        <span className="font-black text-emerald-700 text-lg">
-                          ₹{lead.conversionAmount.toLocaleString("en-IN")}
+                      {isConverted ? (
+                        <span className="font-black text-emerald-700 text-base">
+                          Converted{lead.conversionAmount && lead.conversionAmount > 0 ? ` (₹${lead.conversionAmount.toLocaleString("en-IN")})` : ""}
                         </span>
+                      ) : !isColdOrRejected && (hasEvaluation || /negoti|meeting|followup|follow-up|doctor\s*consult|proposal|quot/.test(combinedStatusText)) ? (
+                        <span className="text-sky-700 font-bold">In Negotiation</span>
                       ) : (
-                        <span className="text-slate-600 font-medium">Not converted / In negotiation</span>
+                        <span className="text-slate-700 font-semibold">Not Converted</span>
                       )}
                     </div>
 
@@ -2122,8 +2129,36 @@ function EnquiryDetailsModal({ lead, onClose }: { lead: LeadJourney; onClose: ()
   const companyFull = detail?.Lead_Relates_to_which_company || lead.companyRaw || ""
   const enquiryTime = detail?.Enquiry_Date_Time || lead.enquiryDate || lead.bufferArrival
   const bufferArrival = detail?.Buffer_Arrival || lead.bufferArrival
-  const ivrUrl = detail?.IVR_URL || ""
+  const rawIvrUrl = (detail?.IVR_URL || "").trim()
+  const ivrUrl =
+    /^https?:\/\//i.test(rawIvrUrl)
+      ? rawIvrUrl
+      : /^(kservices\.knowlarity\.com|[\w.-]+\.(knowlarity\.com|servetel\.in|tatateleservices\.com|exotel\.com|exotel\.in|myoperator\.co|kaleyra\.com|amazonaws\.com|cloudfront\.net))\//i.test(
+          rawIvrUrl
+        )
+      ? `https://${rawIvrUrl}`
+      : rawIvrUrl
   const isHttpAudio = /^https?:\/\//i.test(ivrUrl)
+  const driveMatch = ivrUrl.match(/drive\.google\.com\/file\/d\/([^/?#]+)/i) || ivrUrl.match(/drive\.google\.com\/open\?id=([^&#]+)/i)
+  const canProxyIvrAudio =
+    isHttpAudio &&
+    /(^|\.)(knowlarity\.com|servetel\.in|tatateleservices\.com|smartflo\.tatatele\.com|exotel\.com|exotel\.in|myoperator\.co|kaleyra\.com|amazonaws\.com|cloudfront\.net)$/i.test(
+      (() => {
+        try {
+          return new URL(ivrUrl).hostname
+        } catch {
+          return ""
+        }
+      })()
+    )
+  const ivrPlaybackSrc = canProxyIvrAudio
+    ? `/api/recording?url=${encodeURIComponent(ivrUrl)}`
+    : driveMatch
+    ? `/api/recording?url=${encodeURIComponent(`https://drive.google.com/uc?export=download&id=${driveMatch[1]}`)}`
+    : ivrUrl
+  const ivrOpenHref = canProxyIvrAudio
+    ? `/api/recording?url=${encodeURIComponent(ivrUrl)}&download=1`
+    : ivrUrl
 
   return (
     <Dialog open onOpenChange={onClose}>
@@ -2252,10 +2287,11 @@ function EnquiryDetailsModal({ lead, onClose }: { lead: LeadJourney; onClose: ()
                 </div>
                 {isHttpAudio ? (
                   <div className="flex items-center gap-2 flex-wrap">
-                    <audio controls preload="none" className="h-8 max-w-[260px]" src={ivrUrl} />
+                    <audio controls preload="none" className="h-8 max-w-[260px]" src={ivrPlaybackSrc} />
                     <a
-                      href={ivrUrl}
-                      target="_blank"
+                      href={ivrOpenHref}
+                      download={canProxyIvrAudio ? true : undefined}
+                      target={canProxyIvrAudio ? undefined : "_blank"}
                       rel="noopener noreferrer"
                       className="text-xs font-bold text-indigo-600 hover:text-indigo-800 underline"
                     >
@@ -2640,13 +2676,13 @@ export default function LeadSearchPage() {
 
   async function handleViewJourney(lead: LeadJourney) {
     setSelectedLead(lead)
-    // If followups are not loaded yet and lead has recorded followups, enrich details
-    if (lead.followups.length === 0 && lead.totalFollowups > 0) {
+    // Always fetch complete follow-up records by exact leadId when followups are not yet loaded or incomplete
+    if (!lead.followups || lead.followups.length === 0 || lead.followups.length < (lead.totalFollowups || 0)) {
       try {
-        const res = await fetch(`/api/lead-journey?q=${encodeURIComponent(lead.leadId)}`)
+        const res = await fetch(`/api/lead-journey?leadId=${encodeURIComponent(lead.leadId)}`, { cache: "no-store" })
         const data = await res.json()
         if (data.success && data.results?.[0]) {
-          setSelectedLead(data.results[0])
+          setSelectedLead(prev => (prev && prev.leadId === lead.leadId ? data.results[0] : prev))
         }
       } catch (err) {
         console.warn("Could not enrich lead journey:", err)

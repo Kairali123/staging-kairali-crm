@@ -37,8 +37,52 @@ function isAllowed(host: string) {
 // without a timer, so a long recording isn't cut off mid-playback.
 const UPSTREAM_TIMEOUT_MS = 20_000;
 
+function inferAudioContentType(upstreamType: string, targetUrl: URL, finalUrl?: string): string {
+    const clean = (upstreamType || "").split(";")[0].trim().toLowerCase();
+    if (clean && clean.startsWith("audio/")) {
+        return upstreamType;
+    }
+    const hintSource = `${targetUrl.searchParams.get("uuid") || ""} ${targetUrl.pathname} ${finalUrl || ""}`.toLowerCase();
+    if (/\.wav(\b|$)/i.test(hintSource)) return "audio/wav";
+    if (/\.(ogg|oga|opus)(\b|$)/i.test(hintSource)) return "audio/ogg";
+    if (/\.(m4a|mp4|aac)(\b|$)/i.test(hintSource)) return "audio/mp4";
+    if (/\.webm(\b|$)/i.test(hintSource)) return "audio/webm";
+    return "audio/mpeg";
+}
+
+function inferSafeAudioFilename(targetUrl: URL, finalUrl: string | undefined, mimeType: string): string {
+    const uuidParam = targetUrl.searchParams.get("uuid")?.trim() || "";
+    let candidate = uuidParam;
+    if (!candidate && finalUrl) {
+        try {
+            const u = new URL(finalUrl);
+            candidate = u.pathname.split("/").pop() || "";
+        } catch {
+            // ignore
+        }
+    }
+    if (!candidate) {
+        candidate = targetUrl.pathname.split("/").pop() || "ivr-recording";
+    }
+    const sanitized = candidate.replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^_+|_+$/g, "") || "ivr-recording";
+    if (/\.(mp3|wav|ogg|oga|opus|m4a|mp4|aac|webm)$/i.test(sanitized)) {
+        return sanitized;
+    }
+    const ext = mimeType.includes("wav")
+        ? ".wav"
+        : mimeType.includes("ogg")
+        ? ".ogg"
+        : mimeType.includes("mp4")
+        ? ".m4a"
+        : mimeType.includes("webm")
+        ? ".webm"
+        : ".mp3";
+    return `${sanitized}${ext}`;
+}
+
 export async function GET(req: NextRequest) {
     const raw = req.nextUrl.searchParams.get("url")?.trim();
+    const wantDownload = req.nextUrl.searchParams.get("download") === "1";
     if (!raw) {
         return NextResponse.json({ error: "Missing url param" }, { status: 400 });
     }
@@ -65,7 +109,7 @@ export async function GET(req: NextRequest) {
         const range = req.headers.get("range");
         const upstream = await fetch(target.toString(), {
             headers: {
-                ...(range ? { Range: range } : {}),
+                ...(range && !wantDownload ? { Range: range } : {}),
                 "User-Agent": "Mozilla/5.0 (KairaliCRM AudioProxy)",
                 Accept: "audio/*,*/*;q=0.8",
             },
@@ -73,6 +117,20 @@ export async function GET(req: NextRequest) {
             cache: "no-store",
             signal: controller.signal,
         });
+
+        if (upstream.url) {
+            try {
+                const finalParsed = new URL(upstream.url);
+                if (!isAllowed(finalParsed.hostname)) {
+                    return NextResponse.json(
+                        { error: `Redirect host not allowed: ${finalParsed.hostname}` },
+                        { status: 403 },
+                    );
+                }
+            } catch {
+                // ignore malformed upstream.url
+            }
+        }
 
         if (!upstream.ok && upstream.status !== 206) {
             return NextResponse.json(
@@ -92,8 +150,15 @@ export async function GET(req: NextRequest) {
             );
         }
 
+        const resolvedMime = inferAudioContentType(contentType, target, upstream.url);
+        const safeFilename = inferSafeAudioFilename(target, upstream.url, resolvedMime);
+
         const headers = new Headers();
-        headers.set("Content-Type", contentType || "audio/mpeg");
+        headers.set("Content-Type", resolvedMime);
+        headers.set(
+            "Content-Disposition",
+            `${wantDownload ? "attachment" : "inline"}; filename="${safeFilename}"`,
+        );
         const passThrough = ["content-length", "content-range", "accept-ranges"];
         passThrough.forEach(h => {
             const v = upstream.headers.get(h);

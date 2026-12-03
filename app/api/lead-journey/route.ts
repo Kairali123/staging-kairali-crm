@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getPool } from '@/lib/db'
 import { getSessionUser } from '@/lib/authz'
 import {
+  fetchExactLeadJourney,
   fetchLeadJourney,
   fetchBulkLeadJourneys,
   fetchLeadsByDateRange,
@@ -20,6 +21,7 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = request.nextUrl
+    const exactLeadId = searchParams.get('leadId')?.trim() || ''
     const q = searchParams.get('q')?.trim() || ''
     const ids = searchParams.get('ids')?.split(',').map(s => s.trim()).filter(Boolean) || []
     const preset = (searchParams.get('preset') || searchParams.get('datePreset') || '') as any
@@ -67,6 +69,15 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({
         success: true,
         ...drill,
+      })
+    }
+
+    if (exactLeadId) {
+      const results = await fetchExactLeadJourney(pool, exactLeadId)
+      return NextResponse.json({
+        success: true,
+        results,
+        count: results.length,
       })
     }
 

@@ -4,13 +4,170 @@
 // KServe is a separate lookup on purpose: that table uses a different collation than master_buffer,
 // so joining them throws ER_CANT_AGGREGATE_2COLLATIONS.
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
 export function safeDate(val: any, fallback = ''): string {
   if (val === null || val === undefined || val === '') return fallback
   try {
-    const d = val instanceof Date ? val : new Date(String(val))
+    if (val instanceof Date) {
+      return isNaN(val.getTime()) ? fallback : val.toISOString()
+    }
+    const s = String(val).trim()
+    if (!s || s.startsWith('0000-00-00')) return fallback
+
+    // Parse DD/MM/YYYY (or DD-MM-YYYY) with optional time in Asia/Kolkata (+05:30)
+    const dmy = s.match(
+      /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?:[,\sT]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(am|pm)?)?$/i
+    )
+    if (dmy) {
+      const p1 = Number(dmy[1])
+      const p2 = Number(dmy[2])
+      const rawYear = Number(dmy[3])
+      const year = dmy[3].length === 2 ? 2000 + rawYear : rawYear
+      let day = p1
+      let month = p2
+      if (p2 > 12 && p1 >= 1 && p1 <= 12) {
+        month = p1
+        day = p2
+      }
+      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+        let hour = dmy[4] !== undefined ? Number(dmy[4]) : 0
+        const min = dmy[5] !== undefined ? Number(dmy[5]) : 0
+        const sec = dmy[6] !== undefined ? Number(dmy[6]) : 0
+        const ampm = (dmy[7] || '').toLowerCase()
+        if (ampm === 'pm' && hour < 12) hour += 12
+        else if (ampm === 'am' && hour === 12) hour = 0
+        const isoCandidate = new Date(
+          `${year}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(min)}:${pad2(sec)}+05:30`
+        )
+        if (!isNaN(isoCandidate.getTime())) return isoCandidate.toISOString()
+      }
+    }
+
+    // Bare YYYY-MM-DD HH:mm:ss without timezone offset -> interpret in IST (+05:30)
+    const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/)
+    if (ymd) {
+      const isoCandidate = new Date(
+        `${ymd[1]}-${ymd[2]}-${ymd[3]}T${ymd[4] || '00'}:${ymd[5] || '00'}:${ymd[6] || '00'}+05:30`
+      )
+      if (!isNaN(isoCandidate.getTime())) return isoCandidate.toISOString()
+    }
+
+    const d = new Date(s)
     if (isNaN(d.getTime())) return fallback
     return d.toISOString()
-  } catch { return fallback }
+  } catch {
+    return fallback
+  }
+}
+
+/**
+ * Employee Google Sheets (e.g. Zaki Ahmed, Levil Kumar, Sadik, etc.) format dates as DD/MM/YYYY,
+ * which sheet sync scripts sometimes wrote into DATETIME columns as YYYY-DD-MM when day <= 12
+ * (e.g. 01/12/2026 09:42:39 stored as 2026-01-12 09:42:39 instead of 2026-12-01 09:42:39).
+ * This repairs swapped DD/MM <-> MM/DD timestamps using row created_at and lead arrival anchors.
+ */
+export function normalizeSalesSheetDate(
+  val: any,
+  opts: {
+    isSalesSheet?: boolean
+    createdAt?: any
+    minValidDate?: any
+    allowFutureDays?: number
+  } = {}
+): string {
+  const iso = safeDate(val)
+  if (!iso || !opts.isSalesSheet) return iso
+
+  const origMs = Date.parse(iso)
+  if (isNaN(origMs)) return iso
+
+  const IST_OFFSET_MS = 5.5 * 3600_000
+  const ist = new Date(origMs + IST_OFFSET_MS)
+  const Y = ist.getUTCFullYear()
+  const M = ist.getUTCMonth() + 1
+  const D = ist.getUTCDate()
+  if (M < 1 || M > 12 || D < 1 || D > 12 || M === D) {
+    return iso
+  }
+
+  const hh = ist.getUTCHours()
+  const mm = ist.getUTCMinutes()
+  const ss = ist.getUTCSeconds()
+  // Un-swap: stored M was actually DD, stored D was actually MM
+  const swappedDate = new Date(`${Y}-${pad2(D)}-${pad2(M)}T${pad2(hh)}:${pad2(mm)}:${pad2(ss)}+05:30`)
+  const swappedMs = swappedDate.getTime()
+  if (isNaN(swappedMs)) return iso
+
+  const DAY_MS = 86_400_000
+  const allowFutureDays = opts.allowFutureDays ?? 1
+  const maxAllowedMs = Date.now() + allowFutureDays * DAY_MS
+  if (swappedMs > maxAllowedMs) return iso
+
+  const createdIso = safeDate(opts.createdAt)
+  const createdMs = createdIso ? Date.parse(createdIso) : NaN
+  const minIso = safeDate(opts.minValidDate)
+  const minMs = minIso ? Date.parse(minIso) : NaN
+
+  // 1. Stored date is in the future beyond allowed window, while un-swapped DD/MM/YYYY is valid
+  if (origMs > maxAllowedMs) {
+    return swappedDate.toISOString()
+  }
+
+  // 2. Stored date is before the lead even arrived in Master Buffer, while un-swapped DD/MM/YYYY is after arrival
+  if (!isNaN(minMs) && origMs < minMs - 2 * DAY_MS && swappedMs >= minMs - 2 * DAY_MS) {
+    return swappedDate.toISOString()
+  }
+
+  // 3. Compare against immutable MySQL row insert timestamp (created_at)
+  if (!isNaN(createdMs)) {
+    if (allowFutureDays <= 2) {
+      if (origMs > createdMs + 2 * DAY_MS && swappedMs <= createdMs + 2 * DAY_MS && Math.abs(swappedMs - createdMs) <= 14 * DAY_MS) {
+        return swappedDate.toISOString()
+      }
+      if (
+        Math.abs(origMs - createdMs) > 14 * DAY_MS &&
+        Math.abs(swappedMs - createdMs) <= 7 * DAY_MS &&
+        (isNaN(minMs) || swappedMs >= minMs - 2 * DAY_MS)
+      ) {
+        return swappedDate.toISOString()
+      }
+    } else {
+      // Planned follow-up date: shouldn't be >2 days in the past before row creation when un-swapped is current/upcoming
+      if (origMs < createdMs - 2 * DAY_MS && swappedMs >= createdMs - 2 * DAY_MS && swappedMs <= createdMs + 120 * DAY_MS) {
+        return swappedDate.toISOString()
+      }
+    }
+  }
+
+  return iso
+}
+
+function isMidnightIstIso(iso: string): boolean {
+  return iso.endsWith('T18:30:00.000Z') || iso.endsWith('T00:00:00.000Z')
+}
+
+function resolveFmsCallDate(row: any, minValidDate?: any): string {
+  const sheetName = safeStr(row.sheet_name).trim()
+  const isSalesSheet =
+    /^(main|followup)$/i.test(safeStr(row.from_sheet).trim()) ||
+    (Boolean(sheetName) && sheetName.toLowerCase() !== 'dailshree received sheet' && sheetName.toLowerCase() !== 'dialshree received sheet')
+
+  const opts = { isSalesSheet, createdAt: row.created_at, minValidDate, allowFutureDays: 1 }
+  const actualIso = normalizeSalesSheetDate(row.actual_time, opts)
+  if (actualIso) return actualIso
+
+  const tsIso = normalizeSalesSheetDate(row.Timestamp, opts)
+  if (tsIso && !isMidnightIstIso(tsIso)) return tsIso
+
+  const createdIso = safeDate(row.created_at)
+  if (createdIso) return createdIso
+
+  if (tsIso) return tsIso
+
+  return normalizeSalesSheetDate(row.Date_Time, opts)
 }
 
 export function safeStr(val: any): string {
@@ -27,11 +184,17 @@ export function safeFloat(val: any): number | undefined {
 
 export type QueryType = 'phone' | 'email' | 'leadId' | 'name'
 
-// Lead ids look like VR_1766928619862-132, KT_…, or -0R3GB44P2: one token with a digit, "_" or "-".
+// Lead ids look like VR_1766928619862-132, KT_…, 4733551920125003 (15-18 digit FB lead ID), or -0R3GB44P2.
 export function detectQueryType(q: string): QueryType {
   const trimmed = q.trim()
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return 'email'
-  if (/^\+?[\d\s-]{7,20}$/.test(trimmed) && trimmed.replace(/\D/g, '').length >= 7 && !/^\d{8}\s+\d{6}-\d+/.test(trimmed)) {
+  // Pure numeric strings of 14+ digits without '+' (e.g. Facebook Lead Ads IDs like 4733551920125003) are Lead IDs
+  if (/^\d{14,}$/.test(trimmed)) return 'leadId'
+  if (
+    /^\+?[\d\s()-]{7,20}$/.test(trimmed) &&
+    trimmed.replace(/\D/g, '').length >= 7 &&
+    !/^\d{6,8}\s+\d{4,6}-\d+/.test(trimmed)
+  ) {
     return 'phone'
   }
   if (
@@ -44,10 +207,31 @@ export function detectQueryType(q: string): QueryType {
   return 'name'
 }
 
-/** Digits only, plus the bare 10-digit number when a country code was typed. */
+/** Exact input, digits, +digits, and +91 / 91 / 0 / +1 / bare 10-digit variants for fast indexed lookup. */
 export function phoneVariants(q: string): string[] {
-  const digits = q.replace(/\D/g, '')
-  return [...new Set([digits, digits.length > 10 ? digits.slice(-10) : ''].filter(Boolean))]
+  const trimmed = q.trim()
+  const digits = trimmed.replace(/\D/g, '')
+  if (!digits) return [trimmed].filter(Boolean)
+  const last10 = digits.length >= 10 ? digits.slice(-10) : ''
+  const variants = [
+    trimmed,
+    digits,
+    `+${digits}`,
+    ...(last10
+      ? [
+          last10,
+          `+${last10}`,
+          `91${last10}`,
+          `+91${last10}`,
+          `+91 ${last10}`,
+          `+91-${last10}`,
+          `0${last10}`,
+          `1${last10}`,
+          `+1${last10}`,
+        ]
+      : []),
+  ]
+  return [...new Set(variants.filter(Boolean))]
 }
 
 export function normalizeCompany(relatesTo?: string | null, kapplKtahv?: string | null): string {
@@ -337,12 +521,17 @@ function stripSalesFollowupSuffix(id: string): string {
   return s
 }
 
+function escapeSqlLike(str: string): string {
+  return String(str || '').replace(/[\\%_]/g, '\\$&')
+}
+
 function buildLeadIdWithFollowupsWhere(ids: string[]): { clause: string; params: any[] } {
   const parts: string[] = ['lead_id IN (?)']
   const params: any[] = [ids]
   for (const id of ids) {
+    const esc = escapeSqlLike(id)
     parts.push('lead_id LIKE ?', 'lead_id LIKE ?', 'lead_id LIKE ?')
-    params.push(`${id}/%`, `${id}-DC-%`, `${id}@%`)
+    params.push(`${esc}/%`, `${esc}-DC-%`, `${esc}@%`)
   }
   return { clause: parts.join(' OR '), params }
 }
@@ -365,7 +554,11 @@ function extractCleanSalesRemark(callNotes?: any, remarksHistory?: any): string 
   return cn
 }
 
-async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLeadEnrichment> {
+async function loadBulkEnrichment(
+  pool: any,
+  leadIds: string[],
+  leadArrivalMap?: Map<string, string>
+): Promise<BulkLeadEnrichment> {
   const kserve = new Map<string, any>()
   const fmsConnected = new Map<string, any>()
   const fmsLatest = new Map<string, any>()
@@ -390,6 +583,7 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
   }
 
   const validLeadIds = [...new Set(leadIds.map(id => String(id).trim()).filter(Boolean))]
+  const validLeadIdSet = new Set(validLeadIds)
   const chunks: string[][] = []
   for (let i = 0; i < validLeadIds.length; i += 40) {
     chunks.push(validLeadIds.slice(i, i + 40))
@@ -418,17 +612,10 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
       .query(
         `SELECT sl_no, timeIdKey, lead_id, sheet_name, from_sheet, Full_Disposition, doer, agent_Id,
                 Transfer_To, Assign_To_MR_Main_Agent_Name, call_Count,
-                COALESCE(
-                  actual_time,
-                  CASE WHEN TIME(Timestamp) = '00:00:00' THEN NULL ELSE Timestamp END,
-                  created_at,
-                  Timestamp,
-                  Date_Time
-                ) AS callDate,
+                actual_time, Timestamp, created_at, Date_Time, planned_date,
                 Order_Sales_Saved_Staus, Lead_Conversion, Conversion_Amount, Call_Notes, Remarks_History
            FROM lead_fms
-          WHERE (${clause})
-          ORDER BY sl_no DESC`,
+          WHERE (${clause})`,
         params
       )
       .catch((err: any) => {
@@ -444,11 +631,10 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
       .query(
         `SELECT sl_no, timeIdKey, lead_id, sheet_name, Full_Disposition, doer, agent_Id,
                 Transfer_To, Assign_To_MR_Main_Agent_Name, call_Count,
-                COALESCE(latest_called_at, created_at, planned_date) AS callDate,
+                latest_called_at, created_at, planned_date,
                 Call_Notes
            FROM followup_activity
-          WHERE (${clause})
-          ORDER BY sl_no DESC`,
+          WHERE (${clause})`,
         params
       )
       .catch((err: any) => {
@@ -498,15 +684,18 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
 
     const rawId = String(r.lead_id || '').trim()
     const baseId = stripSalesFollowupSuffix(rawId)
-    const targetKeys = [...new Set([rawId, baseId].filter(Boolean))]
+    if (!validLeadIdSet.has(rawId) && !validLeadIdSet.has(baseId)) continue
+    const targetKeys = [...new Set([rawId, baseId].filter(k => Boolean(k) && validLeadIdSet.has(k)))]
 
+    const minArrival = leadArrivalMap?.get(baseId) || leadArrivalMap?.get(rawId)
+    const callDate = resolveFmsCallDate(r, minArrival)
     const realAgent = resolveDialshreeAgent(r.doer, r.agent_Id, r.Assign_To_MR_Main_Agent_Name, r.Transfer_To, r.sheet_name)
     const disp = safeStr(r.Full_Disposition).trim()
     const connected = isConnectedDisposition(disp)
     const remark = extractCleanSalesRemark(r.Call_Notes, r.Remarks_History)
     const isSalesSheet = /^(main|followup)$/i.test(safeStr(r.from_sheet).trim())
-    const enriched = { ...r, realAgent, isConnected: connected, cleanRemark: remark }
-    const dedupKey = safeStr(r.timeIdKey).trim() || `fms:${sl || `${r.callDate}|${disp}`}`
+    const enriched = { ...r, callDate, realAgent, isConnected: connected, cleanRemark: remark }
+    const dedupKey = safeStr(r.timeIdKey).trim() || `call:${callDate}|${disp}|${realAgent || sl}`
 
     for (const k of targetKeys) {
       addCallRecordForLead(k, dedupKey)
@@ -521,11 +710,11 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
           fallbackRemarks.set(k, remark)
         }
       }
-      recordFirstCall(k, r.callDate)
+      recordFirstCall(k, callDate)
     }
   }
 
-  // Populate Activity Latest & Connected (deduplicated against lead_fms by timeIdKey)
+  // Populate Activity Latest & Connected (deduplicated against lead_fms by timeIdKey / call signature)
   const allActRows: any[] = actChunkResults.flatMap((res: any) => res[0] || [])
   allActRows.sort((a, b) => Number(b.sl_no || 0) - Number(a.sl_no || 0))
   const seenActSl = new Set<number>()
@@ -537,14 +726,30 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
 
     const rawId = String(r.lead_id || '').trim()
     const baseId = stripSalesFollowupSuffix(rawId)
-    const targetKeys = [...new Set([rawId, baseId].filter(Boolean))]
+    if (!validLeadIdSet.has(rawId) && !validLeadIdSet.has(baseId)) continue
+    const targetKeys = [...new Set([rawId, baseId].filter(k => Boolean(k) && validLeadIdSet.has(k)))]
 
+    const minArrival = leadArrivalMap?.get(baseId) || leadArrivalMap?.get(rawId)
+    const callDate =
+      normalizeSalesSheetDate(r.latest_called_at, {
+        isSalesSheet: true,
+        createdAt: r.created_at,
+        minValidDate: minArrival,
+        allowFutureDays: 1,
+      }) ||
+      safeDate(r.created_at) ||
+      normalizeSalesSheetDate(r.planned_date, {
+        isSalesSheet: true,
+        createdAt: r.created_at,
+        minValidDate: minArrival,
+        allowFutureDays: 365,
+      })
     const realAgent = resolveDialshreeAgent(r.doer, r.agent_Id, r.Assign_To_MR_Main_Agent_Name, r.Transfer_To, r.sheet_name)
     const disp = safeStr(r.Full_Disposition).trim()
     const connected = isConnectedDisposition(disp)
     const remark = extractCleanSalesRemark(r.Call_Notes, '')
-    const enriched = { ...r, realAgent, isConnected: connected, cleanRemark: remark }
-    const dedupKey = safeStr(r.timeIdKey).trim() || `act:${sl || `${r.callDate}|${disp}`}`
+    const enriched = { ...r, callDate, realAgent, isConnected: connected, cleanRemark: remark }
+    const dedupKey = safeStr(r.timeIdKey).trim() || `call:${callDate}|${disp}|${realAgent || sl}`
 
     for (const k of targetKeys) {
       addCallRecordForLead(k, dedupKey)
@@ -557,7 +762,7 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
           fallbackRemarks.set(k, remark)
         }
       }
-      recordFirstCall(k, r.callDate)
+      recordFirstCall(k, callDate)
     }
   }
 
@@ -568,46 +773,56 @@ async function loadBulkEnrichment(pool: any, leadIds: string[]): Promise<BulkLea
   return { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks }
 }
 
-async function loadFollowups(pool: any, leadId: string) {
+async function loadFollowups(pool: any, leadId: string, minValidDate?: string) {
   const items: any[] = []
   const seenTimeIdKeys = new Set<string>()
+  const seenFallbackKeys = new Set<string>()
 
   // 1. Check lead_fms (DialShree Received + Sales Person Main & FollowUp sheets) strictly for this lead_id
   try {
     const [fmsRows]: any = await pool.query(
       `SELECT sl_no, timeIdKey, lead_id, from_sheet,
-              COALESCE(
-                actual_time,
-                CASE WHEN TIME(Timestamp) = '00:00:00' THEN NULL ELSE Timestamp END,
-                created_at,
-                Timestamp,
-                Date_Time
-              ) AS call_dt,
+              actual_time, Timestamp, created_at, Date_Time,
               planned_date, doer,
               Assign_To_MR_Main_Agent_Name AS agent_name, agent_Id, Full_Disposition, Call_Notes, Remarks_History,
               call_Count, sheet_name, Transfer_To, Call_Type, HangUp_Reason, latest_recording_url,
               call_recording_duration, lead_priority, lead_category
          FROM lead_fms
         WHERE lead_id = ?
-           OR lead_id LIKE CONCAT(?, '/%')
-           OR lead_id LIKE CONCAT(?, '-DC-%')
-           OR lead_id LIKE CONCAT(?, '@%')
-        ORDER BY sl_no ASC
-        LIMIT 200`,
-      [leadId, leadId, leadId, leadId]
+           OR lead_id LIKE ?
+           OR lead_id LIKE ?
+           OR lead_id LIKE ?`,
+      [leadId, `${escapeSqlLike(leadId)}/%`, `${escapeSqlLike(leadId)}-DC-%`, `${escapeSqlLike(leadId)}@%`]
     )
     const seenSl = new Set<number>()
     for (const f of fmsRows || []) {
+      const rawId = safeStr(f.lead_id).trim()
+      if (rawId !== leadId && stripSalesFollowupSuffix(rawId) !== leadId) continue
+
       const sl = Number(f.sl_no || 0)
       if (sl && seenSl.has(sl)) continue
       if (sl) seenSl.add(sl)
 
       const tKey = safeStr(f.timeIdKey).trim()
-      if (tKey) seenTimeIdKeys.add(tKey)
+      if (tKey) {
+        if (seenTimeIdKeys.has(tKey)) continue
+        seenTimeIdKeys.add(tKey)
+      }
 
-      const callDate = safeDate(f.call_dt)
+      const callDate = resolveFmsCallDate(f, minValidDate)
       const realAgent = resolveDialshreeAgent(f.doer, f.agent_Id, f.agent_name, f.Transfer_To, f.sheet_name)
-      const isSalesSheet = f.from_sheet === 'Main' || f.from_sheet === 'FollowUp'
+      const disp = safeStr(f.Full_Disposition).trim()
+      if (!tKey) {
+        const fbKey = `call:${callDate}|${disp}|${realAgent || sl}`
+        if (seenFallbackKeys.has(fbKey)) continue
+        seenFallbackKeys.add(fbKey)
+      }
+
+      const sheetName = safeStr(f.sheet_name).trim()
+      const isSalesSheet =
+        f.from_sheet === 'Main' ||
+        f.from_sheet === 'FollowUp' ||
+        (Boolean(sheetName) && sheetName.toLowerCase() !== 'dailshree received sheet' && sheetName.toLowerCase() !== 'dialshree received sheet')
       items.push({
         callDate,
         agentName: realAgent || safeStr(f.agent_name || f.sheet_name),
@@ -616,14 +831,21 @@ async function loadFollowups(pool: any, leadId: string) {
         disposition: safeStr(f.Full_Disposition),
         callNotes: safeStr(f.Call_Notes || f.Remarks_History),
         callCount: f.call_Count ? Number(f.call_Count) : undefined,
-        callType: safeStr(f.Call_Type) || (isSalesSheet ? `Sales ${f.from_sheet}` : ''),
+        callType: safeStr(f.Call_Type) || (f.from_sheet === 'Main' || f.from_sheet === 'FollowUp' ? `Sales ${f.from_sheet}` : ''),
         hangupReason: safeStr(f.HangUp_Reason),
         recordingUrl: safeStr(f.latest_recording_url),
         duration: safeStr(f.call_recording_duration),
         priority: safeStr(f.lead_priority),
-        plannedDate: safeDate(f.planned_date),
+        plannedDate: normalizeSalesSheetDate(f.planned_date, {
+          isSalesSheet,
+          createdAt: f.created_at,
+          minValidDate,
+          allowFutureDays: 365,
+        }),
         transferTo: safeStr(f.Transfer_To),
-        source: isSalesSheet ? `Sales FMS (${safeStr(f.sheet_name || f.from_sheet)})` : 'DialShree Received',
+        source: f.from_sheet === 'Main' || f.from_sheet === 'FollowUp'
+          ? `Sales FMS (${safeStr(f.sheet_name || f.from_sheet)})`
+          : 'DialShree Received',
       })
     }
   } catch (err) {
@@ -633,29 +855,52 @@ async function loadFollowups(pool: any, leadId: string) {
   // 2. Check followup_activity strictly for this lead_id (only add rows not already in lead_fms by timeIdKey)
   try {
     const [rows]: any = await pool.query(
-      `SELECT sl_no, timeIdKey, latest_called_at, created_at, planned_date, doer,
+      `SELECT sl_no, timeIdKey, lead_id, latest_called_at, created_at, planned_date, doer,
               Assign_To_MR_Main_Agent_Name AS agent_name, agent_Id, Full_Disposition, Call_Notes, Remarks_History,
               call_Count, sheet_name, Transfer_To, Call_Type, HangUp_Reason, latest_recording_url,
               call_recording_duration, lead_priority
          FROM followup_activity
         WHERE lead_id = ?
-           OR lead_id LIKE CONCAT(?, '/%')
-           OR lead_id LIKE CONCAT(?, '-DC-%')
-           OR lead_id LIKE CONCAT(?, '@%')
-        ORDER BY sl_no ASC
-        LIMIT 200`,
-      [leadId, leadId, leadId, leadId]
+           OR lead_id LIKE ?
+           OR lead_id LIKE ?
+           OR lead_id LIKE ?`,
+      [leadId, `${escapeSqlLike(leadId)}/%`, `${escapeSqlLike(leadId)}-DC-%`, `${escapeSqlLike(leadId)}@%`]
     )
+    const seenActSl = new Set<number>()
     for (const fu of rows || []) {
+      const rawId = safeStr(fu.lead_id).trim()
+      if (rawId !== leadId && stripSalesFollowupSuffix(rawId) !== leadId) continue
+
+      const sl = Number(fu.sl_no || 0)
+      if (sl && seenActSl.has(sl)) continue
+      if (sl) seenActSl.add(sl)
+
       const tKey = safeStr(fu.timeIdKey).trim()
       if (tKey && seenTimeIdKeys.has(tKey)) continue
       if (tKey) seenTimeIdKeys.add(tKey)
 
-      const callDate = safeDate(fu.latest_called_at || fu.created_at || fu.planned_date)
+      const callDate =
+        normalizeSalesSheetDate(fu.latest_called_at, {
+          isSalesSheet: true,
+          createdAt: fu.created_at,
+          minValidDate,
+          allowFutureDays: 1,
+        }) ||
+        safeDate(fu.created_at) ||
+        normalizeSalesSheetDate(fu.planned_date, {
+          isSalesSheet: true,
+          createdAt: fu.created_at,
+          minValidDate,
+          allowFutureDays: 365,
+        })
       const disp = safeStr(fu.Full_Disposition)
-      if (!tKey && items.some(it => it.callDate === callDate && it.disposition === disp)) continue
-
       const realAgent = resolveDialshreeAgent(fu.doer, fu.agent_Id, fu.agent_name, fu.Transfer_To, fu.sheet_name)
+      if (!tKey) {
+        const fbKey = `call:${callDate}|${disp.trim()}|${realAgent || sl}`
+        if (seenFallbackKeys.has(fbKey) || items.some(it => it.callDate === callDate && it.disposition === disp)) continue
+        seenFallbackKeys.add(fbKey)
+      }
+
       items.push({
         callDate,
         agentName: realAgent || safeStr(fu.agent_name || fu.sheet_name),
@@ -669,7 +914,12 @@ async function loadFollowups(pool: any, leadId: string) {
         recordingUrl: safeStr(fu.latest_recording_url),
         duration: safeStr(fu.call_recording_duration),
         priority: safeStr(fu.lead_priority),
-        plannedDate: safeDate(fu.planned_date),
+        plannedDate: normalizeSalesSheetDate(fu.planned_date, {
+          isSalesSheet: true,
+          createdAt: fu.created_at,
+          minValidDate,
+          allowFutureDays: 365,
+        }),
         transferTo: safeStr(fu.Transfer_To),
         source: 'Followup Activity',
       })
@@ -678,8 +928,8 @@ async function loadFollowups(pool: any, leadId: string) {
     console.warn('[lead-journey] followup_activity lookup skipped:', err instanceof Error ? err.message : err)
   }
 
-  // Sort ascending by callDate so chronological order is clear (Call #1 -> Call #2 -> Call #3)
-  items.sort((a, b) => new Date(a.callDate).getTime() - new Date(b.callDate).getTime())
+  // Sort ascending by sl_no first, then by callDate so chronological order is clear (Call #1 -> Call #2 -> Call #3)
+  items.sort((a, b) => (Date.parse(a.callDate) || 0) - (Date.parse(b.callDate) || 0))
   return items
 }
 
@@ -696,8 +946,14 @@ function newestPerLead(rows: any[]) {
 
 async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
   const leadIds = rows.map(r => String(r.lead_id))
+  const leadArrivalMap = new Map<string, string>()
+  for (const r of rows) {
+    const lid = safeStr(r.lead_id).trim()
+    const arr = safeDate(r.enquiry_date || r.buffer_arrival)
+    if (lid && arr) leadArrivalMap.set(lid, arr)
+  }
   const { kserve, fmsConnected, fmsLatest, actConnected, actLatest, callTotals, firstCallDates, latestRemarks } =
-    await loadBulkEnrichment(pool, leadIds)
+    await loadBulkEnrichment(pool, leadIds, leadArrivalMap)
 
   const results = []
   for (const row of rows) {
@@ -717,15 +973,17 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
     const isDirectRoute = !isSentToKserve
     const routingType = isDirectRoute ? 'Direct Route (Bypassed KServe)' : 'KServe Route'
     const kserveStatus = safeStr(k?.calculated_qualification_status) || (isSentToKserve ? 'Sent to KServe' : '')
+    const hasRecordedSalesCalls = (callTotals.get(leadId) || 0) > 0
     const isKserveNotQualified =
       !isDeletedLead &&
       !isDirectRoute &&
+      !hasRecordedSalesCalls &&
       /\b(non|not)\b|un-?qualified|disqualified|rejected/i.test(kserveStatus) &&
       (!rawAssignedTo || isKserveAssigned)
 
     const followups =
       withFollowups && !isDeletedLead && !isKserveNotQualified
-        ? await loadFollowups(pool, leadId)
+        ? await loadFollowups(pool, leadId, leadArrivalMap.get(leadId))
         : []
 
     const connFms = isDeletedLead || isKserveNotQualified ? null : fmsConnected.get(leadId)
@@ -833,7 +1091,9 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
     const totalFollowups =
       isDeletedLead || isKserveNotQualified
         ? 0
-        : Math.max(callTotals.get(leadId) || 0, followups.length)
+        : withFollowups
+        ? followups.length
+        : callTotals.get(leadId) || 0
     const enquiryDate = safeDate(row.enquiry_date || row.buffer_arrival)
     const bufferArrival = safeDate(row.buffer_arrival)
 
@@ -940,24 +1200,173 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
   return results
 }
 
-export async function fetchLeadJourney(pool: any, q: string) {
-  const qtype = detectQueryType(q)
-  let where: string
-  let params: any[]
-  if (qtype === 'phone') { where = 'mb.Mobile IN (?)'; params = [phoneVariants(q)] }
-  else if (qtype === 'email') { where = 'mb.Email_Id = ?'; params = [q] }
-  else if (qtype === 'leadId') { where = '(mb.lead_id = ? OR mb.lead_id LIKE ?)'; params = [q, `${q}%`] }
-  else { where = '(mb.Name_of_Client LIKE ? OR mb.lead_id = ?)'; params = [`%${q}%`, q] }
-
+export async function fetchExactLeadJourney(pool: any, leadId: string) {
+  const trimmed = leadId.trim()
+  if (!trimmed) return []
+  const baseId = stripSalesFollowupSuffix(trimmed)
+  const idCandidates = [...new Set([trimmed, baseId].filter(Boolean))]
   const [rows]: any = await pool.query(
-    `${JOURNEY_SELECT} WHERE ${where} ORDER BY mb.Date_Time DESC, sbn.sl_no DESC LIMIT 100`,
-    params
+    `${JOURNEY_SELECT}
+     WHERE mb.lead_id IN (?)
+     ORDER BY (mb.lead_id = ?) DESC, COALESCE(mb.Timestamp, mb.Date_Time) DESC, sbn.sl_no DESC
+     LIMIT 20`,
+    [idCandidates, trimmed]
   )
-  return toJourneys(pool, newestPerLead(rows).slice(0, 50), true)
+  return toJourneys(pool, newestPerLead(rows).slice(0, 1), true)
+}
+
+export async function fetchLeadJourney(pool: any, q: string) {
+  const trimmed = q.trim()
+  if (!trimmed) return []
+  const baseId = stripSalesFollowupSuffix(trimmed)
+  const idCandidates = [...new Set([trimmed, baseId].filter(Boolean))]
+  const qtype = detectQueryType(trimmed)
+
+  // Step 1: Resolve matching lead_ids using InnoDB covering secondary indexes (avoids ORDER BY Timestamp full-table scans)
+  const collectIds = (list: any[]): string[] =>
+    (list || []).map(r => String(r.lead_id || r.Lead_id || '').trim()).filter(Boolean)
+
+  const resolveSlNosToLeadIds = async (slRows: any[]): Promise<string[]> => {
+    const sls = (slRows || []).map(r => Number(r.sl_no)).filter(Boolean)
+    if (sls.length === 0) return []
+    const [idRows]: any = await pool.query(
+      `SELECT lead_id FROM master_buffer WHERE sl_no IN (?) ORDER BY sl_no DESC`,
+      [sls]
+    )
+    return collectIds(idRows)
+  }
+
+  let matchedIds: string[] = []
+
+  if (qtype === 'email') {
+    const [[byEmailSl], [byId]]: any = await Promise.all([
+      pool.query(
+        `SELECT sl_no FROM master_buffer USE INDEX (IX_master_email) WHERE Email_Id = ? ORDER BY sl_no DESC LIMIT 50`,
+        [trimmed]
+      ),
+      pool.query(`SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id IN (?) LIMIT 10`, [idCandidates]),
+    ])
+    const emailIds = await resolveSlNosToLeadIds(byEmailSl)
+    matchedIds = [...new Set([...collectIds(byId), ...emailIds])]
+    if (matchedIds.length === 0) {
+      const [[bySbnEmail], [byLikeEmailSl]]: any = await Promise.all([
+        pool.query(`SELECT Lead_id FROM staging_buffer_new WHERE Email_of_User = ? ORDER BY sl_no DESC LIMIT 50`, [trimmed]),
+        pool.query(
+          `SELECT sl_no FROM master_buffer USE INDEX (IX_master_email) WHERE Email_Id LIKE ? ORDER BY sl_no DESC LIMIT 50`,
+          [`%${trimmed}%`]
+        ),
+      ])
+      const likeEmailIds = await resolveSlNosToLeadIds(byLikeEmailSl)
+      matchedIds = [...new Set([...collectIds(bySbnEmail), ...likeEmailIds])]
+    }
+  } else if (qtype === 'phone') {
+    const pVars = phoneVariants(trimmed)
+    const [[byId], [byPrefix], [byMobSl]]: any = await Promise.all([
+      pool.query(`SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id IN (?) LIMIT 10`, [idCandidates]),
+      pool.query(
+        `SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id LIKE ? ORDER BY sl_no DESC LIMIT 25`,
+        [`${baseId}%`]
+      ),
+      pool.query(
+        `SELECT sl_no FROM master_buffer USE INDEX (IX_master_mobile) WHERE Mobile IN (?) ORDER BY sl_no DESC LIMIT 50`,
+        [pVars]
+      ),
+    ])
+    const mobIds = await resolveSlNosToLeadIds(byMobSl)
+    matchedIds = [...new Set([...collectIds(byId), ...mobIds, ...collectIds(byPrefix)])]
+    if (matchedIds.length === 0) {
+      const digits = trimmed.replace(/\D/g, '')
+      const tail = digits.length >= 10 ? digits.slice(-10) : digits
+      if (tail.length >= 7) {
+        const [[byMobLikeSl], [bySbnPhone]]: any = await Promise.all([
+          pool.query(
+            `SELECT sl_no FROM master_buffer USE INDEX (IX_master_mobile) WHERE Mobile LIKE ? ORDER BY sl_no DESC LIMIT 50`,
+            [`%${tail}%`]
+          ),
+          pool.query(
+            `SELECT Lead_id FROM staging_buffer_new WHERE Phone_Number_of_User IN (?) OR Phone_Number_of_User LIKE ? ORDER BY sl_no DESC LIMIT 50`,
+            [pVars, `%${tail}%`]
+          ),
+        ])
+        const mobLikeIds = await resolveSlNosToLeadIds(byMobLikeSl)
+        matchedIds = [...new Set([...mobLikeIds, ...collectIds(bySbnPhone)])]
+      }
+    }
+  } else if (qtype === 'leadId') {
+    const [[byId], [byPrefix], [byMobSl]]: any = await Promise.all([
+      pool.query(`SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id IN (?) LIMIT 10`, [idCandidates]),
+      pool.query(
+        `SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id LIKE ? ORDER BY sl_no DESC LIMIT 50`,
+        [`${baseId}%`]
+      ),
+      /^\d+$/.test(trimmed)
+        ? pool.query(
+            `SELECT sl_no FROM master_buffer USE INDEX (IX_master_mobile) WHERE Mobile IN (?) ORDER BY sl_no DESC LIMIT 50`,
+            [phoneVariants(trimmed)]
+          )
+        : Promise.resolve([[]]),
+    ])
+    const mobIds = await resolveSlNosToLeadIds(byMobSl)
+    matchedIds = [...new Set([...collectIds(byId), ...collectIds(byPrefix), ...mobIds])]
+    if (matchedIds.length === 0) {
+      const [[byNameSl], [byIdContains]]: any = await Promise.all([
+        pool.query(
+          `SELECT sl_no FROM master_buffer USE INDEX (idx_master_name) WHERE Name_of_Client LIKE ? ORDER BY sl_no DESC LIMIT 50`,
+          [`%${trimmed}%`]
+        ),
+        pool.query(
+          `SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id LIKE ? ORDER BY sl_no DESC LIMIT 50`,
+          [`%${baseId}%`]
+        ),
+      ])
+      const nameIds = await resolveSlNosToLeadIds(byNameSl)
+      matchedIds = [...new Set([...collectIds(byIdContains), ...nameIds])]
+    }
+  } else {
+    const [[byId], [byNameSl]]: any = await Promise.all([
+      pool.query(`SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id IN (?) LIMIT 10`, [idCandidates]),
+      pool.query(
+        `SELECT sl_no FROM master_buffer USE INDEX (idx_master_name) WHERE Name_of_Client LIKE ? ORDER BY sl_no DESC LIMIT 50`,
+        [`%${trimmed}%`]
+      ),
+    ])
+    const nameIds = await resolveSlNosToLeadIds(byNameSl)
+    matchedIds = [...new Set([...collectIds(byId), ...nameIds])]
+    if (matchedIds.length === 0) {
+      const [bySbnName]: any = await pool.query(
+        `SELECT Lead_id FROM staging_buffer_new WHERE Name_of_User LIKE ? ORDER BY sl_no DESC LIMIT 50`,
+        [`%${trimmed}%`]
+      )
+      matchedIds = [...new Set(collectIds(bySbnName))]
+    }
+  }
+
+  const targetIds = matchedIds.slice(0, 50)
+  if (targetIds.length === 0) return []
+
+  // Step 2: Fetch full Master Buffer + Staging Buffer rows only for the matched lead_ids
+  const [rows]: any = await pool.query(
+    `${JOURNEY_SELECT}
+     WHERE mb.lead_id IN (?)
+     ORDER BY (mb.lead_id = ?) DESC, COALESCE(mb.Timestamp, mb.Date_Time) DESC, sbn.sl_no DESC`,
+    [targetIds, trimmed]
+  )
+
+  return toJourneys(pool, newestPerLead(rows || []).slice(0, 50), true)
 }
 
 export async function fetchBulkLeadJourneys(pool: any, ids: string[]) {
-  const safeIds = [...new Set(ids.slice(0, 200).map(id => id.trim()).filter(Boolean))]
+  const safeIds = [
+    ...new Set(
+      ids
+        .slice(0, 200)
+        .flatMap(id => {
+          const clean = id.trim()
+          return [clean, stripSalesFollowupSuffix(clean)]
+        })
+        .filter(Boolean)
+    ),
+  ]
   if (!safeIds.length) return []
   const [rows]: any = await pool.query(
     `${JOURNEY_SELECT} WHERE mb.lead_id IN (?) ORDER BY COALESCE(mb.Timestamp, mb.Date_Time) DESC, sbn.sl_no DESC`,
