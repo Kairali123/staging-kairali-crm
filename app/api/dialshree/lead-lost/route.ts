@@ -14,9 +14,39 @@ const noStoreHeaders = {
     "Expires": "0",
 };
 
-// ─── GET Handler ──────────────────────────────────────────────────────────────
+// ─── Handlers ─────────────────────────────────────────────────────────────────
+
+type HopperState = "PENDING" | "COMPLETED";
 
 export async function GET(request: NextRequest) {
+    return handle(request, new Map());
+}
+
+// POST takes the same query string as GET, plus a JSON body
+// `{ hopperIds: string[], completedIds: string[] }` — Dialer Sent Lead IDs that
+// uploaded dialer status files mark as Hopper Pending / Hopper Completed. Those
+// unresolved leads are reported under those buckets instead of Retry Pending /
+// Critical Lost. Nothing is stored. (POST because the lists can be long.)
+export async function POST(request: NextRequest) {
+    let body: any;
+    try {
+        body = await request.json();
+    } catch {
+        return NextResponse.json({ error: "Invalid JSON body" }, { status: 400, headers: noStoreHeaders });
+    }
+    const pending = body?.hopperIds ?? [];
+    const completed = body?.completedIds ?? [];
+    if (!Array.isArray(pending) || !Array.isArray(completed)) {
+        return NextResponse.json({ error: "hopperIds and completedIds must be arrays" }, { status: 400, headers: noStoreHeaders });
+    }
+    const hopper = new Map<string, HopperState>();
+    const clean = (x: unknown) => String(x ?? "").trim();
+    pending.map(clean).filter(Boolean).forEach((id: string) => hopper.set(id, "PENDING"));
+    completed.map(clean).filter(Boolean).forEach((id: string) => hopper.set(id, "COMPLETED"));
+    return handle(request, hopper);
+}
+
+async function handle(request: NextRequest, hopper: Map<string, HopperState>) {
     try {
         const session = getSessionUserResult(request);
         if (session.state === "missing" || session.state === "invalid") {
@@ -120,6 +150,24 @@ export async function GET(request: NextRequest) {
                 lastDay: lastDayIso,
                 ...(await reconcileDialShree(pool, startIso, endExclusiveIso, lastDayIso, mode)),
             };
+            // Uploaded IDs that are a Dialer Sent Lead ID in this window, split by the
+            // reconciliation verdict: only unresolved (lost / retry-pending) leads become
+            // Hopper Pending / Hopper Completed; already-received leads are left as they are.
+            const matchedUploadIds: string[] = [];   // unresolved leads
+            const receivedUploadIds: string[] = [];  // already received
+            if (hopper.size > 0) {
+                const seen = new Set<string>();
+                for (const r of reconciled.leads) {
+                    const id = String(r.dialer_lead_id ?? "").trim();
+                    if (!id || !hopper.has(id) || seen.has(id)) continue;
+                    seen.add(id);
+                    (r.verdict.status === "LOST" ? matchedUploadIds : receivedUploadIds).push(id);
+                }
+                reconciled.leads = reconciled.leads.map(r => {
+                    const state = r.verdict.status === "LOST" ? hopper.get(String(r.dialer_lead_id ?? "").trim()) : undefined;
+                    return state ? { ...r, hopperState: state } : r;
+                });
+            }
 
             // ── Client Filter & Pagination ───────────────────────────────────
             const filterDay = searchParams.get("day"); // "01-Sep-2026"
@@ -161,7 +209,7 @@ export async function GET(request: NextRequest) {
             }
 
             const scopeIsFiltered = scopedLeads !== reconciled.leads;
-            const { totals: responseTotals, dailySummary: responseDailySummary } = scopeIsFiltered
+            const { totals: responseTotals, dailySummary: responseDailySummary } = scopeIsFiltered || hopper.size > 0
                 ? aggregateTotals(scopedLeads, startIso, lastDayIso)
                 : { totals: reconciled.totals, dailySummary: reconciled.dailySummary };
 
@@ -170,9 +218,13 @@ export async function GET(request: NextRequest) {
             if (filterStatus === "FOUND") {
                 filteredLeads = filteredLeads.filter(r => r.verdict.status === "FOUND");
             } else if (filterStatus === "LOST" || filterStatus === "RETRY_PENDING") {
-                filteredLeads = filteredLeads.filter(r => r.verdict.status === "LOST");
+                filteredLeads = filteredLeads.filter(r => r.verdict.status === "LOST" && !r.hopperState);
             } else if (filterStatus === "CRITICAL_LOST") {
-                filteredLeads = filteredLeads.filter(r => r.verdict.status === "LOST" && r.isCriticalLost);
+                filteredLeads = filteredLeads.filter(r => r.verdict.status === "LOST" && !r.hopperState && r.isCriticalLost);
+            } else if (filterStatus === "HOPPER_PENDING") {
+                filteredLeads = filteredLeads.filter(r => r.verdict.status === "LOST" && r.hopperState === "PENDING");
+            } else if (filterStatus === "HOPPER_COMPLETED") {
+                filteredLeads = filteredLeads.filter(r => r.verdict.status === "LOST" && r.hopperState === "COMPLETED");
             } else if (filterStatus === "LOST_NO_LOG") {
                 filteredLeads = filteredLeads.filter(r => r.verdict.reason === REASON_NO_LOG);
             } else if (filterStatus === "LOST_NOT_FINAL") {
@@ -198,6 +250,7 @@ export async function GET(request: NextRequest) {
                 companies: reconciled.companies,
                 dispositions: reconciled.dispositions,
                 methodAgreement: reconciled.methodAgreement,
+                ...(hopper.size > 0 ? { matchedUploadIds, receivedUploadIds } : {}),
             }, { headers: noStoreHeaders });
 
         } finally {
