@@ -187,17 +187,17 @@ export function aggregateTotals(leadsSubset: any[], startIso: string, lastDayIso
         dailyMap[iso] = {
             iso, dayKey: dayKeyFromIso(iso),
             sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0,
-            retryPending: 0, criticalLost: 0,
+            retryPending: 0, criticalLost: 0, hopperPending: 0, hopperCompleted: 0,
         };
     });
-    const totals = { sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0, retryPending: 0, criticalLost: 0 };
+    const totals = { sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0, retryPending: 0, criticalLost: 0, hopperPending: 0, hopperCompleted: 0 };
 
     leadsSubset.forEach(r => {
         if (!dailyMap[r.dayIso]) {
             dailyMap[r.dayIso] = {
                 iso: r.dayIso, dayKey: r.dayKey,
                 sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0,
-                retryPending: 0, criticalLost: 0,
+                retryPending: 0, criticalLost: 0, hopperPending: 0, hopperCompleted: 0,
             };
         }
         const day = dailyMap[r.dayIso];
@@ -206,6 +206,14 @@ export function aggregateTotals(leadsSubset: any[], startIso: string, lastDayIso
 
         if (v.status === "FOUND") {
             day.found++; totals.found++;
+        } else if (r.hopperState === "COMPLETED") {
+            // Unresolved here, but an uploaded dialer status file marks it completed
+            // in the dialer hopper — reported as Hopper Completed, not as lost.
+            day.hopperCompleted++; totals.hopperCompleted++;
+        } else if (r.hopperState === "PENDING") {
+            // Unresolved, but an uploaded dialer status file shows the lead is still
+            // in the dialer hopper — reported as Hopper Pending, not as lost.
+            day.hopperPending++; totals.hopperPending++;
         } else {
             // Unresolved (Retry Pending). Critical Lost is a subset of this same
             // bucket once 72 real hours have elapsed since the send timestamp —
@@ -437,7 +445,11 @@ export function toPublicLead(r: any) {
         reason: v.reason,
         // Subset classification within the unresolved (LOST) bucket — never
         // counted separately from Retry Pending, just a >=72h flag on it.
-        retryStage: (v.status === "LOST" ? (r.isCriticalLost ? "CRITICAL_LOST" : "RETRY_PENDING") : null) as "CRITICAL_LOST" | "RETRY_PENDING" | null,
+        // Set from an uploaded dialer status file for unresolved leads; such leads are
+        // reported as Hopper Pending / Hopper Completed instead of lost.
+        hopperPending: v.status === "LOST" && r.hopperState === "PENDING",
+        hopperCompleted: v.status === "LOST" && r.hopperState === "COMPLETED",
+        retryStage: (v.status === "LOST" && !r.hopperState ? (r.isCriticalLost ? "CRITICAL_LOST" : "RETRY_PENDING") : null) as "CRITICAL_LOST" | "RETRY_PENDING" | null,
         callCount: r.logs.length,
         receivedCount: r.logs.length,
         receivedStatuses: r.logs.length === 0
