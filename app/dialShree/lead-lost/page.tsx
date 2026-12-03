@@ -810,10 +810,12 @@ export default function DialShreeLeadLostPage() {
         setExporting(false);
     };
 
-    // Reads the hopper file and replaces the saved hopper table with it, then reloads.
-    const handleHopperFile = async (file: File | undefined) => {
-        if (!file) return;
-        if (!window.confirm(`Replace the saved hopper list with "${file.name}"? This changes Hopper Pending / Critical Lost for everyone.`)) {
+    // Reads every selected hopper file (one per campaign, same format), merges them and replaces
+    // the saved hopper table with the combined list in one save, then reloads.
+    const handleHopperFiles = async (files: File[]) => {
+        if (!files.length) return;
+        const names = files.map(f => f.name).join(", ");
+        if (!window.confirm(`Replace the saved hopper list with ${files.length} file${files.length === 1 ? "" : "s"} (${names})? This changes Hopper Pending / Critical Lost for everyone.`)) {
             if (fileInputRef.current) fileInputRef.current.value = "";
             return;
         }
@@ -822,25 +824,33 @@ export default function DialShreeLeadLostPage() {
         setUploadNote(null);
         try {
             const XLSX = await import("xlsx");
-            const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
-            const sheet = wb.Sheets[wb.SheetNames[0]];
-            if (!sheet) throw new Error("The file has no sheets");
-            const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-            if (!raw.length) throw new Error("The file has no data rows");
-            if (raw.length > HOPPER_MAX_ROWS) throw new Error(`The file has ${raw.length} rows; the limit is ${HOPPER_MAX_ROWS}`);
-            const map = mapHeaders(Object.keys(raw[0]));
-            const rows = raw.map(r => map.map(h => (h ? hopperCell(r[h]) : "")));
+            const rows: string[][] = [];
+            const perFile: string[] = [];
+            const missing = new Set<string>(HOPPER_COLUMNS.map(([c]) => c));
+            // Parse every file first, so one bad file stops the whole upload before anything is saved.
+            for (const file of files) {
+                const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+                const sheet = wb.Sheets[wb.SheetNames[0]];
+                if (!sheet) throw new Error(`${file.name}: the file has no sheets`);
+                const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+                if (!raw.length) throw new Error(`${file.name}: the file has no data rows`);
+                let map: (string | undefined)[];
+                try { map = mapHeaders(Object.keys(raw[0])); } catch (e: any) { throw new Error(`${file.name}: ${e.message}`); }
+                HOPPER_COLUMNS.forEach(([c], i) => { if (map[i]) missing.delete(c); });
+                for (const r of raw) rows.push(map.map(h => (h ? hopperCell(r[h]) : "")));
+                perFile.push(`${file.name}: ${raw.length}`);
+            }
+            if (rows.length > HOPPER_MAX_ROWS) throw new Error(`The files have ${rows.length} rows together; the limit is ${HOPPER_MAX_ROWS}`);
             const body = JSON.stringify({ rows });
             // ponytail: one request; Vercel caps request bodies at ~4.5 MB (about 25k rows). Chunk if hopper files grow past that.
-            if (body.length > 4_300_000) throw new Error("The file is too large to upload in one go; split it or remove unused columns");
+            if (body.length > 4_300_000) throw new Error(`The files are too large to save in one go (${rows.length} rows); upload fewer files or remove unused columns`);
             const res = await fetch("/api/dialshree/hopper", { method: "POST", headers: { "Content-Type": "application/json" }, body });
             const out = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(out.error || `Upload failed (HTTP ${res.status})`);
-            const missing = HOPPER_COLUMNS.filter((_, i) => !map[i]).map(([c]) => c);
-            setUploadNote(`Saved ${out.saved} hopper leads from "${file.name}" (${out.pending} still to be called, ${out.done} marked x)${out.skipped ? `; ${out.skipped} duplicate or blank Lead ID rows skipped` : ""}.${missing.length ? ` Columns not found in the file: ${missing.join(", ")}.` : ""}`);
+            setUploadNote(`Saved ${out.saved} hopper leads from ${files.length} file${files.length === 1 ? "" : "s"} (${perFile.join(", ")} rows): ${out.pending} still to be called, ${out.done} marked x${out.skipped ? `; ${out.skipped} duplicate or blank Lead ID rows skipped (a Lead ID in more than one file keeps its last row)` : ""}.${missing.size ? ` Columns not found in any file: ${[...missing].join(", ")}.` : ""}`);
             await fetchData(true);
         } catch (e: any) {
-            setUploadError(e.message || "Failed to upload the hopper file");
+            setUploadError(e.message || "Failed to upload the hopper files");
         } finally {
             setUploading(false);
             if (fileInputRef.current) fileInputRef.current.value = "";
@@ -984,13 +994,14 @@ export default function DialShreeLeadLostPage() {
                         ref={fileInputRef}
                         type="file"
                         accept=".xlsx,.xls,.csv"
+                        multiple
                         style={{ display: "none" }}
-                        onChange={e => handleHopperFile(e.target.files?.[0])}
+                        onChange={e => handleHopperFiles(Array.from(e.target.files || []))}
                     />
                     <button
                         onClick={() => fileInputRef.current?.click()}
                         disabled={uploading}
-                        title="Replaces the saved hopper list for everyone"
+                        title="Select all campaign hopper files together; they replace the saved hopper list for everyone"
                         style={{
                             height: 36,
                             padding: "0 14px",
@@ -1003,7 +1014,7 @@ export default function DialShreeLeadLostPage() {
                             color: "#fff"
                         }}
                     >
-                        {uploading ? "⏳ Uploading…" : "📂 Upload Hopper File"}
+                        {uploading ? "⏳ Uploading…" : "📂 Upload Hopper Files"}
                     </button>
                     </>}
                 </div>
