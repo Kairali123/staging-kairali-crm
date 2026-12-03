@@ -2328,7 +2328,7 @@ export function LeadConversionFunnel({
                               <User className="h-3 w-3 text-indigo-500" />
                               <span>{lead.salesPerson || lead.assignedTo || "—"}</span>
                             </div>
-                            {lead.salesPerson && lead.assignedTo && lead.salesPerson !== lead.assignedTo && (
+                            {lead.salesPerson && lead.assignedTo && lead.salesPerson.toLowerCase() !== lead.assignedTo.toLowerCase() && (
                               <span className="text-[10px] text-slate-400 block pl-4">Queue: {lead.assignedTo}</span>
                             )}
                           </td>

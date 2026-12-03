@@ -1135,6 +1135,10 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
           kserveStatus,
         })
     const salesPerson = humanSalesPerson
+      ? humanSalesPerson
+      : !isDeletedLead && (isKserveAssigned || isSentToKserve)
+      ? 'KServe'
+      : ''
     // Issue 2: Assigned To must always reflect where this exact lead is sent in staging_buffer_new.Assign_To_MR_Main
     const assignedToDisplay = rawAssignedTo
 

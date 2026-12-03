@@ -3616,7 +3616,7 @@ export default function LeadSearchPage() {
                                   {lead.salesPerson}
                                 </span>
                               </div>
-                              {lead.assignedTo && lead.salesPerson !== lead.assignedTo && (
+                              {lead.assignedTo && lead.salesPerson.toLowerCase() !== lead.assignedTo.toLowerCase() && (
                                 <p className="text-[10px] text-slate-400 pl-5">Queue: {lead.assignedTo}</p>
                               )}
                             </>
