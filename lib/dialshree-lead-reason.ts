@@ -13,21 +13,27 @@ export function fmtDateTime(v?: string | null): string {
 
 export interface LeadReasonInput {
     status: "FOUND" | "LOST";
-    retryStage?: "RETRY_PENDING" | "CRITICAL_LOST" | null;
+    retryStage?: "HOPPER_PENDING" | "CRITICAL_LOST" | null;
+    receivedViaHopper?: boolean;
+    hopperStatus?: string | null;
     callCount: number;
     daysPending: number;
     deciding: { call_start_time: string; outcome: string } | null;
 }
 
-/** Plain-language reason a lead is Retry Pending / Critical Lost; "" for Received. */
+/** Plain-language reason for the lead's bucket; "" for a lead closed by a final call. */
 export function leadReason(lead: LeadReasonInput): string {
-    if (lead.status === "FOUND") return "";
+    if (lead.status === "FOUND") {
+        return lead.receivedViaHopper
+            ? "No final call disposition was received, but the latest dialer hopper file marks this lead as done (status \"x\"), so it is counted as RECEIVED."
+            : "";
+    }
     const d = lead.deciding;
     const why = !d
         ? "Lead was sent to DialShree, but no call log has been received for it yet."
-        : `${lead.callCount} call log${lead.callCount === 1 ? "" : "s"} received, but the latest call (${fmtDateTime(d.call_start_time)}) ended with outcome "${d.outcome || "blank"}", which is not a final disposition — and no later call with a final outcome has happened.`;
-    const age = lead.retryStage === "CRITICAL_LOST"
-        ? `72+ hours have passed since it was sent (${lead.daysPending} day${lead.daysPending === 1 ? "" : "s"}), so it is marked CRITICAL LOST.`
-        : "Less than 72 hours since it was sent, so it is still RETRY PENDING.";
-    return `${why} ${age}`;
+        : `${lead.callCount} call log${lead.callCount === 1 ? "" : "s"} received, but the latest call (${fmtDateTime(d.call_start_time)}) ended with outcome "${d.outcome || "blank"}", which is not a final disposition.`;
+    const where = lead.retryStage === "CRITICAL_LOST"
+        ? `It is not in the latest dialer hopper file, so it will not be called again: CRITICAL LOST (${lead.daysPending} day${lead.daysPending === 1 ? "" : "s"} since sent).`
+        : `It is still in the dialer hopper (status "${lead.hopperStatus || "blank"}"), so it is waiting to be called: HOPPER PENDING.`;
+    return `${why} ${where}`;
 }

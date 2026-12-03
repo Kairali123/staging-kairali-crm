@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { fmtDateTime, leadReason } from "@/lib/dialshree-lead-reason";
+import { HOPPER_COLUMNS, HOPPER_MAX_ROWS, mapHeaders } from "@/lib/dialshree-hopper";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -32,14 +33,11 @@ interface ReconciledLead {
     dayKey: string;
     status: "FOUND" | "LOST";
     reason: string;
-    // Only meaningful when status === "LOST": which side of the 72-hour
-    // threshold this unresolved lead falls on. A subset flag, not a
-    // separate bucket — see Totals.criticalLost.
-    retryStage?: "RETRY_PENDING" | "CRITICAL_LOST" | null;
-    // True when an uploaded status file marks this unresolved lead as Hopper Pending
-    // (it is then not counted as Retry Pending / Critical Lost).
-    hopperPending?: boolean;
-    hopperCompleted?: boolean;
+    // Unresolved leads only: still in the dialer hopper (will be called) or Critical Lost.
+    retryStage?: "HOPPER_PENDING" | "CRITICAL_LOST" | null;
+    // Received because the hopper file marks it done (status "x"), not by a final call.
+    receivedViaHopper?: boolean;
+    hopperStatus?: string | null;
     callCount: number;
     daysPending: number;
     deciding: DecidingLog | null;
@@ -52,10 +50,9 @@ interface DailySummaryRow {
     lost: number;
     noLog: number;
     notFinal: number;
-    retryPending: number;
+    hopperPending: number;
     criticalLost: number;
-    hopperPending?: number;
-    hopperCompleted?: number;
+    foundViaHopper?: number;
 }
 
 interface Totals {
@@ -64,10 +61,9 @@ interface Totals {
     lost: number;
     noLog: number;
     notFinal: number;
-    retryPending: number;
+    hopperPending: number;
     criticalLost: number;
-    hopperPending?: number;
-    hopperCompleted?: number;
+    foundViaHopper?: number;
 }
 
 interface CallLogItem {
@@ -95,30 +91,27 @@ interface CallLogItem {
     timestamp: string;
 }
 
-interface UploadRow {
-    leadId: string;
-    status: string;
-    fileName: string;
-}
-
-interface UploadRowResult extends UploadRow {
-    result: "COMPLETED" | "HOPPER_PENDING" | "ALREADY_RECEIVED" | "NOT_MATCHED";
-}
-
 function verdictLabel(l: ReconciledLead): string {
     if (l.status === "FOUND") return "RECEIVED";
-    if (l.hopperCompleted) return "HOPPER COMPLETED";
-    if (l.hopperPending) return "HOPPER PENDING";
-    return l.retryStage === "CRITICAL_LOST" ? "CRITICAL LOST" : "RETRY PENDING";
+    return l.retryStage === "CRITICAL_LOST" ? "CRITICAL LOST" : "HOPPER PENDING";
 }
 
 function verdictColors(l: ReconciledLead): { bg: string; fg: string; solid: string } {
     if (l.status === "FOUND") return { bg: "#dcfce7", fg: "#15803d", solid: "#059669" };
-    if (l.hopperCompleted) return { bg: "#ccfbf1", fg: "#0f766e", solid: "#0d9488" };
-    if (l.hopperPending) return { bg: "#e0f2fe", fg: "#0369a1", solid: "#0284c7" };
     return l.retryStage === "CRITICAL_LOST"
         ? { bg: "#fee2e2", fg: "#dc2626", solid: "#dc2626" }
         : { bg: "#fef3c7", fg: "#b45309", solid: "#d97706" };
+}
+
+/** A hopper file cell as the upload API expects it (dates as "YYYY-MM-DD HH:MM:SS"). */
+function hopperCell(v: unknown): string {
+    if (v instanceof Date && !isNaN(v.getTime())) {
+        const p = (n: number) => String(n).padStart(2, "0");
+        return `${v.getFullYear()}-${p(v.getMonth() + 1)}-${p(v.getDate())} ${p(v.getHours())}:${p(v.getMinutes())}:${p(v.getSeconds())}`;
+    }
+    const s = String(v ?? "").trim();
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
+    return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}:${m[6] ?? "00"}` : s;
 }
 
 // ─── Months Generator ─────────────────────────────────────────────────────────
@@ -422,8 +415,9 @@ function CallLogsModal({
 
                 {/* Body */}
                 <div style={{ padding: "16px 20px", overflowY: "auto", flex: 1 }}>
-                    {lead.status !== "FOUND" && !lead.hopperPending && !lead.hopperCompleted && (() => {
+                    {(lead.status !== "FOUND" || lead.receivedViaHopper) && (() => {
                         const critical = lead.retryStage === "CRITICAL_LOST";
+                        const label = lead.status === "FOUND" ? "Received" : critical ? "Critical Lost" : "Hopper Pending";
                         return (
                             <div style={{
                                 marginBottom: 14, padding: "10px 14px", borderRadius: 8, fontSize: 12.5, lineHeight: 1.5,
@@ -431,7 +425,7 @@ function CallLogsModal({
                                 border: `1px solid ${critical ? "#fecaca" : "#fde68a"}`,
                                 color: critical ? "#991b1b" : "#92400e",
                             }}>
-                                <strong>Why {critical ? "Critical Lost" : "Retry Pending"}:</strong> {leadReason(lead)}
+                                <strong>Why {label}:</strong> {leadReason(lead)}
                             </div>
                         );
                     })()}
@@ -462,7 +456,7 @@ function CallLogsModal({
                             <div style={{ fontSize: 14, fontWeight: 700, color: "#1e293b" }}>No received call logs found</div>
                             <div style={{ fontSize: 12, color: "#94a3b8", marginTop: 4 }}>
                                 This lead was successfully sent to DialShree but no call records have been logged back yet
-                                ({lead.hopperCompleted ? "HOPPER COMPLETED — marked completed in the uploaded status file" : lead.hopperPending ?"HOPPER PENDING — still in the dialer hopper per the uploaded status file" : lead.retryStage === "CRITICAL_LOST" ? "CRITICAL LOST — unresolved 72h+" : "RETRY PENDING"}).
+                                ({verdictLabel(lead)}).
                             </div>
                         </div>
                     )}
@@ -632,7 +626,7 @@ export default function DialShreeLeadLostPage() {
     const [customStart, setCustomStart] = useState("");
     const [customEnd, setCustomEnd] = useState("");
 
-    const [activeTab, setActiveTab] = useState<"summary" | "leads" | "retry" | "critical" | "hopper" | "hopperDone">("summary");
+    const [activeTab, setActiveTab] = useState<"summary" | "leads" | "hopper" | "critical">("summary");
 
     const [selectedDay, setSelectedDay] = useState<string>("all");
     const [company, setCompany] = useState("all");
@@ -649,7 +643,7 @@ export default function DialShreeLeadLostPage() {
     const [error, setError] = useState<string | null>(null);
 
     const [windowInfo, setWindowInfo] = useState<{ label: string; startDate: string; endDate: string } | null>(null);
-    const [totals, setTotals] = useState<Totals>({ sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0, retryPending: 0, criticalLost: 0 });
+    const [totals, setTotals] = useState<Totals>({ sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0, hopperPending: 0, criticalLost: 0 });
     const [dailySummary, setDailySummary] = useState<DailySummaryRow[]>([]);
     const [leads, setLeads] = useState<ReconciledLead[]>([]);
     const [exporting, setExporting] = useState(false);
@@ -660,66 +654,17 @@ export default function DialShreeLeadLostPage() {
     // ── Inspect Lead Modal ────────────────────────────────────────────────────
     const [inspectedLead, setInspectedLead] = useState<ReconciledLead | null>(null);
 
-    // ── Status File Upload ────────────────────────────────────────────────────
-    // One or more Excel/CSV files with "Lead ID" and "Status" columns. Every uploaded
-    // Lead ID is sent to the API with each reload: status "x" (case-insensitive) as
-    // completedIds, any other status as hopperIds. The API matches them against the
-    // Dialer Sent Lead IDs of whichever date window is selected, reports those unresolved
-    // leads as Hopper Completed / Hopper Pending instead of Retry Pending / Critical Lost,
-    // and returns which IDs matched — so changing the date filter re-checks the files.
-    // Rows are kept per Lead ID across all uploaded files; a later row replaces an earlier one.
-    // Held in page state only — a page refresh clears it and the lost counts return.
+    // ── Hopper File Upload (super admin) ──────────────────────────────────────
+    // The dialer hopper file replaces the dailshree_hopper_leads table for everyone. A lead with
+    // no final disposition is Hopper Pending while it is in that table (status other than "x"),
+    // Received when its status is "x", and Critical Lost when it is not in the table.
     const [uploading, setUploading] = useState(false);
     const [uploadError, setUploadError] = useState<string | null>(null);
-    const [uploadFiles, setUploadFiles] = useState<string[]>([]);
-    // Content fingerprints of uploaded files, used to block uploading the same file twice.
-    const [uploadFileKeys, setUploadFileKeys] = useState<string[]>([]);
-    const [uploadRows, setUploadRows] = useState<UploadRow[]>([]);
-    // From the API for the selected dates: uploaded IDs of unresolved (lost) leads, and of already-received leads.
-    const [matchedUploadIds, setMatchedUploadIds] = useState<Set<string>>(new Set());
-    const [receivedUploadIds, setReceivedUploadIds] = useState<Set<string>>(new Set());
+    const [uploadNote, setUploadNote] = useState<string | null>(null);
+    const [hopperInfo, setHopperInfo] = useState<{ rows: number; uploadedAt: string | null } | null>(null);
+    const [canUploadHopper, setCanUploadHopper] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
-
-    const completedIds = useMemo(
-        () => uploadRows.filter(r => r.status.toLowerCase() === "x").map(r => r.leadId),
-        [uploadRows]
-    );
-    const hopperIds = useMemo(
-        () => uploadRows.filter(r => r.status.toLowerCase() !== "x").map(r => r.leadId),
-        [uploadRows]
-    );
-    const hasHopperData = uploadRows.length > 0;
-    const uploadResults: UploadRowResult[] = useMemo(() => uploadRows.map(r => ({
-        ...r,
-        result: matchedUploadIds.has(r.leadId)
-            ? (r.status.toLowerCase() === "x" ? "COMPLETED" : "HOPPER_PENDING")
-            : receivedUploadIds.has(r.leadId) ? "ALREADY_RECEIVED" : "NOT_MATCHED",
-    })), [uploadRows, matchedUploadIds, receivedUploadIds]);
-    // Only matched IDs are listed in the upload table; Not Matched ones are just counted.
-    const matchedUploadResults = useMemo(
-        () => uploadResults.filter(r => r.result !== "NOT_MATCHED"),
-        [uploadResults]
-    );
-    const uploadCounts = useMemo(() => ({
-        total: uploadResults.length,
-        completed: uploadResults.filter(r => r.result === "COMPLETED").length,
-        hopperPending: uploadResults.filter(r => r.result === "HOPPER_PENDING").length,
-        alreadyReceived: uploadResults.filter(r => r.result === "ALREADY_RECEIVED").length,
-        notMatched: uploadResults.filter(r => r.result === "NOT_MATCHED").length,
-    }), [uploadResults]);
-
-    // GET normally; POST with the uploaded IDs once any status file is loaded.
-    const fetchLeads = useCallback((params: URLSearchParams) => {
-        const url = `/api/dialshree/lead-lost?${params.toString()}`;
-        return !hasHopperData
-            ? fetch(url, { cache: "no-store" })
-            : fetch(url, {
-                method: "POST",
-                cache: "no-store",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ hopperIds, completedIds }),
-            });
-    }, [hasHopperData, hopperIds, completedIds]);
+    const fetchLeads = useCallback((params: URLSearchParams) => fetch(`/api/dialshree/lead-lost?${params.toString()}`, { cache: "no-store" }), []);
 
     // Debounce search
     useEffect(() => {
@@ -766,15 +711,8 @@ export default function DialShreeLeadLostPage() {
             params.set("perPage", String(perPage));
 
             // Status tab filter
-            if (activeTab === "retry") {
-                params.set("status", "RETRY_PENDING");
-            } else if (activeTab === "critical") {
-                params.set("status", "CRITICAL_LOST");
-            } else if (activeTab === "hopper") {
-                params.set("status", "HOPPER_PENDING");
-            } else if (activeTab === "hopperDone") {
-                params.set("status", "HOPPER_COMPLETED");
-            }
+            if (activeTab === "hopper") params.set("status", "HOPPER_PENDING");
+            else if (activeTab === "critical") params.set("status", "CRITICAL_LOST");
 
             const res = await fetchLeads(params);
             if (!res.ok) throw new Error(`HTTP error ${res.status}`);
@@ -787,8 +725,8 @@ export default function DialShreeLeadLostPage() {
             setPagination(data.pagination);
             setCompanies(data.companies || []);
             setDispositions(data.dispositions || []);
-            setMatchedUploadIds(new Set<string>(data.matchedUploadIds || []));
-            setReceivedUploadIds(new Set<string>(data.receivedUploadIds || []));
+            setHopperInfo(data.hopper || null);
+            setCanUploadHopper(Boolean(data.canUploadHopper));
         } catch (e: any) {
             setError(e.message || "Failed to load reconciliation data");
         } finally {
@@ -834,10 +772,8 @@ export default function DialShreeLeadLostPage() {
             if (disposition !== "all") params.set("disposition", disposition);
             if (selectedDay !== "all") params.set("day", selectedDay);
             if (debouncedSearch) params.set("search", debouncedSearch);
-            if (activeTab === "retry") params.set("status", "RETRY_PENDING");
+            if (activeTab === "hopper") params.set("status", "HOPPER_PENDING");
             else if (activeTab === "critical") params.set("status", "CRITICAL_LOST");
-            else if (activeTab === "hopper") params.set("status", "HOPPER_PENDING");
-            else if (activeTab === "hopperDone") params.set("status", "HOPPER_COMPLETED");
             params.set("perPage", "all");
             const res = await fetchLeads(params);
             if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
@@ -861,8 +797,7 @@ export default function DialShreeLeadLostPage() {
             l.callCount,
             l.deciding ? l.deciding.outcome : "",
             l.deciding ? l.deciding.call_status : "",
-            l.hopperCompleted ? "Marked completed in the dialer hopper (uploaded status file)"
-                : l.hopperPending ? "Still in the dialer hopper (uploaded status file)" : leadReason(l)
+            leadReason(l)
         ]);
         const csvContent = [headers.join(","), ...rows.map(e => e.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
         const url = URL.createObjectURL(new Blob(["﻿" + csvContent], { type: "text/csv;charset=utf-8;" }));
@@ -875,80 +810,37 @@ export default function DialShreeLeadLostPage() {
         setExporting(false);
     };
 
-    const clearUploads = () => {
-        setUploadRows([]);
-        setUploadFiles([]);
-        setUploadFileKeys([]);
-        setMatchedUploadIds(new Set());
-        setReceivedUploadIds(new Set());
-        setUploadError(null);
-        if (activeTab === "hopper" || activeTab === "hopperDone") setActiveTab("summary");
-    };
-
-    const handleStatusFiles = async (files: File[]) => {
-        if (!files.length) return;
+    // Reads the hopper file and replaces the saved hopper table with it, then reloads.
+    const handleHopperFile = async (file: File | undefined) => {
+        if (!file) return;
+        if (!window.confirm(`Replace the saved hopper list with "${file.name}"? This changes Hopper Pending / Critical Lost for everyone.`)) {
+            if (fileInputRef.current) fileInputRef.current.value = "";
+            return;
+        }
         setUploading(true);
         setUploadError(null);
+        setUploadNote(null);
         try {
             const XLSX = await import("xlsx");
-            const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "");
-
-            // Skip files already uploaded (same contents, even if renamed) and repeats
-            // within this selection. Without crypto.subtle (plain-http pages) fall back to
-            // name + size + modified time.
-            const fileKey = async (file: File, buf: ArrayBuffer) => {
-                if (typeof crypto !== "undefined" && crypto.subtle) {
-                    const hash = await crypto.subtle.digest("SHA-256", buf);
-                    return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, "0")).join("");
-                }
-                return `${file.name}|${file.size}|${file.lastModified}`;
-            };
-            const seenKeys = new Set(uploadFileKeys);
-            const accepted: { file: File; buf: ArrayBuffer; key: string }[] = [];
-            const skipped: string[] = [];
-            for (const file of files) {
-                const buf = await file.arrayBuffer();
-                const key = await fileKey(file, buf);
-                if (seenKeys.has(key)) { skipped.push(file.name); continue; }
-                seenKeys.add(key);
-                accepted.push({ file, buf, key });
-            }
-            if (!accepted.length) {
-                throw new Error(`Already uploaded: ${skipped.join(", ")}`);
-            }
-
-            // Parse every new file first, so one bad file rejects the whole batch.
-            const parsed: { fileName: string; leadId: string; status: string }[] = [];
-            for (const { file, buf } of accepted) {
-                const wb = XLSX.read(buf, { type: "array" });
-                const sheet = wb.Sheets[wb.SheetNames[0]];
-                if (!sheet) throw new Error(`${file.name}: the file has no sheets`);
-                const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-                if (!raw.length) throw new Error(`${file.name}: the file has no data rows`);
-                const keys = Object.keys(raw[0]);
-                const idKey = keys.find(k => norm(k) === "leadid");
-                const statusKey = keys.find(k => norm(k) === "status");
-                if (!idKey || !statusKey) throw new Error(`${file.name}: the file must have "Lead ID" and "Status" columns`);
-                for (const r of raw) {
-                    const leadId = String(r[idKey] ?? "").trim();
-                    if (!leadId) continue;
-                    parsed.push({ fileName: file.name, leadId, status: String(r[statusKey] ?? "").trim() });
-                }
-            }
-
-            // Merge into the rows from earlier uploads, one row per Lead ID (later wins).
-            // The new rows change fetchLeads, which reloads the data and the match.
-            const byId = new Map(uploadRows.map(r => [r.leadId, r]));
-            for (const p of parsed) {
-                byId.delete(p.leadId); // re-insert so the latest row moves to the end
-                byId.set(p.leadId, p);
-            }
-            setUploadRows(Array.from(byId.values()));
-            setUploadFiles(prev => [...prev, ...accepted.map(a => a.file.name)]);
-            setUploadFileKeys(prev => [...prev, ...accepted.map(a => a.key)]);
-            if (skipped.length) setUploadError(`Skipped — already uploaded: ${skipped.join(", ")}`);
+            const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+            const sheet = wb.Sheets[wb.SheetNames[0]];
+            if (!sheet) throw new Error("The file has no sheets");
+            const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+            if (!raw.length) throw new Error("The file has no data rows");
+            if (raw.length > HOPPER_MAX_ROWS) throw new Error(`The file has ${raw.length} rows; the limit is ${HOPPER_MAX_ROWS}`);
+            const map = mapHeaders(Object.keys(raw[0]));
+            const rows = raw.map(r => map.map(h => (h ? hopperCell(r[h]) : "")));
+            const body = JSON.stringify({ rows });
+            // ponytail: one request; Vercel caps request bodies at ~4.5 MB (about 25k rows). Chunk if hopper files grow past that.
+            if (body.length > 4_300_000) throw new Error("The file is too large to upload in one go; split it or remove unused columns");
+            const res = await fetch("/api/dialshree/hopper", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+            const out = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(out.error || `Upload failed (HTTP ${res.status})`);
+            const missing = HOPPER_COLUMNS.filter((_, i) => !map[i]).map(([c]) => c);
+            setUploadNote(`Saved ${out.saved} hopper leads from "${file.name}" (${out.pending} still to be called, ${out.done} marked x)${out.skipped ? `; ${out.skipped} duplicate or blank Lead ID rows skipped` : ""}.${missing.length ? ` Columns not found in the file: ${missing.join(", ")}.` : ""}`);
+            await fetchData(true);
         } catch (e: any) {
-            setUploadError(e.message || "Failed to read the file");
+            setUploadError(e.message || "Failed to upload the hopper file");
         } finally {
             setUploading(false);
             if (fileInputRef.current) fileInputRef.current.value = "";
@@ -957,8 +849,8 @@ export default function DialShreeLeadLostPage() {
 
     // Calculate rates
     const returnRate = totals.sent > 0 ? ((totals.found / totals.sent) * 100).toFixed(1) : "0.0";
-    const retryPendingRate = totals.sent > 0 ? ((totals.retryPending / totals.sent) * 100).toFixed(1) : "0.0";
-    const criticalLostRate = totals.retryPending > 0 ? ((totals.criticalLost / totals.retryPending) * 100).toFixed(1) : "0.0";
+    const hopperPendingRate = totals.sent > 0 ? ((totals.hopperPending / totals.sent) * 100).toFixed(1) : "0.0";
+    const criticalLostRate = totals.sent > 0 ? ((totals.criticalLost / totals.sent) * 100).toFixed(1) : "0.0";
 
     return (
         <div style={{ minHeight: "100vh", background: "#f0f4ff", padding: "20px 24px 60px" }}>
@@ -970,7 +862,10 @@ export default function DialShreeLeadLostPage() {
                         <span>🔴 DialShree Sent vs Received Reconciliation</span>
                     </div>
                     <div style={{ fontSize: 13, color: "#64748b", marginTop: 4 }}>
-                        Reconciliation window: <strong style={{ color: "#312e81" }}>{windowInfo?.label || "Loading..."}</strong> | Reports leads as <strong>RECEIVED</strong> or, while unresolved, <strong>RETRY PENDING</strong> — escalating to <strong>CRITICAL LOST</strong> once 72 hours have passed since sending.
+                        Reconciliation window: <strong style={{ color: "#312e81" }}>{windowInfo?.label || "Loading..."}</strong> | Sent = <strong>RECEIVED</strong> + <strong>HOPPER PENDING</strong> (still in the dialer hopper, will be called) + <strong>CRITICAL LOST</strong> (not in the hopper).
+                    </div>
+                    <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>
+                        Hopper list: {hopperInfo?.rows ? <><strong>{hopperInfo.rows}</strong> leads, uploaded {hopperInfo.uploadedAt ? fmtDateTime(hopperInfo.uploadedAt) : "—"}</> : <strong style={{ color: "#dc2626" }}>not uploaded yet: every unresolved lead counts as Critical Lost</strong>}
                     </div>
                 </div>
 
@@ -1084,17 +979,18 @@ export default function DialShreeLeadLostPage() {
                         {exporting ? "⏳ Exporting…" : "📥 Export CSV"}
                     </button>
 
+                    {canUploadHopper && <>
                     <input
                         ref={fileInputRef}
                         type="file"
                         accept=".xlsx,.xls,.csv"
-                        multiple
                         style={{ display: "none" }}
-                        onChange={e => handleStatusFiles(Array.from(e.target.files || []))}
+                        onChange={e => handleHopperFile(e.target.files?.[0])}
                     />
                     <button
                         onClick={() => fileInputRef.current?.click()}
                         disabled={uploading}
+                        title="Replaces the saved hopper list for everyone"
                         style={{
                             height: 36,
                             padding: "0 14px",
@@ -1107,8 +1003,9 @@ export default function DialShreeLeadLostPage() {
                             color: "#fff"
                         }}
                     >
-                        {uploading ? "⏳ Reading…" : uploadFiles.length ? "📂 Upload More Files" : "📂 Upload Status Files"}
+                        {uploading ? "⏳ Uploading…" : "📂 Upload Hopper File"}
                     </button>
+                    </>}
                 </div>
             </div>
 
@@ -1149,14 +1046,14 @@ export default function DialShreeLeadLostPage() {
                     </div>
                 </div>
                 <KPICard
-                    label="Retry Pending"
-                    value={loading ? "…" : totals.retryPending}
-                    icon="🔄"
+                    label="Hopper Pending"
+                    value={loading ? "…" : totals.hopperPending}
+                    icon="⏳"
                     bg="#fffbeb"
                     color="#d97706"
                     solidBg="linear-gradient(135deg, #f59e0b 0%, #d97706 100%)"
-                    sub={`${retryPendingRate}% of Sent · not yet received`}
-                    highlight={totals.retryPending > 0}
+                    sub={`${hopperPendingRate}% of Sent · in the dialer hopper, will be called`}
+                    highlight={totals.hopperPending > 0}
                 />
                 <KPICard
                     label="Critical Lost"
@@ -1165,94 +1062,20 @@ export default function DialShreeLeadLostPage() {
                     bg="#fef2f2"
                     color="#dc2626"
                     solidBg="linear-gradient(135deg, #ef4444 0%, #dc2626 100%)"
-                    sub={`${criticalLostRate}% of Retry Pending · unresolved 72h+`}
+                    sub={`${criticalLostRate}% of Sent · no final outcome, not in the hopper`}
                     highlight={totals.criticalLost > 0}
                 />
-                {hasHopperData && (
-                    <KPICard
-                        label="Hopper Completed"
-                        value={loading ? "…" : totals.hopperCompleted ?? 0}
-                        icon="☑️"
-                        bg="#f0fdfa"
-                        color="#0f766e"
-                        sub="Completed in dialer hopper · not counted as lost"
-                    />
-                )}
-                {hasHopperData && (
-                    <KPICard
-                        label="Hopper Pending"
-                        value={loading ? "…" : totals.hopperPending ?? 0}
-                        icon="⏳"
-                        bg="#f0f9ff"
-                        color="#0369a1"
-                        sub="Still in dialer hopper · not counted as lost"
-                    />
-                )}
             </div>
 
-            {/* ── Uploaded Status File Result ─────────────────────────────────── */}
+            {/* ── Hopper Upload Result ──────────────────────────────────────── */}
             {uploadError && (
                 <div style={{ padding: "12px 16px", background: "#fef2f2", color: "#991b1b", borderRadius: 10, marginBottom: 16, border: "1px solid #fecaca", fontSize: 13 }}>
                     ❌ <strong>Upload Error:</strong> {uploadError}
                 </div>
             )}
-            {uploadFiles.length > 0 && (
-                <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #e5e7eb", padding: "14px 18px", marginBottom: 20, boxShadow: "0 1px 4px rgba(0,0,0,0.03)" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                        <div>
-                            <div style={{ fontSize: 14, fontWeight: 800, color: "#1e1b4b" }}>📂 Status Files ({uploadFiles.length}): {uploadFiles.join(", ")}</div>
-                            <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
-                                Lead IDs matched against Dialer Sent Lead IDs for {windowInfo?.label || "the selected dates"} — re-checked whenever the date filter changes. Status &quot;x&quot; = Completed, any other status = Hopper Pending.
-                                Only leads that are Retry Pending / Critical Lost are counted as Completed or Hopper Pending, and are removed from those lost counts until the page is refreshed. Leads already received are not changed. One row per Lead ID — a later file overrides an earlier one.
-                            </div>
-                        </div>
-                        <button
-                            onClick={clearUploads}
-                            style={{ height: 30, padding: "0 12px", borderRadius: 6, border: "1px solid #cbd5e1", background: "#fff", color: "#334155", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-                        >
-                            ✕ Clear All
-                        </button>
-                    </div>
-                    <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 12 }}>
-                        <KPICard label="Matched Lead IDs" value={uploadCounts.total - uploadCounts.notMatched} icon="📄" bg="#eff6ff" color="#1d4ed8" sub={`of ${uploadCounts.total} unique Lead IDs in the files`} />
-                        <KPICard label="Completed" value={uploadCounts.completed} icon="✅" bg="#f0fdf4" color="#15803d" sub={`${fmtPct(uploadCounts.completed, uploadCounts.total - uploadCounts.notMatched)} of matched`} />
-                        <KPICard label="Hopper Pending" value={uploadCounts.hopperPending} icon="⏳" bg="#f0f9ff" color="#0369a1" sub={`${fmtPct(uploadCounts.hopperPending, uploadCounts.total - uploadCounts.notMatched)} of matched`} />
-                        <KPICard label="Already Received" value={uploadCounts.alreadyReceived} icon="✅" bg="#f8fafc" color="#475569" sub="Lead already received · not changed" />                    </div>
-                    <div style={{ maxHeight: 320, overflow: "auto", border: "1px solid #f1f5f9", borderRadius: 8 }}>
-                        <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                            <thead style={{ position: "sticky", top: 0 }}>
-                                <tr style={{ background: "#1e1b4b" }}>
-                                    <Th>S.No</Th>
-                                    <Th>Lead ID</Th>
-                                    <Th>Status (File)</Th>
-                                    <Th>File</Th>
-                                    <Th>Result</Th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {matchedUploadResults.map((r, idx) => (
-                                    <tr key={r.leadId} style={{ background: idx % 2 === 0 ? "#fff" : "#fafbfe" }}>
-                                        <Td style={{ fontWeight: 600, color: "#94a3b8" }}>{idx + 1}</Td>
-                                        <Td style={{ fontFamily: "monospace", fontSize: 11, color: "#4338ca" }}>{r.leadId}</Td>
-                                        <Td>{r.status || <span style={{ color: "#94a3b8" }}>—</span>}</Td>
-                                        <Td style={{ fontSize: 11, color: "#64748b" }}>{r.fileName}</Td>
-                                        <Td>
-                                            <span style={{
-                                                padding: "3px 9px",
-                                                borderRadius: 12,
-                                                fontSize: 11,
-                                                fontWeight: 800,
-                                                background: r.result === "COMPLETED" ? "#dcfce7" : r.result === "HOPPER_PENDING" ? "#e0f2fe" : "#f1f5f9",
-                                                color: r.result === "COMPLETED" ? "#15803d" : r.result === "HOPPER_PENDING" ? "#0369a1" : "#64748b"
-                                            }}>
-                                                {r.result === "COMPLETED" ? "COMPLETED" : r.result === "HOPPER_PENDING" ? "HOPPER PENDING" : r.result === "ALREADY_RECEIVED" ? "ALREADY RECEIVED" : "NOT MATCHED"}
-                                            </span>
-                                        </Td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
+            {uploadNote && (
+                <div style={{ padding: "12px 16px", background: "#f0fdf4", color: "#166534", borderRadius: 10, marginBottom: 16, border: "1px solid #bbf7d0", fontSize: 13 }}>
+                    ✅ {uploadNote}
                 </div>
             )}
 
@@ -1298,7 +1121,7 @@ export default function DialShreeLeadLostPage() {
                     📋 Sent Leads Reconciliation (DialShree)
                 </button>
                 <button
-                    onClick={() => setActiveTab("retry")}
+                    onClick={() => setActiveTab("hopper")}
                     style={{
                         padding: "10px 18px",
                         borderRadius: "8px 8px 0 0",
@@ -1306,12 +1129,12 @@ export default function DialShreeLeadLostPage() {
                         fontSize: 13,
                         fontWeight: 700,
                         cursor: "pointer",
-                        background: activeTab === "retry" ? "#fff" : "transparent",
-                        color: activeTab === "retry" ? "#d97706" : "#64748b",
-                        borderBottom: activeTab === "retry" ? "3px solid #d97706" : "none"
+                        background: activeTab === "hopper" ? "#fff" : "transparent",
+                        color: activeTab === "hopper" ? "#d97706" : "#64748b",
+                        borderBottom: activeTab === "hopper" ? "3px solid #d97706" : "none"
                     }}
                 >
-                    🔄 Retry Pending ({totals.retryPending})
+                    ⏳ Hopper Pending ({totals.hopperPending})
                 </button>
                 <button
                     onClick={() => setActiveTab("critical")}
@@ -1329,42 +1152,6 @@ export default function DialShreeLeadLostPage() {
                 >
                     ⚠️ Critical Lost ({totals.criticalLost})
                 </button>
-                {hasHopperData && (
-                    <button
-                        onClick={() => setActiveTab("hopperDone")}
-                        style={{
-                            padding: "10px 18px",
-                            borderRadius: "8px 8px 0 0",
-                            border: "none",
-                            fontSize: 13,
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            background: activeTab === "hopperDone" ? "#fff" : "transparent",
-                            color: activeTab === "hopperDone" ? "#0f766e" : "#64748b",
-                            borderBottom: activeTab === "hopperDone" ? "3px solid #0f766e" : "none"
-                        }}
-                    >
-                        ☑️ Hopper Completed ({totals.hopperCompleted ?? 0})
-                    </button>
-                )}
-                {hasHopperData && (
-                    <button
-                        onClick={() => setActiveTab("hopper")}
-                        style={{
-                            padding: "10px 18px",
-                            borderRadius: "8px 8px 0 0",
-                            border: "none",
-                            fontSize: 13,
-                            fontWeight: 700,
-                            cursor: "pointer",
-                            background: activeTab === "hopper" ? "#fff" : "transparent",
-                            color: activeTab === "hopper" ? "#0369a1" : "#64748b",
-                            borderBottom: activeTab === "hopper" ? "3px solid #0369a1" : "none"
-                        }}
-                    >
-                        ⏳ Hopper Pending ({totals.hopperPending ?? 0})
-                    </button>
-                )}
             </div>
 
             {/* ── Sub-Filters & Search Bar ───────────────────────────────────── */}
@@ -1498,7 +1285,7 @@ export default function DialShreeLeadLostPage() {
                         <div>
                             <div style={{ fontSize: 14, fontWeight: 800, color: "#1e1b4b" }}>📊 Daily Summary — {windowInfo?.label}</div>
                             <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
-                                Daily reconciliation breakdown of Sent leads, Received, and unresolved leads (Retry Pending, with Critical Lost as the 72h+ subset).
+                                Daily breakdown: Sent = Received + Hopper Pending + Critical Lost.
                             </div>
                         </div>
                         <div style={{ fontSize: 12, color: "#64748b" }}>
@@ -1513,10 +1300,8 @@ export default function DialShreeLeadLostPage() {
                                     <Th>Date</Th>
                                     <Th style={{ textAlign: "right" }}>Total Sent</Th>
                                     <Th style={{ textAlign: "right" }}>Received</Th>
-                                    <Th style={{ textAlign: "right" }}>Retry Pending</Th>
-                                    <Th style={{ textAlign: "right" }}>Critical Lost (72 H+)</Th>
-                                    {hasHopperData && <Th style={{ textAlign: "right" }}>Hopper Completed</Th>}
-                                    {hasHopperData && <Th style={{ textAlign: "right" }}>Hopper Pending</Th>}
+                                    <Th style={{ textAlign: "right" }}>Hopper Pending</Th>
+                                    <Th style={{ textAlign: "right" }}>Critical Lost</Th>
                                     <Th style={{ textAlign: "center" }}>Action</Th>
                                 </tr>
                             </thead>
@@ -1531,12 +1316,10 @@ export default function DialShreeLeadLostPage() {
                                         <Td style={{ fontWeight: 700, color: "#1e293b" }}>{d.dayKey}</Td>
                                         <Td style={{ textAlign: "right", fontWeight: 700, color: "#1d4ed8" }}>{d.sent}</Td>
                                         <Td style={{ textAlign: "right", fontWeight: 700, color: "#15803d" }}>{d.found}</Td>
-                                        {/* Retry Pending (count only) */}
-                                        <Td style={{ textAlign: "right", fontWeight: 700, color: d.retryPending > 0 ? "#d97706" : "#64748b" }}>{d.retryPending}</Td>
+                                        {/* Hopper Pending */}
+                                        <Td style={{ textAlign: "right", fontWeight: 700, color: d.hopperPending > 0 ? "#d97706" : "#64748b" }}>{d.hopperPending}</Td>
                                         {/* Critical Lost */}
                                         <Td style={{ textAlign: "right", fontWeight: 700, color: d.criticalLost > 0 ? "#dc2626" : "#64748b" }}>{d.criticalLost}</Td>
-                                        {hasHopperData && <Td style={{ textAlign: "right", fontWeight: 700, color: (d.hopperCompleted ?? 0) > 0 ? "#0f766e" : "#64748b" }}>{d.hopperCompleted ?? 0}</Td>}
-                                        {hasHopperData && <Td style={{ textAlign: "right", fontWeight: 700, color: (d.hopperPending ?? 0) > 0 ? "#0369a1" : "#64748b" }}>{d.hopperPending ?? 0}</Td>}
                                         <Td style={{ textAlign: "center" }}>
                                             <button
                                                 onClick={() => {
@@ -1565,12 +1348,10 @@ export default function DialShreeLeadLostPage() {
                                     <Td style={{ fontWeight: 800, fontSize: 13, color: "#0f172a" }}>TOTAL</Td>
                                     <Td style={{ textAlign: "right", fontWeight: 800, fontSize: 13, color: "#1d4ed8" }}>{totals.sent}</Td>
                                     <Td style={{ textAlign: "right", fontWeight: 800, fontSize: 13, color: "#15803d" }}>{totals.found}</Td>
-                                    {/* Retry Pending Total */}
-                                    <Td style={{ textAlign: "right", fontWeight: 800, fontSize: 13, color: totals.retryPending > 0 ? "#d97706" : "#0f172a" }}>{totals.retryPending}</Td>
+                                    {/* Hopper Pending Total */}
+                                    <Td style={{ textAlign: "right", fontWeight: 800, fontSize: 13, color: totals.hopperPending > 0 ? "#d97706" : "#0f172a" }}>{totals.hopperPending}</Td>
                                     {/* Critical Lost Total */}
                                     <Td style={{ textAlign: "right", fontWeight: 800, fontSize: 13, color: totals.criticalLost > 0 ? "#dc2626" : "#64748b" }}>{totals.criticalLost}</Td>
-                                    {hasHopperData && <Td style={{ textAlign: "right", fontWeight: 800, fontSize: 13, color: (totals.hopperCompleted ?? 0) > 0 ? "#0f766e" : "#64748b" }}>{totals.hopperCompleted ?? 0}</Td>}
-                                    {hasHopperData && <Td style={{ textAlign: "right", fontWeight: 800, fontSize: 13, color: (totals.hopperPending ?? 0) > 0 ? "#0369a1" : "#64748b" }}>{totals.hopperPending ?? 0}</Td>}
                                     <Td style={{ textAlign: "center" }}>—</Td>
                                 </tr>
                             </tfoot>
@@ -1584,7 +1365,7 @@ export default function DialShreeLeadLostPage() {
                 <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #e5e7eb", overflow: "hidden", boxShadow: "0 1px 8px rgba(0,0,0,0.04)" }}>
                     <div style={{
                         padding: "14px 20px",
-                        background: activeTab === "retry" || activeTab === "critical" ? "linear-gradient(90deg, #fef2f2 0%, #fff 100%)" : "linear-gradient(90deg, #f8fafc 0%, #fff 100%)",
+                        background: activeTab === "hopper" || activeTab === "critical" ? "linear-gradient(90deg, #fef2f2 0%, #fff 100%)" : "linear-gradient(90deg, #f8fafc 0%, #fff 100%)",
                         borderBottom: "1px solid #e2e8f0",
                         display: "flex",
                         justifyContent: "space-between",
@@ -1592,17 +1373,13 @@ export default function DialShreeLeadLostPage() {
                     }}>
                         <div>
                             <div style={{ fontSize: 14, fontWeight: 800, color: "#1e1b4b" }}>
-                                {activeTab === "retry" ? "🔄 Retry Pending Tracker" : activeTab === "critical" ? "⚠️ Critical Lost Tracker" : activeTab === "hopper" ? "⏳ Hopper Pending Tracker" : activeTab === "hopperDone" ? "☑️ Hopper Completed Tracker" : "📋 Sent Leads Reconciliation"}
+                                {activeTab === "hopper" ? "⏳ Hopper Pending Tracker" : activeTab === "critical" ? "⚠️ Critical Lost Tracker" : "📋 Sent Leads Reconciliation"}
                             </div>
                             <div style={{ fontSize: 11.5, color: "#64748b", marginTop: 2 }}>
-                                {activeTab === "hopperDone"
-                                    ? "Unresolved sent leads that the uploaded status files mark as completed (status \"x\") — not counted as lost."
-                                    : activeTab === "hopper"
-                                    ?"Unresolved sent leads that the uploaded status files show are still in the dialer hopper — not counted as lost."
-                                    : activeTab === "retry"
-                                    ? "Sent leads not yet received or finalized, still within the retry window."
+                                {activeTab === "hopper"
+                                    ? "Sent leads with no final disposition that are still in the dialer hopper (status other than \"x\"), so they will be called."
                                     : activeTab === "critical"
-                                        ? "Unresolved leads that have crossed 72 hours since being sent — a subset of Retry Pending."
+                                        ? "Sent leads with no final disposition that are not in the latest dialer hopper upload, so they will not be called again."
                                         : "Complete record of sent leads, showing final received status, call count, and deciding log outcome."}
                             </div>
                         </div>
@@ -1611,8 +1388,8 @@ export default function DialShreeLeadLostPage() {
                             fontWeight: 700,
                             padding: "4px 12px",
                             borderRadius: 16,
-                            background: activeTab === "retry" || activeTab === "critical" ? "#fee2e2" : "#e0e7ff",
-                            color: activeTab === "retry" || activeTab === "critical" ? "#dc2626" : "#4338ca"
+                            background: activeTab === "hopper" || activeTab === "critical" ? "#fee2e2" : "#e0e7ff",
+                            color: activeTab === "hopper" || activeTab === "critical" ? "#dc2626" : "#4338ca"
                         }}>
                             {pagination.total} leads found
                         </div>
@@ -1628,7 +1405,7 @@ export default function DialShreeLeadLostPage() {
                         <div style={{ overflowX: "auto" }}>
                             <table style={{ width: "100%", borderCollapse: "collapse" }}>
                                 <thead>
-                                    <tr style={{ background: activeTab === "retry" || activeTab === "critical" ? "#7f1d1d" : "#1e1b4b" }}>
+                                    <tr style={{ background: activeTab === "hopper" || activeTab === "critical" ? "#7f1d1d" : "#1e1b4b" }}>
                                         <Th>S.No</Th>
                                         <Th>Sent Date</Th>
                                         <Th>Lead ID</Th>

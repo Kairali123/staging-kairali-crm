@@ -11,6 +11,13 @@ export type Mode = "outcome" | "an";
 
 const KSERVE_TZ = "Asia/Kolkata";
 
+export const HOPPER_TABLE = "dailshree_hopper_leads";
+
+export function isSuperAdmin(user: any): boolean {
+    const roleStr = String(user?.role || "").trim().toLowerCase();
+    return roleStr === "super_admin" || roleStr === "super admin";
+}
+
 export function hasDialShreeAccess(user: any): boolean {
     if (!user) return false;
     // Super admin always; everyone else (admin and "all" included) needs the explicit view permission.
@@ -72,11 +79,9 @@ const COMPLETED_OUTCOMES = new Set([
 
 export const REASON_NO_LOG = "No log received";
 export const REASON_NOT_FINAL = "Logs received, none final";
+export const REASON_HOPPER_DONE = "Marked done (x) in the dialer hopper";
 
-/** A sent lead that is still unresolved (Retry Pending) becomes Critical Lost
- *  once this many hours have elapsed since it was sent, using the real
- *  send timestamp rather than a calendar-day difference. */
-const CRITICAL_LOST_HOURS = 72;
+
 
 interface LogItem {
     rowId: number;
@@ -169,8 +174,8 @@ function classifyLead(logs: LogItem[]): Verdict {
     }
 
     // The latest call (logs are sorted by call start) decides: Completed = Received.
-    // A Pending latest call leaves the lead unresolved (Retry Pending), and it becomes
-    // Critical Lost once 72 real hours have elapsed since it was sent.
+    // A Pending latest call leaves the lead unresolved; the hopper upload then decides
+    // Received (status "x"), Hopper Pending (other status) or Critical Lost (not in the hopper).
     const last = logs[logs.length - 1];
     return last.cls === "COMPLETED"
         ? { status: "FOUND", reason: "", deciding: last }
@@ -182,48 +187,27 @@ function classifyLead(logs: LogItem[]): Verdict {
  *  active, recomputed on just the filtered scope — so the KPI cards, tab labels
  *  and Daily Summary table always agree with the leads actually listed. */
 export function aggregateTotals(leadsSubset: any[], startIso: string, lastDayIso: string) {
+    const blank = () => ({ sent: 0, found: 0, foundViaHopper: 0, lost: 0, noLog: 0, notFinal: 0, hopperPending: 0, criticalLost: 0 });
     const dailyMap: Record<string, any> = {};
-    listDays(startIso, lastDayIso).forEach(iso => {
-        dailyMap[iso] = {
-            iso, dayKey: dayKeyFromIso(iso),
-            sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0,
-            retryPending: 0, criticalLost: 0, hopperPending: 0, hopperCompleted: 0,
-        };
-    });
-    const totals = { sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0, retryPending: 0, criticalLost: 0, hopperPending: 0, hopperCompleted: 0 };
+    listDays(startIso, lastDayIso).forEach(iso => { dailyMap[iso] = { iso, dayKey: dayKeyFromIso(iso), ...blank() }; });
+    const totals = blank();
 
+    // Sent = Received + Hopper Pending + Critical Lost (every sent lead is in exactly one bucket).
     leadsSubset.forEach(r => {
-        if (!dailyMap[r.dayIso]) {
-            dailyMap[r.dayIso] = {
-                iso: r.dayIso, dayKey: r.dayKey,
-                sent: 0, found: 0, lost: 0, noLog: 0, notFinal: 0,
-                retryPending: 0, criticalLost: 0, hopperPending: 0, hopperCompleted: 0,
-            };
-        }
+        if (!dailyMap[r.dayIso]) dailyMap[r.dayIso] = { iso: r.dayIso, dayKey: r.dayKey, ...blank() };
         const day = dailyMap[r.dayIso];
         const v: Verdict = r.verdict;
         day.sent++; totals.sent++;
-
         if (v.status === "FOUND") {
             day.found++; totals.found++;
-        } else if (r.hopperState === "COMPLETED") {
-            // Unresolved here, but an uploaded dialer status file marks it completed
-            // in the dialer hopper — reported as Hopper Completed, not as lost.
-            day.hopperCompleted++; totals.hopperCompleted++;
-        } else if (r.hopperState === "PENDING") {
-            // Unresolved, but an uploaded dialer status file shows the lead is still
-            // in the dialer hopper — reported as Hopper Pending, not as lost.
-            day.hopperPending++; totals.hopperPending++;
-        } else {
-            // Unresolved (Retry Pending). Critical Lost is a subset of this same
-            // bucket once 72 real hours have elapsed since the send timestamp —
-            // it is never added on top of Total Sent again.
-            if (v.reason === REASON_NO_LOG) { day.noLog++; totals.noLog++; }
-            else { day.notFinal++; totals.notFinal++; }
-            day.lost++; totals.lost++;
-            day.retryPending++; totals.retryPending++;
-            if (r.isCriticalLost) { day.criticalLost++; totals.criticalLost++; }
+            if (r.receivedViaHopper) { day.foundViaHopper++; totals.foundViaHopper++; }
+            return;
         }
+        day.lost++; totals.lost++;
+        if (v.reason === REASON_NO_LOG) { day.noLog++; totals.noLog++; }
+        else { day.notFinal++; totals.notFinal++; }
+        if (r.isCriticalLost) { day.criticalLost++; totals.criticalLost++; }
+        else { day.hopperPending++; totals.hopperPending++; }
     });
 
     const dailySummary = Object.values(dailyMap).sort((a: any, b: any) =>
@@ -231,6 +215,27 @@ export function aggregateTotals(leadsSubset: any[], startIso: string, lastDayIso
 
     return { totals, dailySummary };
 }
+
+/** Latest dialer hopper upload: DialShree lead_id -> hopper status. A missing table reads as empty. */
+async function loadHopper(pool: any): Promise<{ statusById: Map<string, string>; rows: number; uploadedAt: string | null }> {
+    try {
+        const [rows]: any = await pool.execute(`SELECT lead_id, status, created_at FROM ${HOPPER_TABLE}`);
+        const statusById = new Map<string, string>();
+        let latest = 0;
+        for (const r of rows as any[]) {
+            const id = norm(r.lead_id);
+            if (id) statusById.set(id, norm(r.status));
+            latest = Math.max(latest, toMs(r.created_at));
+        }
+        return { statusById, rows: statusById.size, uploadedAt: latest ? safeDateStr(new Date(latest)) : null };
+    } catch (e: any) {
+        console.warn("[dialshree-lead-lost] hopper table not readable:", e?.message);
+        return { statusById: new Map(), rows: 0, uploadedAt: null };
+    }
+}
+
+/** Hopper status "x" means the dialer has finished the lead. */
+export const isHopperDone = (status: string) => status.trim().toLowerCase() === "x";
 
 // ─── Reconciliation ───────────────────────────────────────────────────────────
 
@@ -246,7 +251,7 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
     // actual_time is a little earlier than their Timestamp); the exact per-send
     // time check still happens below. Rows with a NULL Timestamp are picked up
     // by the second branch.
-    const [[sentRowsAll], [rcvRows]]: any = await Promise.all([pool.execute(`
+    const [[sentRowsAll], [rcvRows], hopper]: any = await Promise.all([pool.execute(`
         SELECT
             s.id AS sent_row_id,
             s.lead_id AS enquiry_id,
@@ -282,7 +287,8 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
             lead_category, Timestamp
         FROM lead_fms
         WHERE sheet_name = ? AND Timestamp IS NULL AND actual_time >= ?
-    `, [RECEIVED_SHEET, startDate, RECEIVED_SHEET, startDate])]);
+    `, [RECEIVED_SHEET, startDate, RECEIVED_SHEET, startDate]),
+    loadHopper(pool)]);
 
     // Only rows whose response_result JSON has status:true count as Sent.
     const sentRows = (sentRowsAll as any[]).filter(r =>
@@ -324,6 +330,8 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
             daysPending: 0,
             minutesToReceive: null as number | null,
             isCriticalLost: false,
+            receivedViaHopper: false,
+            hopperStatus: null as string | null,
         };
 
         allLeads.push(item);
@@ -390,16 +398,24 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
         r.logs.sort((a: LogItem, b: LogItem) =>
             ((a.callStartMs || a.tsMs) - (b.callStartMs || b.tsMs)) || (a.rowId - b.rowId));
 
-        const verdict = classifyLead(r.logs);
-        r.verdict = verdict;
+        let verdict = classifyLead(r.logs);
+        const hopperStatus = r.dialer_lead_id ? hopper.statusById.get(r.dialer_lead_id) : undefined;
+        r.hopperStatus = hopperStatus ?? null;
 
         if (verdict.status === "LOST") {
-            const hoursSinceSent = (nowMs - r.sentMs) / 3600000;
-            r.isCriticalLost = hoursSinceSent >= CRITICAL_LOST_HOURS;
+            if (hopperStatus !== undefined && isHopperDone(hopperStatus)) {
+                // No final call disposition, but the dialer marks it done (status "x"): counted as Received.
+                verdict = { status: "FOUND", reason: REASON_HOPPER_DONE, deciding: verdict.deciding };
+                r.receivedViaHopper = true;
+            } else {
+                // Still in the hopper (will be called) = Hopper Pending; anything else = Critical Lost.
+                r.isCriticalLost = hopperStatus === undefined;
+            }
         }
+        r.verdict = verdict;
 
-        // Time to receive: FOUND leads only, send -> deciding log's Call End (else log timestamp)
-        if (verdict.status === "FOUND" && verdict.deciding) {
+        // Time to receive: leads closed by a final call only, send -> deciding log's Call End (else log timestamp)
+        if (verdict.status === "FOUND" && !r.receivedViaHopper && verdict.deciding) {
             const endMs = verdict.deciding.callEndMs || verdict.deciding.tsMs;
             if (endMs && endMs >= r.sentMs) {
                 r.minutesToReceive = Math.round((endMs - r.sentMs) / 60000);
@@ -421,6 +437,7 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
         companies: Array.from(companiesSet).sort(),
         dispositions: Array.from(new Set(allLeads.map(r => r.verdict?.deciding?.outcome).filter(Boolean) as string[])).sort((a, b) => a.localeCompare(b)),
         methodAgreement: agreement,
+        hopper: { rows: hopper.rows, uploadedAt: hopper.uploadedAt },
     };
 }
 
@@ -443,13 +460,10 @@ export function toPublicLead(r: any) {
         dayKey: r.dayKey,
         status: v.status,
         reason: v.reason,
-        // Subset classification within the unresolved (LOST) bucket — never
-        // counted separately from Retry Pending, just a >=72h flag on it.
-        // Set from an uploaded dialer status file for unresolved leads; such leads are
-        // reported as Hopper Pending / Hopper Completed instead of lost.
-        hopperPending: v.status === "LOST" && r.hopperState === "PENDING",
-        hopperCompleted: v.status === "LOST" && r.hopperState === "COMPLETED",
-        retryStage: (v.status === "LOST" && !r.hopperState ? (r.isCriticalLost ? "CRITICAL_LOST" : "RETRY_PENDING") : null) as "CRITICAL_LOST" | "RETRY_PENDING" | null,
+        // Unresolved leads: still in the dialer hopper (will be called) or Critical Lost.
+        retryStage: (v.status === "LOST" ? (r.isCriticalLost ? "CRITICAL_LOST" : "HOPPER_PENDING") : null) as "CRITICAL_LOST" | "HOPPER_PENDING" | null,
+        receivedViaHopper: Boolean(r.receivedViaHopper),
+        hopperStatus: r.hopperStatus as string | null,
         callCount: r.logs.length,
         receivedCount: r.logs.length,
         receivedStatuses: r.logs.length === 0
