@@ -231,8 +231,8 @@ export default function KtahvOperationsReportView({
       { name: "Vacant", value: report.roomStatusCounts.vacant, color: "#f1efe8" },
       { name: "Checked out", value: report.roomStatusCounts.checkedOut, color: "#4f46e5" },
       {
-        name: "Due Out / Overdue",
-        value: report.roomStatusCounts.departureDue + report.roomStatusCounts.unassignedOrOverdue,
+        name: "Due Out",
+        value: report.roomStatusCounts.departureDue,
         color: "#e879f9",
       },
     ],
@@ -837,10 +837,10 @@ export default function KtahvOperationsReportView({
                         <div className="flex items-center justify-between">
                           <span className="flex items-center gap-2 text-slate-600">
                             <span className="h-2.5 w-2.5 rounded-sm bg-fuchsia-400" />
-                            Due Out / Overdue
+                            Due Out Today
                           </span>
                           <span className="font-bold text-slate-900">
-                            {report.roomStatusCounts.departureDue + report.roomStatusCounts.unassignedOrOverdue}
+                            {report.roomStatusCounts.departureDue}
                           </span>
                         </div>
                       </div>
@@ -1143,10 +1143,6 @@ export default function KtahvOperationsReportView({
                       {
                         id: "departure_due",
                         label: `Departure Due (${report.roomBoard.filter((t) => t.status === "departure_due").length})`,
-                      },
-                      {
-                        id: "overdue",
-                        label: `Overdue (${report.roomBoard.filter((t) => t.status === "overdue").length})`,
                       },
                     ].map((f) => (
                       <button

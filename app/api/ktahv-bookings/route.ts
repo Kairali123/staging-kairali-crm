@@ -260,7 +260,10 @@ export async function GET(req: NextRequest) {
             const isAutoReleased = resId in autoReleasedMap;
             const isUnderAutoReleased = !isAutoReleased && !!underAutoReleaseDate?.status;
             let guestrow = guesttrackerdata[resId];
-            let checkinidexsist = resId in checkinidmap ? true : false;
+            const checkinInfo = checkinidmap[resId];
+            let checkinidexsist = Boolean(checkinInfo);
+            const checkinMasterRoomNo = checkinInfo?.roomNo ?? "";
+            const checkinMasterDash = Boolean(checkinInfo && (checkinMasterRoomNo === "-" || checkinMasterRoomNo === ""));
             return [{
                 id: String(i + 1),
                 bookingDate: parseIndianDateTime(r.booking_datetime),
@@ -434,6 +437,8 @@ export async function GET(req: NextRequest) {
                     }
                 },
                 checkinidexsist: checkinidexsist,
+                checkinMasterRoomNo,
+                checkinMasterDash,
                 amountConversionRatio: CONVERSION_RATES,
                 isEditedOneTime: r.nb_bvs_pi_gen_status === "Edited",
             }];
@@ -491,14 +496,16 @@ function buildPiMap(data: any[]): Record<string, string> {
     }
     return map;
 }
-async function getcheckinids(checkinconn: any): Promise<Record<string, boolean>> {
+async function getcheckinids(checkinconn: any): Promise<Record<string, { roomNo: string }>> {
     try {
-        const [checkinrows] = await checkinconn.execute(`SELECT booking_date_time , reservation_id  FROM ktahv_checkinmasterfms WHERE booking_date_time IS NOT NULL `);
-        let checkinidmap: Record<string, boolean> = {};
+        const [checkinrows] = await checkinconn.execute(`SELECT booking_date_time, reservation_id, room_no FROM ktahv_checkinmasterfms WHERE booking_date_time IS NOT NULL`);
+        const checkinidmap: Record<string, { roomNo: string }> = {};
         for (let i = 0; i < checkinrows.length; i++) {
-            let r = checkinrows[i];
+            const r = checkinrows[i];
             if (!r.booking_date_time || !r.reservation_id) continue;
-            checkinidmap[String(r.reservation_id).trim()] = true;
+            checkinidmap[String(r.reservation_id).trim()] = {
+                roomNo: String(r.room_no ?? "").trim(),
+            };
         }
         return checkinidmap;
     } finally {

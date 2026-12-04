@@ -518,13 +518,18 @@ export function buildOperationsReport(
     const nightlyRateInr = totalAmountInr / nights;
 
     const statusText = `${b.guestStatus || ""} ${b.bookingStatus || ""}`.toLowerCase();
+    const hasCheckinDash =
+      b.checkinMasterDash === true || String(b.checkinMasterRoomNo ?? "").trim() === "-";
+
     const isCheckedIn =
-      b.checkInIdExist === true ||
-      Boolean(b.guesttrackerdata?.arrivalstage?.arrival_actual?.trim()) ||
-      statusText.includes("checked in") ||
-      statusText.includes("checkedin");
+      !hasCheckinDash &&
+      (b.checkInIdExist === true ||
+        Boolean(b.guesttrackerdata?.arrivalstage?.arrival_actual?.trim()) ||
+        statusText.includes("checked in") ||
+        statusText.includes("checkedin"));
 
     const explicitCheckedOut =
+      hasCheckinDash ||
       isStageCompleted(b.checkOutPersonStage, "1") ||
       Boolean(b.guesttrackerdata?.departurestage?.departure_actual?.trim()) ||
       statusText.includes("checked out") ||
@@ -532,13 +537,12 @@ export function buildOperationsReport(
 
     const overdueDays = checkOutKey < asOfKey ? diffDaysKeys(checkOutKey, asOfKey) : 0;
 
-    // Business rule: if checkout date has passed and status is NOT checked-in,
-    // treat the stay as Checked Out (not Overdue).
-    const isCheckedOut = explicitCheckedOut || (overdueDays > 0 && !isCheckedIn);
-
-    // Only flag as overdue checkout if actually checked-in, checkout date passed (last 14d), and not checked out
-    const isOverdueCheckout =
-      overdueDays > 0 && overdueDays <= 14 && isCheckedIn && !isCheckedOut;
+    // Business rule:
+    // 1. Entries with '-' in checkinmasterfms are treated as checked out (never overdue).
+    // 2. Once checkout date has passed (checkOutKey < asOfKey), auto-checkout & vacate
+    //    (ktahv_checkinmasterfms does not carry a separate checkout timestamp).
+    const isCheckedOut = explicitCheckedOut || overdueDays > 0;
+    const isOverdueCheckout = false;
 
     const isVipOrRepeat =
       (b.repeat || "").toLowerCase() === "yes" ||
@@ -803,38 +807,29 @@ export function buildOperationsReport(
       for (const rn of s.roomNumbers) departingByRoom.set(rn, s);
     }
   }
-  const checkedOutByRoom = new Map<string, OperationsBookingSummary>();
-  // Include rooms checked out today OR whose checkout date passed within last 14 days & not checked in
-  const recentlyCheckedOut = summaries
-    .filter((s) => s.isCheckedOut && (s.checkOutKey === asOfKey || (s.overdueDays > 0 && s.overdueDays <= 14)))
-    .sort((a, b) => a.checkOutKey.localeCompare(b.checkOutKey)); // latest wins in map
-  for (const s of recentlyCheckedOut) {
-    for (const rn of s.roomNumbers) checkedOutByRoom.set(rn, s);
-  }
-  const overdueByRoom = new Map<string, OperationsBookingSummary>();
-  for (const s of overdueCheckouts) {
-    for (const rn of s.roomNumbers) overdueByRoom.set(rn, s);
+  const checkedOutTodayByRoom = new Map<string, OperationsBookingSummary>();
+  // Only show as "Checked Out" for departures scheduled TODAY that already checked out;
+  // once checkout date has passed (checkOutKey < asOfKey), the room automatically becomes Vacant (or Occupied if re-booked).
+  for (const s of departuresDueToday) {
+    if (s.isCheckedOut) {
+      for (const rn of s.roomNumbers) checkedOutTodayByRoom.set(rn, s);
+    }
   }
 
   let boardOccupied = 0;
   let boardVacant = 0;
   let boardCheckedOut = 0;
   let boardDepartureDue = 0;
-  let boardOverdue = 0;
 
   const roomBoard: RoomBoardTile[] = effectiveRooms.map((rm) => {
     const rn = rm.roomNumber;
     const occ = occupiedByRoom.get(rn);
     const arr = arrivingByRoom.get(rn);
     const dep = departingByRoom.get(rn);
-    const co = checkedOutByRoom.get(rn);
-    const ov = overdueByRoom.get(rn);
+    const co = checkedOutTodayByRoom.get(rn);
 
     let status: RoomBoardTile["status"] = "vacant";
-    if (ov) {
-      status = "overdue";
-      boardOverdue += 1;
-    } else if (occ) {
+    if (occ) {
       status = "occupied";
       boardOccupied += 1;
     } else if (dep) {
@@ -857,30 +852,10 @@ export function buildOperationsReport(
       bedCategory: rm.bedCategory || "",
       maxCapacityAdult: rm.maxCapacityAdult || 2,
       status,
-      currentBooking: ov || occ || dep || co,
+      currentBooking: occ || dep || co,
       arrivingBooking: arr,
     };
   });
-
-  // Ensure any overdue checkout whose room is unassigned or not in ktahv_room
-  // still appears as a clickable red box on the Room Board
-  const representedOverdueIds = new Set(
-    roomBoard
-      .filter((t) => t.status === "overdue" && t.currentBooking)
-      .map((t) => t.currentBooking!.bookingId)
-  );
-  for (const ov of overdueCheckouts) {
-    if (representedOverdueIds.has(ov.bookingId)) continue;
-    boardOverdue += 1;
-    roomBoard.push({
-      roomNumber: ov.primaryRoom !== "Unassigned" ? ov.primaryRoom : `Unassigned (${ov.bookingId.replace(/^KTAHV-PMS-/i, "#")})`,
-      roomCategory: ov.roomCategory || "Unassigned / Other",
-      bedCategory: ov.roomType || "",
-      maxCapacityAdult: ov.pax || 2,
-      status: "overdue",
-      currentBooking: ov,
-    });
-  }
 
   // 9. Guest Mix (In-House by Guest Type & Nationality)
   const typeCountMap = new Map<string, number>();
@@ -1154,7 +1129,7 @@ export function buildOperationsReport(
       vacant: boardVacant,
       checkedOut: boardCheckedOut,
       departureDue: boardDepartureDue,
-      unassignedOrOverdue: boardOverdue + todayStats.unassignedCount,
+      unassignedOrOverdue: todayStats.unassignedCount,
     },
     occupancyTrend,
     extendedTrend30d,

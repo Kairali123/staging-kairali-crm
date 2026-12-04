@@ -154,6 +154,8 @@ export interface Booking {
   mlRemarks?: string
   isEditedOneTime?: boolean
   checkInIdExist?: boolean
+  checkinMasterRoomNo?: string
+  checkinMasterDash?: boolean
   rawItem?: any;
 
   // Guest tracker data (from ktahv_guest_tracker)
@@ -497,6 +499,8 @@ export function useBookings() {
               mlRemarks: item?.mlDetails?.mlRemarks || "",
               isEditedOneTime: item?.isEditedOneTime || false,
               checkInIdExist: item?.checkinidexsist === true,
+              checkinMasterRoomNo: item?.checkinMasterRoomNo || "",
+              checkinMasterDash: item?.checkinMasterDash === true,
               rawItem: item,
 
               // Guest tracker data
