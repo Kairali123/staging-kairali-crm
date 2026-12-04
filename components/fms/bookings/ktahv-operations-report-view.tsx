@@ -2102,34 +2102,34 @@ export default function KtahvOperationsReportView({
                 {/* Guest & Programme Details */}
                 <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
                   <div className="px-3.5 py-2.5 flex justify-between gap-4">
-                    <span className="text-slate-500">Contact</span>
-                    <span className="font-semibold text-slate-900 text-right">
+                    <span className="text-slate-500 shrink-0">Contact</span>
+                    <span className="font-semibold text-slate-900 text-right min-w-0 break-words">
                       {mobile} {email !== "-" ? `· ${email}` : ""}
                     </span>
                   </div>
                   <div className="px-3.5 py-2.5 flex justify-between gap-4">
-                    <span className="text-slate-500">Programme / Package</span>
-                    <span className="font-semibold text-slate-900 text-right">
+                    <span className="text-slate-500 shrink-0">Programme / Package</span>
+                    <span className="font-semibold text-slate-900 text-right min-w-0 break-words">
                       {summary?.programmeName || rawBooking?.programmeName || "-"}
                     </span>
                   </div>
                   <div className="px-3.5 py-2.5 flex justify-between gap-4">
-                    <span className="text-slate-500">Accounts / Front Office Status</span>
-                    <span className="font-semibold text-slate-900 text-right">
+                    <span className="text-slate-500 shrink-0">Accounts / Front Office Status</span>
+                    <span className="font-semibold text-slate-900 text-right min-w-0 break-words">
                       Accounts: {rawBooking?.accountsVerifyStatus || "Pending"} · FO:{" "}
                       {rawBooking?.frontOfficeStatus || "Pending"}
                     </span>
                   </div>
                   <div className="px-3.5 py-2.5 flex justify-between gap-4">
-                    <span className="text-slate-500">Source</span>
-                    <span className="font-semibold text-slate-900 text-right">
+                    <span className="text-slate-500 shrink-0">Source</span>
+                    <span className="font-semibold text-slate-900 text-right min-w-0 break-words">
                       {summary?.source || rawBooking?.bSource || rawBooking?.source || "-"}
                     </span>
                   </div>
                   {summary && summary.specialRequests.length > 0 && (
                     <div className="px-3.5 py-2.5 flex justify-between gap-4 bg-amber-50/50">
-                      <span className="text-amber-800 font-semibold">Special Requests</span>
-                      <span className="font-semibold text-amber-950 text-right">
+                      <span className="text-amber-800 font-semibold shrink-0">Special Requests</span>
+                      <span className="font-semibold text-amber-950 text-right min-w-0 break-words">
                         {summary.specialRequests.join(" · ")}
                       </span>
                     </div>

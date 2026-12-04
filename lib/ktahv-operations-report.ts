@@ -553,14 +553,23 @@ export function buildOperationsReport(
 
     const specialRequests: string[] = [];
     const arrStage: any = b.guesttrackerdata?.arrivalstage;
-    if (arrStage?.special_request_or_requirement_noted) {
-      specialRequests.push(String(arrStage.special_request_or_requirement_noted));
+    const isMeaningfulNote = (val: unknown): string | null => {
+      const s = String(val ?? "").trim();
+      if (!s) return null;
+      if (/^https?:\/\//i.test(s)) return null;
+      const lower = s.toLowerCase();
+      if (["-", "no", "na", "n/a", "nil", "nill", "none", "nothing", "no need"].includes(lower)) {
+        return null;
+      }
+      return s;
+    };
+    const srNote = isMeaningfulNote(arrStage?.special_request_or_requirement_noted);
+    if (srNote) {
+      specialRequests.push(srNote);
     }
-    if (arrStage?.wheel_chair_requirement_noted && String(arrStage.wheel_chair_requirement_noted).toLowerCase() !== "no") {
-      specialRequests.push(`Wheelchair: ${arrStage.wheel_chair_requirement_noted}`);
-    }
-    if (arrStage?.confirm_guest_requests_doctor && String(arrStage.confirm_guest_requests_doctor).toLowerCase() !== "no") {
-      specialRequests.push(`Doctor Req: ${arrStage.confirm_guest_requests_doctor}`);
+    const wcNote = isMeaningfulNote(arrStage?.wheel_chair_requirement_noted);
+    if (wcNote) {
+      specialRequests.push(wcNote.toLowerCase() === "yes" ? "Wheelchair Required" : `Wheelchair: ${wcNote}`);
     }
 
     const guestType =
