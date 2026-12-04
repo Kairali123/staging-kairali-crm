@@ -119,7 +119,10 @@ interface LeadJourney {
   companyRaw?: string
   enquirySubject?: string
   enquiryNotes?: string
+  enquiryIvrUrl?: string
   conversationSummary?: string
+  leadOutcome?: string
+  duplicateFlag?: string
   websiteName?: string
   preferredContact?: string
   preferredContactTime?: string
@@ -135,6 +138,7 @@ interface LeadJourney {
   assignedDate?: string
   assignReason?: string
   isDeleted?: boolean
+  isDeletedBeforeAssign?: boolean
   isKserveOnly?: boolean
   isKserveNotQualified?: boolean
   isDirectRoute?: boolean
@@ -346,6 +350,9 @@ function getFinalStatusColor(status: string) {
 }
 
 function getKserveStatusBadge(kserveStatus: string, kserveRoute: string) {
+  if (!kserveStatus && /deleted/i.test(kserveRoute || "")) {
+    return <Badge variant="outline" className="text-xs text-rose-700 bg-rose-50 border-rose-200">Deleted (Not Routed)</Badge>
+  }
   if (!kserveStatus && (!kserveRoute || kserveRoute.toLowerCase().includes("direct"))) {
     return <Badge variant="outline" className="text-xs text-slate-600 bg-slate-50 border-slate-200">Direct Route</Badge>
   }
@@ -495,6 +502,11 @@ function renderJourneyCallCard(fu: FollowUp, idx: number, prevCall: FollowUp | n
 function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; onClose: () => void; onViewEnquiry?: () => void }) {
   const isDirect = lead.isDirectRoute ?? (!lead.stagingDate && !lead.kserveAgentName && !lead.kserveStatus)
   const isDeleted = Boolean(lead.isDeleted) || /data\s*backup.*delete|deleted/i.test(lead.assignedTo || "")
+  // Deleted straight from Buffer (Awareness) before any KServe / Sales assignment (Junk / Duplicate / Spam)
+  const isDeletedBeforeAssign =
+    isDeleted &&
+    (lead.isDeletedBeforeAssign ??
+      (!lead.kserveLeadId && !lead.stagingDate && !lead.kserveAgentName && !/kserve/i.test(lead.kserveStatus || "")))
   const isKserveOnly = Boolean(lead.isKserveOnly)
   const hasAnyHumanCalls = (lead.followups?.length || 0) > 0 || (lead.totalFollowups || 0) > 0
   const isKserveNotQualified =
@@ -635,8 +647,10 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
   const isAssigned = !isDeleted && !isKserveNotQualified && !isKserveOnly && Boolean(lead.assignedTo) && !hasIntent && !isClosed
   const isRouting = !isDeleted && !isKserveNotQualified && (isKserveOnly || (!lead.assignedTo && Boolean(lead.bufferArrival))) && !isClosed
 
-  // Current 6-Stage Funnel Number (1=A Awareness, 2=B Interest, 3=C Consideration, 4=D Intent, 5=E Evaluation, 6=F Purchase)
-  const currentStageNumber = isKserveNotQualified
+  // Current 6-Stage Funnel Number (1=A Awareness, 2=B Interest, 3=C Consideration, 4=D Intent, 5=E Evaluation, 6=F Purchase, 7=Deleted before assignment)
+  const currentStageNumber = isDeletedBeforeAssign
+    ? 7
+    : isKserveNotQualified
     ? 2
     : isDeleted
     ? 3
@@ -652,8 +666,8 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
     ? 2
     : 1
 
-  // Accordion state: by default null = all stages minimized!
-  const [activeStage, setActiveStage] = useState<number | null>(null)
+  // Accordion state: open Deleted card immediately for pre-assignment deleted leads, otherwise minimized by default
+  const [activeStage, setActiveStage] = useState<number | null>(isDeletedBeforeAssign ? 7 : null)
   const [copiedKserveKey, setCopiedKserveKey] = useState<string>("")
   const [showKserveTranscript, setShowKserveTranscript] = useState<boolean>(false)
 
@@ -667,6 +681,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
   }
 
   const toggleStage = (stageNum: number, fromTopBar = false) => {
+    if (isDeletedBeforeAssign && stageNum !== 1 && stageNum !== 7) return
     if (isKserveNotQualified && stageNum > 2) return
     if (isDeleted && stageNum > 3) return
     setActiveStage(prev => {
@@ -687,6 +702,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
     if (currentStageNumber !== stageNum) return null
     const isWonHere = isConverted && stageNum === 6
     const isEndedHere =
+      (isDeletedBeforeAssign && stageNum === 7) ||
       (isKserveNotQualified && stageNum === 2) ||
       (isDeleted && stageNum === 3) ||
       (isClosed && !isConverted && stageNum === 6)
@@ -717,6 +733,7 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
     if (currentStageNumber !== stageNum) return null
     const isWonHere = isConverted && stageNum === 6
     const isEndedHere =
+      (isDeletedBeforeAssign && stageNum === 7) ||
       (isKserveNotQualified && stageNum === 2) ||
       (isDeleted && stageNum === 3) ||
       (isClosed && !isConverted && stageNum === 6)
@@ -765,7 +782,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
                   Lead Journey — {lead.clientName || lead.leadId}
                 </h3>
-                {isDeleted ? (
+                {isDeletedBeforeAssign ? (
+                  <Badge className="bg-rose-500/20 text-rose-200 border border-rose-400/50 text-xs px-2.5 py-0.5 flex items-center gap-1.5 shadow-sm">
+                    <XCircle className="h-3.5 w-3.5 text-rose-300" /> Data Backup - Deleted (Awareness → Deleted · Never Assigned)
+                  </Badge>
+                ) : isDeleted ? (
                   <Badge className="bg-rose-500/20 text-rose-200 border border-rose-400/50 text-xs px-2.5 py-0.5 flex items-center gap-1.5 shadow-sm">
                     <XCircle className="h-3.5 w-3.5 text-rose-300" /> Data Backup - Deleted (Ended at C · Consideration)
                   </Badge>
@@ -834,11 +855,14 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
           <div className="mt-4 pt-3 border-t border-white/10">
             <div className="flex items-center justify-between text-xs mb-2.5 px-0.5 flex-wrap gap-2">
               <span className="font-bold text-white tracking-wide text-xs flex items-center gap-1.5">
-                <Activity className="h-4 w-4 text-amber-300" /> Funnel Lifecycle Pipeline (Awareness → Purchase)
+                <Activity className="h-4 w-4 text-amber-300" />{" "}
+                {isDeletedBeforeAssign ? "Funnel Lifecycle Pipeline (Awareness → Deleted)" : "Funnel Lifecycle Pipeline (Awareness → Purchase)"}
               </span>
               <span className={`text-xs font-bold ${isDeleted || isKserveNotQualified ? "text-rose-300" : "text-amber-300"}`}>
                 Current:{" "}
-                {isKserveNotQualified
+                {isDeletedBeforeAssign
+                  ? `A · Awareness → Deleted (${lead.leadOutcome || "Junk / Duplicate / Spam"} — Before Assignment)`
+                  : isKserveNotQualified
                   ? "B · Interest — Ended (KServe Not Qualified)"
                   : isDeleted
                   ? "C · Consideration — Ended (Data Backup - Deleted)"
@@ -886,6 +910,36 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 {renderTopBoxLiveOverlay(1)}
               </div>
 
+              {/* Pre-assignment deleted leads: Awareness -> Deleted (no Interest / Consideration) */}
+              {isDeletedBeforeAssign && (
+                <>
+                  <div
+                    style={{ backgroundImage: "linear-gradient(90deg, #dc2626, #ffffff, #be123c, #dc2626)" }}
+                    className="h-[4px] w-3 sm:w-6 flex-shrink-0 rounded-full animate-journey-connector"
+                  />
+                  <div
+                    onClick={() => toggleStage(7, true)}
+                    style={{ background: "linear-gradient(135deg, #be123c, #4c0519)" }}
+                    className={`relative overflow-hidden flex-1 min-w-[170px] px-2.5 py-2 rounded-xl text-center transition-all cursor-pointer select-none hover:brightness-110 active:scale-[0.98] text-white ${
+                      currentStageNumber === 7
+                        ? "animate-journey-current-box border-2 border-white"
+                        : "border-2 border-rose-300 shadow-[0_0_16px_rgba(251,113,133,0.5)]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-1">
+                      <XCircle className="h-4 w-4 text-white flex-shrink-0" />
+                      <span className="font-extrabold text-xs">Deleted (End)</span>
+                    </div>
+                    <span className="text-[10px] text-rose-100 block truncate mt-0.5 font-semibold">
+                      Data Backup · {lead.leadOutcome || "Junk / Duplicate / Spam"}
+                    </span>
+                    {renderTopBoxLiveOverlay(7)}
+                  </div>
+                </>
+              )}
+
+              {!isDeletedBeforeAssign && (
+              <>
               {/* Connector A -> B */}
               <div
                 style={
@@ -931,9 +985,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 </span>
                 {renderTopBoxLiveOverlay(2)}
               </div>
+              </>
+              )}
 
               {/* Stage C ONLY appears when NOT KServe Not Qualified */}
-              {!isKserveNotQualified && (
+              {!isKserveNotQualified && !isDeletedBeforeAssign && (
                 <>
                   {/* Connector B -> C */}
                   <div
@@ -1173,7 +1229,9 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
               <span className="text-xs text-slate-200 truncate">
                 Final Outcome:{" "}
                 <strong className={`text-sm font-extrabold ml-0.5 ${isDeleted || isKserveNotQualified ? "text-rose-300" : "text-emerald-300"}`}>
-                  {isKserveNotQualified
+                  {isDeletedBeforeAssign
+                    ? `Data Backup - Deleted (${lead.leadOutcome || "Filtered Before Assignment"})`
+                    : isKserveNotQualified
                     ? "Not Qualified (Ended at B · Interest)"
                     : lead.finalStatus || (isKserveOnly ? "KServe Pending" : "Follow-up Open")}
                 </strong>
@@ -1206,7 +1264,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
           <div className="flex items-center justify-between text-xs text-slate-500 mb-3 px-1 flex-wrap gap-2">
             <span className="font-semibold flex items-center gap-1.5 text-slate-600">
               <Info className="h-4 w-4 text-indigo-500" />
-              <span>By default sabhi stages minimized hain. Kisi bhi stage ya <strong className="text-slate-800">[+]</strong> par click karke maximize karein (Awareness → Purchase).</span>
+              {isDeletedBeforeAssign ? (
+                <span>Yeh lead assign hone se pehle hi <strong>Data Backup - Deleted</strong> sheet mein gaya (Awareness → Deleted) — koi Interest/Consideration stage nahi hai.</span>
+              ) : (
+                <span>By default sabhi stages minimized hain. Kisi bhi stage ya <strong className="text-slate-800">[+]</strong> par click karke maximize karein (Awareness → Purchase).</span>
+              )}
             </span>
             <div className="flex items-center gap-2">
               <button
@@ -1408,7 +1470,11 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                   <div className="flex items-center justify-center pt-2">
                     <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
                       <Clock className="h-3.5 w-3.5 text-red-600" />
-                      {lead.assignedDate ? "Delay from Ingestion to Sales Assignment:" : "Unassigned Waiting TAT Delay:"}{" "}
+                      {isDeletedBeforeAssign
+                        ? "Delay from Buffer Arrival to Deletion:"
+                        : lead.assignedDate
+                        ? "Delay from Ingestion to Sales Assignment:"
+                        : "Unassigned Waiting TAT Delay:"}{" "}
                       <strong className="text-red-900 font-extrabold underline">{tatStageA}</strong>
                     </span>
                   </div>
@@ -1416,6 +1482,176 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
               )}
             </div>
 
+            {/* ========================================================= */}
+            {/* DELETED BEFORE ASSIGNMENT: AWARENESS -> DATA BACKUP       */}
+            {/* ========================================================= */}
+            {isDeletedBeforeAssign && (
+            <div
+              id="journey-stage-card-7"
+              className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-rose-700 ${
+                currentStageNumber === 7
+                  ? "bg-white border-rose-500 animate-journey-current-card"
+                  : "bg-white border-rose-300"
+              }`}
+            >
+              <div
+                onClick={() => toggleStage(7)}
+                className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-colors bg-rose-50/70 hover:bg-rose-100/70"
+              >
+                <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div className="relative w-9 h-9 rounded-full flex items-center justify-center text-white flex-shrink-0 font-black text-sm shadow-xs bg-rose-700">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-65" />
+                    <XCircle className="relative h-4 w-4" />
+                  </div>
+                  <Badge className="bg-rose-700 text-white border-rose-800 text-[11px] font-extrabold px-2.5 justify-center py-0.5 mt-0.5 flex-shrink-0">
+                    Deleted
+                  </Badge>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-sm font-bold text-slate-900">
+                        Deleted — Data Backup (Removed from Buffer Before Assignment)
+                      </h4>
+                      {renderLiveStageCardBadge(7)}
+                      {lead.leadOutcome && (
+                        <Badge className="bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold">
+                          Outcome: {lead.leadOutcome}
+                        </Badge>
+                      )}
+                      {lead.duplicateFlag && (
+                        <Badge className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                          Duplicate: {lead.duplicateFlag}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 truncate mt-1">
+                      Delete Reason: <strong className="text-rose-700">{lead.assignReason || "No actionable enquiry details"}</strong>
+                      {" · "}
+                      <span className="text-red-600 font-bold">Arrival → Deleted TAT: <strong className="text-red-700 font-extrabold">{tatStageA}</strong></span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 flex-shrink-0 flex-wrap justify-end">
+                  {renderStageRedTatBadge("Deletion TAT", tatStageA)}
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); toggleStage(7) }}
+                    className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border transition-all ${
+                      activeStage === 7
+                        ? "bg-slate-100 text-slate-700 border-slate-300"
+                        : "bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100 shadow-xs"
+                    }`}
+                  >
+                    {activeStage === 7 ? (
+                      <>
+                        <Minus className="h-3.5 w-3.5" />
+                        <span>Minimize</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Maximize</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {activeStage === 7 && (
+                <div className="p-4 sm:p-5 border-t border-rose-100 bg-gradient-to-b from-rose-50/40 to-white space-y-4">
+                  <div className="p-3.5 rounded-xl border border-rose-300 bg-rose-50/80 text-xs text-rose-900 flex items-start gap-2">
+                    <AlertCircle className="h-4 w-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">
+                      Yeh lead Buffer (<strong>Awareness</strong>) se seedha <strong>Data Backup - Deleted</strong> sheet mein gaya hai.
+                      Isse kabhi <strong>KServe (Interest)</strong> ya <strong>Sales (Consideration)</strong> ko assign nahi kiya gaya —
+                      isliye aage ke stages (B → F) is journey mein nahi dikhaye gaye hain.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                      <span className="text-slate-400 font-medium block mb-0.5">Buffer Arrival:</span>
+                      <span className="font-bold text-slate-800">{formatDate(lead.bufferArrival)}</span>
+                    </div>
+                    <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                      <span className="text-slate-400 font-medium block mb-0.5">Deleted On:</span>
+                      <span className="font-bold text-slate-800">{formatDate(lead.assignedDate)}</span>
+                    </div>
+                    <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                      <span className="text-slate-400 font-medium block mb-0.5">AI Lead Outcome:</span>
+                      <span className="font-bold text-rose-700">{lead.leadOutcome || "—"}</span>
+                    </div>
+                    <div className="bg-red-50/60 p-3 rounded-lg border border-red-200 shadow-xs">
+                      <span className="text-red-600 font-semibold block mb-0.5">Arrival → Deletion TAT:</span>
+                      <span className="font-extrabold text-red-700 text-sm">{tatStageA}</span>
+                    </div>
+                    {lead.duplicateFlag && (
+                      <div className="bg-white p-3 rounded-lg border border-amber-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">Duplicate Flag:</span>
+                        <span className="font-bold text-amber-800">{lead.duplicateFlag}</span>
+                      </div>
+                    )}
+                    <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                      <span className="text-slate-400 font-medium block mb-0.5">Moved To Sheet:</span>
+                      <span className="font-bold text-slate-800">{lead.assignedTo || "Data Backup - Deleted"}</span>
+                    </div>
+                    <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                      <span className="text-slate-400 font-medium block mb-0.5">Source / Company:</span>
+                      <span className="font-bold text-slate-800">
+                        {[lead.dataSource || lead.leadSource, lead.company].filter(Boolean).join(" · ") || "—"}
+                      </span>
+                    </div>
+                    {lead.enquiryIvrUrl && (
+                      <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
+                        <span className="text-slate-400 font-medium block mb-0.5">IVR / Voicemail:</span>
+                        <a
+                          href={
+                            lead.enquiryIvrUrl.startsWith("http://")
+                              ? `/api/recording?url=${encodeURIComponent(lead.enquiryIvrUrl)}`
+                              : lead.enquiryIvrUrl
+                          }
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline"
+                        >
+                          <Volume2 className="h-3 w-3" /> Listen Recording
+                        </a>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-white border border-rose-200 shadow-xs text-xs space-y-2">
+                    <div>
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-rose-800 block">
+                        Reason for Deletion:
+                      </span>
+                      <p className="text-slate-800 font-semibold leading-relaxed mt-0.5">
+                        {lead.assignReason || "Deleted in Buffer (No actionable enquiry details)"}
+                      </p>
+                    </div>
+                    {lead.conversationSummary && (
+                      <div className="pt-2 border-t border-rose-100">
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                          Enquiry / AI Conversation Summary:
+                        </span>
+                        <p className="text-slate-700 whitespace-pre-line leading-relaxed mt-0.5">{lead.conversationSummary}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-center pt-1">
+                    <span className="text-xs font-bold text-red-800 bg-red-50 border border-red-300 px-3 py-1 rounded-full flex items-center gap-1.5 shadow-xs">
+                      <XCircle className="h-3.5 w-3.5 text-red-600" />
+                      Journey Ended: Awareness → Data Backup - Deleted (TAT: <strong className="text-red-950 underline">{tatStageA}</strong>)
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+            )}
+
+            {!isDeletedBeforeAssign && (
+            <>
             {/* ========================================================= */}
             {/* STAGE B: INTEREST — ROUTING & QUALIFICATION (ORANGE)      */}
             {/* ========================================================= */}
@@ -1910,11 +2146,13 @@ function TimelineModal({ lead, onClose, onViewEnquiry }: { lead: LeadJourney; on
                 </div>
               )}
             </div>
+            </>
+            )}
 
             {/* ========================================================= */}
             {/* STAGE C: CONSIDERATION — SALES ASSIGNMENT (YELLOW #facc15)*/}
             {/* ========================================================= */}
-            {!isKserveNotQualified && (
+            {!isKserveNotQualified && !isDeletedBeforeAssign && (
             <div
               id="journey-stage-card-3"
               className={`rounded-xl border-l-4 border transition-all duration-200 overflow-hidden shadow-xs border-l-[#eab308] ${

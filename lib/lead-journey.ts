@@ -287,6 +287,7 @@ const JOURNEY_SELECT = `
     mb.Email_Id,
     mb.Subjects             AS enquiry_subject,
     LEFT(COALESCE(mb.Notes, ''), 2000) AS enquiry_raw_notes,
+    mb.IVR_URL              AS enquiry_ivr_url,
     mb.WebSite_Name         AS website_name,
     COALESCE(mb.Date_Time, mb.Timestamp) AS enquiry_date,
     COALESCE(mb.Timestamp, mb.Date_Time) AS buffer_arrival,
@@ -1026,7 +1027,12 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       isKserveAssigned ||
       rawAssignReason.toLowerCase().includes('sent to kserve')
     const isDirectRoute = !isSentToKserve
-    const routingType = isDirectRoute ? 'Direct Route (Bypassed KServe)' : 'KServe Route'
+    const isDeletedBeforeAssign = isDeletedLead && !isSentToKserve
+    const routingType = isDeletedBeforeAssign
+      ? 'Deleted Before Assignment'
+      : isDirectRoute
+      ? 'Direct Route (Bypassed KServe)'
+      : 'KServe Route'
     const kserveStatus = safeStr(k?.calculated_qualification_status) || (isSentToKserve ? 'Sent to KServe' : '')
     const hasRecordedSalesCalls = (callTotals.get(leadId) || 0) > 0
     const isKserveNotQualified =
@@ -1047,7 +1053,7 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
     const act = isDeletedLead || isKserveNotQualified ? null : actLatest.get(leadId)
 
     // Resolve real assign/delete reason (never show generic "Sent on AppSheet" for Data Backup - Deleted)
-    let assignReason = rawAssignReason
+    let assignReason = rawAssignReason.replace(/^Deleated\s+because\s+due\s+to\b/i, 'Deleted due to')
     if (isDeletedLead && (!assignReason || assignReason.toLowerCase() === 'sent on appsheet')) {
       const parts: string[] = []
       const dup = safeStr(row.duplicate_flag).trim()
@@ -1286,10 +1292,22 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
           ''
 
     const rawNotes = cleanKserveText(row.enquiry_raw_notes)
-    const enquiryNotes =
-      rawNotes && !/^https?:\/\//i.test(rawNotes) && rawNotes.toLowerCase() !== conversationSummary.toLowerCase()
-        ? rawNotes
-        : ''
+    let enquiryNotes = ''
+    if (rawNotes && !/^https?:\/\//i.test(rawNotes)) {
+      if (rawNotes.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawNotes)
+          const inner = cleanKserveText(parsed?.notes)
+          if (inner) {
+            enquiryNotes = inner.replace(/,?\s*AI Generated Message-[\s\S]*$/i, '').trim()
+          }
+        } catch {
+          enquiryNotes = ''
+        }
+      } else if (rawNotes.toLowerCase() !== conversationSummary.toLowerCase()) {
+        enquiryNotes = rawNotes
+      }
+    }
 
     results.push({
       leadId,
@@ -1307,7 +1325,10 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       companyRaw: safeStr(row.Lead_Relates_to_which_company || row.KAPPL_KTAHV),
       enquirySubject: cleanKserveText(row.enquiry_subject),
       enquiryNotes,
+      enquiryIvrUrl: safeStr(row.enquiry_ivr_url).trim(),
       conversationSummary,
+      leadOutcome: cleanKserveText(row.lead_outcome),
+      duplicateFlag: cleanKserveText(row.duplicate_flag),
       websiteName: cleanKserveText(row.website_name),
       preferredContact: cleanKserveText(row.preferred_contact),
       preferredContactTime: cleanKserveText(row.preferred_contact_time),
@@ -1323,6 +1344,7 @@ async function toJourneys(pool: any, rows: any[], withFollowups: boolean) {
       assignedDate,
       assignReason,
       isDeleted: isDeletedLead,
+      isDeletedBeforeAssign,
       isKserveOnly: isKserveAssigned && !humanSalesPerson,
       isKserveNotQualified,
       isDirectRoute,
