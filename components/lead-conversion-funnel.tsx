@@ -1252,6 +1252,12 @@ export function LeadConversionFunnel({
                         <feDropShadow dx="0" dy="2" stdDeviation="2.5" floodColor="#0f172a" floodOpacity="0.16" />
                       </filter>
 
+                      {/* Unique Spotlight Neon Glow Filter (Only used during active search highlight) */}
+                      <filter id="searchSpotlightGlow" x="-30%" y="-30%" width="160%" height="160%">
+                        <feDropShadow dx="0" dy="0" stdDeviation="6" floodColor="#facc15" floodOpacity="0.95" />
+                        <feDropShadow dx="0" dy="0" stdDeviation="12" floodColor="#f59e0b" floodOpacity="0.7" />
+                      </filter>
+
                       {/* Diagonal 3D Specular Glass Sheen Gradient + Cone Clip Silhouette */}
                       <linearGradient id="coneLiveSheenGrad" x1="0%" y1="0%" x2="100%" y2="0%">
                         <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
@@ -1281,11 +1287,16 @@ export function LeadConversionFunnel({
                       const isHovered = hoveredStageKey === band.key
                       const stoppedHereCount = searchStopSummary?.stageCounts[band.key] || 0
                       const isSearchStopped = stoppedHereCount > 0
+                      const isDimmedBySearch = Boolean(searchStopSummary && !isSearchStopped && count === 0)
 
                       return (
                         <g
                           key={band.key}
-                          style={{ animationDelay: `${idx * 65}ms` }}
+                          style={{
+                            animationDelay: `${idx * 65}ms`,
+                            opacity: isDimmedBySearch ? 0.34 : 1,
+                            transition: "opacity 220ms ease",
+                          }}
                           className="animate-funnel-band cursor-pointer"
                           role="button"
                           tabIndex={0}
@@ -1304,9 +1315,10 @@ export function LeadConversionFunnel({
                             d={band.path}
                             fill={`url(#coneGrad-${band.key})`}
                             stroke={isSearchStopped ? "#0f172a" : isSelected ? "#0f172a" : "rgba(255,255,255,0.65)"}
-                            strokeWidth={isSearchStopped ? 3 : isSelected ? 3 : 1.3}
+                            strokeWidth={isSearchStopped ? 3.5 : isSelected ? 3 : 1.3}
+                            filter={isSearchStopped ? "url(#searchSpotlightGlow)" : undefined}
                             style={{
-                              filter: isSelected || isHovered || isSearchStopped ? "brightness(1.08)" : "none",
+                              filter: isSelected || isHovered || isSearchStopped ? "brightness(1.1)" : "none",
                               transition: "filter 180ms ease, stroke-width 180ms ease",
                             }}
                           />
@@ -1337,92 +1349,95 @@ export function LeadConversionFunnel({
                       )
                     })}
 
-                    {/* SEARCH-ONLY BLINKING HIGHLIGHT OVERLAY ON STOPPED CONE TIER (ON TOP SO ADJACENT TIERS NEVER CLIP) */}
+                    {/* SEARCH-ONLY UNIQUE SPOTLIGHT OVERLAY: RADAR RIPPLES + MARCHING BORDER + FLOATING PIN */}
                     {searchStopSummary &&
                       CONE_BANDS.map(band => {
                         const stoppedCnt = searchStopSummary.stageCounts[band.key] || 0
                         if (stoppedCnt <= 0) return null
                         return (
                           <g key={`search-cone-overlay-${band.key}`} style={{ pointerEvents: "none" }}>
-                            {/* Bright blinking inner white flash over the stopped cone stage */}
-                            <path d={band.path} fill="#ffffff" opacity="0.2">
+                            {/* Soft spotlight pulse fill */}
+                            <path d={band.path} fill="#ffffff" opacity="0.18">
                               <animate
                                 attributeName="opacity"
-                                values="0.04;0.34;0.04"
-                                dur="1s"
+                                values="0.03;0.38;0.03"
+                                dur="1.05s"
                                 repeatCount="indefinite"
                               />
                             </path>
-                            {/* High-contrast dark outline + pulsing gold glow ring */}
+                            {/* Outer dark frame for contrast against every color (especially yellow & orange) */}
                             <path
                               d={band.path}
                               fill="none"
                               stroke="#0f172a"
-                              strokeWidth="5.2"
+                              strokeWidth="6.5"
                               strokeLinejoin="round"
-                              opacity="0.78"
+                              opacity="0.88"
+                              filter="url(#searchSpotlightGlow)"
                             />
+                            {/* Rotating marching-ants neon gold & crisp white double dashed frame */}
                             <path
                               d={band.path}
                               fill="none"
                               stroke="#fde047"
-                              strokeWidth="3"
+                              strokeWidth="3.6"
                               strokeLinejoin="round"
+                              strokeDasharray="14 8"
                             >
                               <animate
-                                attributeName="stroke-opacity"
-                                values="1;0.2;1"
-                                dur="0.95s"
-                                repeatCount="indefinite"
-                              />
-                              <animate
-                                attributeName="stroke-width"
-                                values="2.6;4.6;2.6"
-                                dur="0.95s"
+                                attributeName="stroke-dashoffset"
+                                from="44"
+                                to="0"
+                                dur="1.15s"
                                 repeatCount="indefinite"
                               />
                             </path>
-                            {/* Floating Blinking "STOPPED HERE" Marker Pin on Right Side of Stopped Cone Band */}
-                            <g transform={`translate(${Math.round(band.textX + 86)}, ${band.cy - 11})`}>
-                              <rect
-                                x="0"
-                                y="0"
-                                rx="10"
-                                ry="10"
-                                width="104"
-                                height="20"
-                                fill="#0f172a"
+                            <path
+                              d={band.path}
+                              fill="none"
+                              stroke="#ffffff"
+                              strokeWidth="1.8"
+                              strokeLinejoin="round"
+                              strokeDasharray="6 16"
+                            >
+                              <animate
+                                attributeName="stroke-dashoffset"
+                                from="0"
+                                to="44"
+                                dur="1.15s"
+                                repeatCount="indefinite"
+                              />
+                            </path>
+
+                            {/* Triple expanding radar sonar ripples right on the terminal target dot */}
+                            {[0, 0.45, 0.9].map((delaySec, rIdx) => (
+                              <circle
+                                key={`sonar-${band.key}-${rIdx}`}
+                                cx={band.dotX}
+                                cy={band.cy}
+                                r="8"
+                                fill="none"
                                 stroke="#fde047"
-                                strokeWidth="1.6"
+                                strokeWidth="2.5"
                               >
                                 <animate
-                                  attributeName="opacity"
-                                  values="1;0.7;1"
-                                  dur="1s"
+                                  attributeName="r"
+                                  values="8;34"
+                                  dur="1.5s"
+                                  begin={`${delaySec}s`}
                                   repeatCount="indefinite"
                                 />
-                              </rect>
-                              <circle cx="11" cy="10" r="4" fill="#ef4444">
                                 <animate
                                   attributeName="opacity"
-                                  values="1;0.15;1"
-                                  dur="0.75s"
+                                  values="0.95;0"
+                                  dur="1.5s"
+                                  begin={`${delaySec}s`}
                                   repeatCount="indefinite"
                                 />
                               </circle>
-                              <text
-                                x="58"
-                                y="13.5"
-                                textAnchor="middle"
-                                fill="#fde047"
-                                fontSize="9.2"
-                                fontWeight="900"
-                              >
-                                {searchStopSummary.totalMatched === 1
-                                  ? "LEAD HERE"
-                                  : `${stoppedCnt} LEAD${stoppedCnt === 1 ? "" : "S"} HERE`}
-                              </text>
-                            </g>
+                            ))}
+
+                            {/* Floating Marker Moved Cleanly to Callout Zone (zero overlap with cone text) */}
                           </g>
                         )
                       })}
@@ -1820,12 +1835,12 @@ export function LeadConversionFunnel({
                       </g>
 
                       {/* 3D Cold / Dead Side-Exit Mini-Cone Body + Spout */}
-                      <g>
+                      <g filter={isColdStopped ? "url(#searchSpotlightGlow)" : undefined}>
                         <path
                           d="M 996 268 Q 1062 278 1128 268 L 1102 332 Q 1062 340 1022 332 Z"
                           fill="url(#coneGrad-X)"
                           stroke={isColdStopped ? "#0f172a" : isColdSelected ? "#be123c" : "rgba(255,255,255,0.7)"}
-                          strokeWidth={isColdStopped ? 3.8 : isColdSelected ? 3 : 1.4}
+                          strokeWidth={isColdStopped ? 4.2 : isColdSelected ? 3 : 1.4}
                           style={{
                             filter: isColdSelected || isColdHovered || isColdStopped ? "brightness(1.12)" : "none",
                             transition: "filter 180ms ease",
@@ -1835,7 +1850,7 @@ export function LeadConversionFunnel({
                           d="M 1022 332 Q 1062 340 1102 332 L 1070 368 L 1048 352 Z"
                           fill="url(#coneGrad-X)"
                           stroke={isColdStopped ? "#0f172a" : isColdSelected ? "#be123c" : "rgba(255,255,255,0.6)"}
-                          strokeWidth={isColdStopped ? 3.2 : isColdSelected ? 2.5 : 1.2}
+                          strokeWidth={isColdStopped ? 3.4 : isColdSelected ? 2.5 : 1.2}
                         />
                         {isColdStopped && (
                           <>
@@ -1847,7 +1862,7 @@ export function LeadConversionFunnel({
                             >
                               <animate
                                 attributeName="opacity"
-                                values="0.04;0.34;0.04"
+                                values="0.03;0.38;0.03"
                                 dur="1s"
                                 repeatCount="indefinite"
                               />
@@ -1856,13 +1871,15 @@ export function LeadConversionFunnel({
                               d="M 996 268 Q 1062 278 1128 268 L 1102 332 Q 1062 340 1022 332 Z"
                               fill="none"
                               stroke="#fde047"
-                              strokeWidth="3.2"
+                              strokeWidth="3.5"
+                              strokeDasharray="12 6"
                               style={{ pointerEvents: "none" }}
                             >
                               <animate
-                                attributeName="stroke-opacity"
-                                values="1;0.18;1"
-                                dur="0.9s"
+                                attributeName="stroke-dashoffset"
+                                from="36"
+                                to="0"
+                                dur="1.1s"
                                 repeatCount="indefinite"
                               />
                             </path>
@@ -2056,11 +2073,17 @@ export function LeadConversionFunnel({
                       const isHovered = hoveredStageKey === band.key
                       const stoppedCount = searchStopSummary?.stageCounts[band.key] || 0
                       const isSearchStopped = stoppedCount > 0
+                      const isCalloutDimmed = Boolean(searchStopSummary && !isSearchStopped && count === 0)
+                      const pinW = band.key === "A" ? 80 : 114
 
                       return (
                         <g
                           key={`callout-${band.key}`}
-                          style={{ animationDelay: `${idx * 70 + 40}ms` }}
+                          style={{
+                            animationDelay: `${idx * 70 + 40}ms`,
+                            opacity: isCalloutDimmed ? 0.36 : 1,
+                            transition: "opacity 220ms ease",
+                          }}
                           className="animate-funnel-callout cursor-pointer"
                           onClick={() => handleStageClick(band.key)}
                           onMouseEnter={() => setHoveredStageKey(band.key)}
@@ -2072,9 +2095,23 @@ export function LeadConversionFunnel({
                             y1={band.cy}
                             x2={band.dotX}
                             y2={band.cy}
-                            stroke={th.lineStroke}
-                            strokeWidth={isSelected || isHovered ? 3.6 : 2.6}
+                            stroke={isSearchStopped ? "#0f172a" : th.lineStroke}
+                            strokeWidth={isSearchStopped ? 4.8 : isSelected || isHovered ? 3.6 : 2.6}
                           />
+                          {isSearchStopped && (
+                            <line
+                              x1="84"
+                              y1={band.cy}
+                              x2={band.dotX}
+                              y2={band.cy}
+                              stroke="#fde047"
+                              strokeWidth="2.4"
+                              strokeDasharray="10 6"
+                              style={{ pointerEvents: "none" }}
+                            >
+                              <animate attributeName="stroke-dashoffset" from="32" to="0" dur="0.8s" repeatCount="indefinite" />
+                            </line>
+                          )}
                           <circle
                             cy={band.cy}
                             r="3"
@@ -2150,16 +2187,16 @@ export function LeadConversionFunnel({
                               ry="11"
                               width="122"
                               height="22"
-                              fill={isSelected ? th.badgeBg : "#ffffff"}
-                              stroke={th.lineStroke}
-                              strokeWidth="1.6"
-                              filter="url(#badgeDropShadow)"
+                              fill={isSearchStopped ? "#0f172a" : isSelected ? th.badgeBg : "#ffffff"}
+                              stroke={isSearchStopped ? "#fde047" : th.lineStroke}
+                              strokeWidth={isSearchStopped ? "2.2" : "1.6"}
+                              filter={isSearchStopped ? "url(#searchSpotlightGlow)" : "url(#badgeDropShadow)"}
                             />
                             <text
                               x="61"
                               y="15"
                               textAnchor="middle"
-                              fill={isSelected ? (band.key === "C" ? "#0f172a" : "#ffffff") : "#0f172a"}
+                              fill={isSearchStopped ? "#fde047" : isSelected ? (band.key === "C" ? "#0f172a" : "#ffffff") : "#0f172a"}
                               fontSize="11.5"
                               fontWeight="800"
                             >
@@ -2167,20 +2204,88 @@ export function LeadConversionFunnel({
                             </text>
                           </g>
 
+                          {/* Unmistakable Bouncing "STOPPED HERE" Pin Directly Below Line Over Clean White Space */}
+                          {isSearchStopped && (
+                            <g transform={`translate(242, ${band.cy + 5})`} style={{ pointerEvents: "none" }}>
+                              <g>
+                                <animateTransform
+                                  attributeName="transform"
+                                  type="translate"
+                                  values="0 0; 4 0; 0 0"
+                                  dur="0.9s"
+                                  repeatCount="indefinite"
+                                />
+                                <rect
+                                  x="0"
+                                  y="0"
+                                  rx="9"
+                                  ry="9"
+                                  width={pinW}
+                                  height="19"
+                                  fill="#0f172a"
+                                  stroke="#fde047"
+                                  strokeWidth="1.8"
+                                  filter="url(#searchSpotlightGlow)"
+                                />
+                                <circle cx="11" cy="9.5" r="3.8" fill="#ef4444">
+                                  <animate attributeName="r" values="3;5.2;3" dur="0.75s" repeatCount="indefinite" />
+                                  <animate attributeName="opacity" values="1;0.3;1" dur="0.75s" repeatCount="indefinite" />
+                                </circle>
+                                <text
+                                  x={Math.round((pinW + 14) / 2)}
+                                  y="13"
+                                  textAnchor="middle"
+                                  fill="#fde047"
+                                  fontSize={band.key === "A" ? "8.5" : "9.2"}
+                                  fontWeight="900"
+                                >
+                                  {band.key === "A"
+                                    ? searchStopSummary?.totalMatched === 1
+                                      ? "HERE"
+                                      : `${stoppedCount} HERE`
+                                    : searchStopSummary?.totalMatched === 1
+                                    ? "STOPPED HERE"
+                                    : `${stoppedCount} STOPPED`}
+                                </text>
+                              </g>
+                            </g>
+                          )}
+
                           {/* Left Colored Circular Letter Badge (A, B, C, D, E, F) */}
                           {isSearchStopped && (
-                            <circle
-                              cx="54"
-                              cy={band.cy}
-                              r="32"
-                              fill="none"
-                              stroke="#f59e0b"
-                              strokeWidth="3.5"
-                              style={{ pointerEvents: "none" }}
-                            >
-                              <animate attributeName="r" values="28;40;28" dur="1.15s" repeatCount="indefinite" />
-                              <animate attributeName="opacity" values="0.95;0;0.95" dur="1.15s" repeatCount="indefinite" />
-                            </circle>
+                            <>
+                              <circle
+                                cx="54"
+                                cy={band.cy}
+                                r="32"
+                                fill="none"
+                                stroke="#f59e0b"
+                                strokeWidth="3.5"
+                                style={{ pointerEvents: "none" }}
+                              >
+                                <animate attributeName="r" values="28;42;28" dur="1.15s" repeatCount="indefinite" />
+                                <animate attributeName="opacity" values="0.95;0;0.95" dur="1.15s" repeatCount="indefinite" />
+                              </circle>
+                              <circle
+                                cx="54"
+                                cy={band.cy}
+                                r="35"
+                                fill="none"
+                                stroke="#0f172a"
+                                strokeWidth="2.4"
+                                strokeDasharray="8 6"
+                                style={{ pointerEvents: "none" }}
+                              >
+                                <animateTransform
+                                  attributeName="transform"
+                                  type="rotate"
+                                  from={`0 54 ${band.cy}`}
+                                  to={`360 54 ${band.cy}`}
+                                  dur="4s"
+                                  repeatCount="indefinite"
+                                />
+                              </circle>
+                            </>
                           )}
                           <circle
                             cx="54"
