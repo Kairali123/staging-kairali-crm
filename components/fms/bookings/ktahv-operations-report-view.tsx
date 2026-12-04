@@ -27,6 +27,9 @@ import {
   AlertTriangle,
   Users,
   Wallet,
+  LogIn,
+  LogOut,
+  Clock,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -64,6 +67,7 @@ import {
 type ReportTab =
   | "dashboard"
   | "room_status"
+  | "today_movements"
   | "today_report"
   | "occupancy_chart"
   | "guest_alerts"
@@ -213,6 +217,10 @@ export default function KtahvOperationsReportView({
   // Alerts filter
   const [alertCategoryFilter, setAlertCategoryFilter] = useState<string>("all");
 
+  // Today Arrivals & Checkouts filters
+  const [movementFilter, setMovementFilter] = useState<"all" | "arrivals" | "checkouts" | "pending">("all");
+  const [movementSearch, setMovementSearch] = useState("");
+
   // Tariff check search
   const [tariffSearch, setTariffSearch] = useState("");
   const [tariffOnlyPending, setTariffOnlyPending] = useState(false);
@@ -300,6 +308,12 @@ export default function KtahvOperationsReportView({
   }> = [
     { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
     { id: "room_status", label: "Room Status", icon: <BedDouble className="h-3.5 w-3.5" /> },
+    {
+      id: "today_movements",
+      label: "Today Arrivals & Checkouts",
+      icon: <LogIn className="h-3.5 w-3.5" />,
+      badge: report.arrivalsExpectedCount + report.departuresDueTodayCount,
+    },
     { id: "today_report", label: "Today's Status Report", icon: <FileSpreadsheet className="h-3.5 w-3.5" /> },
     { id: "occupancy_chart", label: "Occupancy Chart", icon: <BarChart3 className="h-3.5 w-3.5" /> },
     {
@@ -593,7 +607,10 @@ export default function KtahvOperationsReportView({
 
                   {/* 3. ARRIVALS */}
                   <div
-                    onClick={() => setActiveTab("today_report")}
+                    onClick={() => {
+                      setMovementFilter("arrivals");
+                      setActiveTab("today_movements");
+                    }}
                     className="cursor-pointer rounded-2xl bg-white border border-slate-200/80 p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-emerald-300 hover:shadow-md transition-all"
                   >
                     <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -615,7 +632,10 @@ export default function KtahvOperationsReportView({
 
                   {/* 4. DEPARTURES */}
                   <div
-                    onClick={() => setActiveTab("today_report")}
+                    onClick={() => {
+                      setMovementFilter("checkouts");
+                      setActiveTab("today_movements");
+                    }}
                     className="cursor-pointer rounded-2xl bg-white border border-slate-200/80 p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:border-rose-300 hover:shadow-md transition-all"
                   >
                     <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -1256,6 +1276,362 @@ export default function KtahvOperationsReportView({
             )}
 
             {/* ============================================================
+                TAB: TODAY ARRIVALS & CHECKOUTS (LIVE STATUS)
+            ============================================================ */}
+            {activeTab === "today_movements" && (() => {
+              const q = movementSearch.trim().toLowerCase();
+              const matchesSearch = (s: OperationsBookingSummary) =>
+                !q ||
+                s.bookingId.toLowerCase().includes(q) ||
+                s.guestName.toLowerCase().includes(q) ||
+                s.primaryRoom.toLowerCase().includes(q) ||
+                s.roomCategory.toLowerCase().includes(q) ||
+                s.agent.toLowerCase().includes(q);
+
+              const arrivalsFiltered = report.arrivalsToday.filter((s) => {
+                if (movementFilter === "pending" && s.isCheckedIn) return false;
+                return matchesSearch(s);
+              });
+              const checkoutsFiltered = report.departuresList.filter((s) => {
+                if (movementFilter === "pending" && s.isCheckedOut) return false;
+                return matchesSearch(s);
+              });
+
+              const arrivedCount = report.arrivalsToday.filter((s) => s.isCheckedIn).length;
+              const pendingArrivalsCount = Math.max(0, report.arrivalsToday.length - arrivedCount);
+              const checkedOutCount = report.departuresList.filter((s) => s.isCheckedOut).length;
+              const dueOutCount = Math.max(0, report.departuresList.length - checkedOutCount);
+
+              const showArrivals = movementFilter !== "checkouts";
+              const showCheckouts = movementFilter !== "arrivals";
+
+              return (
+                <div className="space-y-4">
+                  {/* Live Status Summary Cards */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="rounded-2xl bg-white border border-emerald-200/80 p-4 shadow-xs">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                          Today Arrivals
+                        </p>
+                        <LogIn className="h-4 w-4 text-emerald-600" />
+                      </div>
+                      <p className="mt-1 text-2xl sm:text-3xl font-extrabold text-slate-900">
+                        {report.arrivalsToday.length}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 font-semibold">
+                          {arrivedCount} Checked In
+                        </span>
+                        <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 font-semibold">
+                          {pendingArrivalsCount} Pending
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-white border border-blue-200/80 p-4 shadow-xs">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                          Today Checkouts
+                        </p>
+                        <LogOut className="h-4 w-4 text-blue-600" />
+                      </div>
+                      <p className="mt-1 text-2xl sm:text-3xl font-extrabold text-slate-900">
+                        {report.departuresList.length}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="rounded-full bg-blue-100 text-blue-800 px-2 py-0.5 font-semibold">
+                          {checkedOutCount} Checked Out
+                        </span>
+                        <span className="rounded-full bg-rose-100 text-rose-800 px-2 py-0.5 font-semibold">
+                          {dueOutCount} Due Out
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl bg-white border border-indigo-200/80 p-4 shadow-xs">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                          In-House Live
+                        </p>
+                        <Users className="h-4 w-4 text-indigo-600" />
+                      </div>
+                      <p className="mt-1 text-2xl sm:text-3xl font-extrabold text-slate-900">
+                        {report.inHouseBookingsCount}
+                      </p>
+                      <p className="mt-2 text-[11px] text-slate-600 font-medium">
+                        {report.inHouseGuestsCount} active guests staying
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-white border border-teal-200/80 p-4 shadow-xs">
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                          Live Room Status
+                        </p>
+                        <BedDouble className="h-4 w-4 text-teal-600" />
+                      </div>
+                      <p className="mt-1 text-2xl sm:text-3xl font-extrabold text-slate-900">
+                        {report.occupiedRoomsNow}{" "}
+                        <span className="text-base font-bold text-slate-400">
+                          / {report.totalRooms}
+                        </span>
+                      </p>
+                      <p className="mt-2 text-[11px] text-slate-600 font-medium">
+                        {report.occupancyPctNow.toFixed(1)}% occupied · {report.roomStatusCounts.vacant} vacant
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Filter Bar */}
+                  <div className="rounded-2xl bg-white border border-slate-200/80 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {[
+                        {
+                          id: "all" as const,
+                          label: `All Today (${report.arrivalsToday.length + report.departuresList.length})`,
+                        },
+                        {
+                          id: "arrivals" as const,
+                          label: `Arrivals (${report.arrivalsToday.length})`,
+                        },
+                        {
+                          id: "checkouts" as const,
+                          label: `Checkouts (${report.departuresList.length})`,
+                        },
+                        {
+                          id: "pending" as const,
+                          label: `Pending Action (${pendingArrivalsCount + dueOutCount})`,
+                        },
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setMovementFilter(f.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                            movementFilter === f.id
+                              ? "bg-indigo-600 text-white"
+                              : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="relative w-full sm:w-64">
+                      <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <Input
+                        value={movementSearch}
+                        onChange={(e) => setMovementSearch(e.target.value)}
+                        placeholder="Search guest, room, booking..."
+                        className="h-8 pl-8 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Tables Grid */}
+                  <div
+                    className={`grid grid-cols-1 ${
+                      showArrivals && showCheckouts ? "xl:grid-cols-2" : ""
+                    } gap-4`}
+                  >
+                    {/* TODAY'S ARRIVALS */}
+                    {showArrivals && (
+                      <div className="rounded-2xl bg-white border border-slate-200/80 overflow-hidden">
+                        <div className="px-5 py-3.5 border-b border-slate-100 bg-emerald-50/60 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <LogIn className="h-4 w-4 text-emerald-700" />
+                            <div>
+                              <h3 className="text-sm font-bold text-slate-900">
+                                Today&apos;s Arrivals — {report.asOfLabel}
+                              </h3>
+                              <p className="text-[11px] text-slate-600">
+                                {arrivedCount} checked in · {pendingArrivalsCount} awaiting check-in
+                              </p>
+                            </div>
+                          </div>
+                          <Badge className="bg-emerald-600 text-white text-xs font-bold">
+                            {arrivalsFiltered.length}
+                          </Badge>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold">
+                              <tr>
+                                <th className="px-3.5 py-2.5 text-left">Booking / Room</th>
+                                <th className="px-3.5 py-2.5 text-left">Guest</th>
+                                <th className="px-3.5 py-2.5 text-left">Stay</th>
+                                <th className="px-3.5 py-2.5 text-left">Live Status</th>
+                                <th className="px-3.5 py-2.5 text-right">Balance</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {arrivalsFiltered.length === 0 ? (
+                                <tr>
+                                  <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
+                                    No arrivals matching this filter for {report.asOfLabel}.
+                                  </td>
+                                </tr>
+                              ) : (
+                                arrivalsFiltered.map((s) => (
+                                  <tr
+                                    key={s.bookingId}
+                                    onClick={() => setSelectedBookingId(s.bookingId)}
+                                    className="hover:bg-emerald-50/40 cursor-pointer transition-colors"
+                                  >
+                                    <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                      <div className="font-bold text-indigo-700">
+                                        {s.bookingId}
+                                      </div>
+                                      <div className="text-[10px] font-semibold text-slate-600">
+                                        Room {s.primaryRoom} · {s.roomCategory}
+                                      </div>
+                                    </td>
+                                    <td className="px-3.5 py-2.5">
+                                      <div className="font-semibold text-slate-900">
+                                        {s.guestName}
+                                      </div>
+                                      <div className="text-[10px] text-slate-500">
+                                        {s.pax} pax · {s.agent}
+                                      </div>
+                                    </td>
+                                    <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600">
+                                      <div>{s.nights} nights</div>
+                                      <div className="text-[10px] text-slate-400">
+                                        Out {formatShortDDMMYYYY(s.checkOutKey)}
+                                      </div>
+                                    </td>
+                                    <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                      {s.isCheckedIn ? (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-0.5 text-[10px] font-bold">
+                                          <CheckCircle2 className="h-3 w-3" /> Checked In
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[10px] font-bold">
+                                          <Clock className="h-3 w-3" /> Pending Arrival
+                                        </span>
+                                      )}
+                                      <div className="text-[10px] text-slate-400 mt-0.5">
+                                        FO: {s.booking.frontOfficeStatus || "Pending"}
+                                      </div>
+                                    </td>
+                                    <td
+                                      className={`px-3.5 py-2.5 text-right font-bold whitespace-nowrap ${
+                                        s.pendingInr > 100 ? "text-rose-600" : "text-emerald-600"
+                                      }`}
+                                    >
+                                      {s.pendingInr > 100 ? formatInrFull(s.pendingInr) : "Settled"}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TODAY'S CHECKOUTS */}
+                    {showCheckouts && (
+                      <div className="rounded-2xl bg-white border border-slate-200/80 overflow-hidden">
+                        <div className="px-5 py-3.5 border-b border-slate-100 bg-blue-50/60 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <LogOut className="h-4 w-4 text-blue-700" />
+                            <div>
+                              <h3 className="text-sm font-bold text-slate-900">
+                                Today&apos;s Checkouts — {report.asOfLabel}
+                              </h3>
+                              <p className="text-[11px] text-slate-600">
+                                {checkedOutCount} checked out · {dueOutCount} due out today
+                              </p>
+                            </div>
+                          </div>
+                          <Badge className="bg-blue-600 text-white text-xs font-bold">
+                            {checkoutsFiltered.length}
+                          </Badge>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold">
+                              <tr>
+                                <th className="px-3.5 py-2.5 text-left">Room / Booking</th>
+                                <th className="px-3.5 py-2.5 text-left">Guest</th>
+                                <th className="px-3.5 py-2.5 text-left">Stay</th>
+                                <th className="px-3.5 py-2.5 text-left">Live Status</th>
+                                <th className="px-3.5 py-2.5 text-right">Balance</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {checkoutsFiltered.length === 0 ? (
+                                <tr>
+                                  <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
+                                    No checkouts matching this filter for {report.asOfLabel}.
+                                  </td>
+                                </tr>
+                              ) : (
+                                checkoutsFiltered.map((s) => (
+                                  <tr
+                                    key={s.bookingId}
+                                    onClick={() => setSelectedBookingId(s.bookingId)}
+                                    className="hover:bg-blue-50/40 cursor-pointer transition-colors"
+                                  >
+                                    <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                      <div className="font-bold text-slate-900">
+                                        Room {s.primaryRoom}
+                                      </div>
+                                      <div className="text-[10px] font-semibold text-indigo-700">
+                                        {s.bookingId}
+                                      </div>
+                                    </td>
+                                    <td className="px-3.5 py-2.5">
+                                      <div className="font-semibold text-slate-900">
+                                        {s.guestName}
+                                      </div>
+                                      <div className="text-[10px] text-slate-500">
+                                        {s.pax} pax · {s.roomCategory}
+                                      </div>
+                                    </td>
+                                    <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600">
+                                      <div>{s.nights} nights</div>
+                                      <div className="text-[10px] text-slate-400">
+                                        In {formatShortDDMMYYYY(s.checkInKey)}
+                                      </div>
+                                    </td>
+                                    <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                      {s.isCheckedOut ? (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 text-white px-2.5 py-0.5 text-[10px] font-bold">
+                                          <CheckCircle2 className="h-3 w-3" /> Checked Out
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[10px] font-bold">
+                                          <Clock className="h-3 w-3" /> Due Out Today
+                                        </span>
+                                      )}
+                                      <div className="text-[10px] text-slate-400 mt-0.5">
+                                        Acc: {s.booking.accountsVerifyStatus || "Pending"}
+                                      </div>
+                                    </td>
+                                    <td
+                                      className={`px-3.5 py-2.5 text-right font-bold whitespace-nowrap ${
+                                        s.pendingInr > 100 ? "text-rose-600" : "text-emerald-600"
+                                      }`}
+                                    >
+                                      {s.pendingInr > 100 ? formatInrFull(s.pendingInr) : "Settled"}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* ============================================================
                 TAB 3: TODAY'S STATUS REPORT (Printable Executive Summary)
             ============================================================ */}
             {activeTab === "today_report" && (
@@ -1293,7 +1669,7 @@ export default function KtahvOperationsReportView({
                 {[
                   { title: "Arrivals Scheduled Today", list: report.arrivalsToday, tone: "emerald" },
                   { title: "Currently In-House", list: report.inHouseList, tone: "blue" },
-                  { title: "Departures (Due Today & Overdue)", list: report.departuresList, tone: "rose" },
+                  { title: "Departures Scheduled Today", list: report.departuresList, tone: "rose" },
                 ].map((section) => (
                   <div
                     key={section.title}
