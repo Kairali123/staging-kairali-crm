@@ -8,6 +8,7 @@ import { scanAccount, syncProcesses, mapProject, syncFailureEmails } from '@/lib
 import { fnDashboard } from '@/lib/trigger-monitor/fns'
 import { STATUSES, PRIORITIES, changeIssue, syncIssues } from '@/lib/trigger-monitor/issues'
 import { previewScriptCsv } from '@/lib/trigger-monitor/csv-import'
+import { linkProjectRow } from '@/lib/trigger-monitor/projects-table'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=60
@@ -77,11 +78,15 @@ export async function POST(req: NextRequest) {
   // A newly registered script: learn its title, sheet and functions right away (best effort; cron retries).
   if(c.action==='project'){
    await mapProject(c.email,c.scriptId).catch(()=>{})
+   const state=await readMonitor(),p=state.projects.find(p=>p.key===projectKey(c.email,c.scriptId))
+   // Also record the script in the shared tm_projects table (insert-only; existing rows untouched).
+   const projectsTable=await linkProjectRow(p||{scriptId:c.scriptId,name:c.name,email:c.email}).catch(e=>({table:'error' as const,error:e instanceof Error?e.message.slice(0,200):'tm_projects write failed'}))
    if(c.key){
     // Tell the user whether the trigger now resolves to this script (Google may report a different title).
-    const state=await readMonitor(),row=fnDashboard(state).rows.find(r=>r.key===c.key),p=state.projects.find(p=>p.key===projectKey(c.email,c.scriptId))
-    return NextResponse.json({...result,linked:row?.scriptId===c.scriptId,title:p?.name,sheetName:p?.sheetName,mapError:p?.mapError},{headers:privateHeaders})
+    const row=fnDashboard(state).rows.find(r=>r.key===c.key)
+    return NextResponse.json({...result,projectsTable,linked:row?.scriptId===c.scriptId,title:p?.name,sheetName:p?.sheetName,mapError:p?.mapError},{headers:privateHeaders})
    }
+   return NextResponse.json({...result,projectsTable},{headers:privateHeaders})
   }
   return NextResponse.json(result,{headers:privateHeaders})
  }catch{return NextResponse.json({error:'Operation could not be completed. Check account/project registration and storage, then retry.'},{status:400,headers:privateHeaders})}

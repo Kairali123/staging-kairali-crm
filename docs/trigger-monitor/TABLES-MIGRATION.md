@@ -5,6 +5,13 @@
 > `tm_sheets`, `tm_sync_runs`) with no `ALTER`; `tm_functions` and the `doc` column below would then not be needed.
 > The code in this branch stays switched OFF until that is decided.
 
+**Script ID -> `tm_projects` (2026-12-04, always on, no switch):** saving a Script ID on
+`/settings/automation/trigger-management` also inserts a `tm_projects` row (`discovered_via='manual'`,
+`link_source='trigger-management'`) whenever a database is configured (`lib/trigger-monitor/projects-table.ts`).
+Insert-only: an existing `script_id` row is never changed. Deploying it is a production data write: Gate 4
+approval is required before merge/deploy. Rollback: revert the commit; rows added can be listed with
+`SELECT id, script_id FROM tm_projects WHERE link_source = 'trigger-management'`.
+
 Status: **code ready, switched OFF, not yet applied to any database.** Gate 4 approval (Abhilash, on a linked
 GitHub issue/PR) is required before the SQL below is run or the backfill is executed.
 
