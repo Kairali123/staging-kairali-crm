@@ -9,9 +9,9 @@ const ds=load('lib/dialshree-lead-lost.ts'),reason=load('lib/dialshree-lead-reas
 
 const sent=(id,dialer,ts)=>({sent_row_id:id,enquiry_id:'E'+id,name_of_client:'C'+id,mobile:'9'+id,email_id:'',subjects:'',company:'KTAHV',data_source:'x',campaign_name:'',generate_timestamp:ts,response_result:JSON.stringify({status:true,lead_id:dialer})});
 const log=(enq,ts,disp)=>({sl_no:1,lead_id:enq,actual_time:ts,Timestamp:ts,Full_Disposition:disp});
-function pool(hopperRows){return {execute:async sql=>{
+function pool(hopperRows,extraLogs=[]){return {execute:async sql=>{
  if(sql.includes('dialshree_kairali_sent'))return [[sent(1,'D1','2026-11-01 10:00:00'),sent(2,'D2','2026-11-01 11:00:00'),sent(3,'D3','2026-11-01 12:00:00'),sent(4,'D4','2026-11-01 13:00:00'),sent(5,'D5','2026-11-01 14:00:00')]];
- if(sql.includes('lead_fms'))return [[log('E1','2026-11-01 10:30:00','Cold'),log('E2','2026-11-01 11:30:00','Busy Auto'),log('E3','2026-11-01 12:30:00','Meeting-Followup-Negotiation')]];
+ if(sql.includes('lead_fms'))return [[log('E1','2026-11-01 10:30:00','Cold'),log('E2','2026-11-01 11:30:00','Busy Auto'),log('E3','2026-11-01 12:30:00','Meeting-Followup-Negotiation'),...extraLogs]];
  if(sql.includes(ds.HOPPER_TABLE)){if(hopperRows===null)throw Error("Table doesn't exist");return [hopperRows]}
  throw Error('unexpected '+sql)}}}
 
@@ -24,6 +24,14 @@ test('buckets: final call = Received, hopper x = Received, hopper other = Hopper
  assert.equal(pub.D2.retryStage,'HOPPER_PENDING');assert.ok(reason.leadReason(pub.D2).includes('HOPPER PENDING'));
  assert.equal(pub.D3.status,'FOUND');assert.equal(pub.D3.receivedViaHopper,true);assert.ok(reason.leadReason(pub.D3).includes('RECEIVED'));
  assert.equal(pub.D4.retryStage,'CRITICAL_LOST');assert.ok(reason.leadReason(pub.D4).includes('CRITICAL LOST'));
+});
+test('a call for the lead id counts even when its time is before the send (actual_time shifted 10h30 early)',async()=>{
+ // Real case SukIri0003532-15Jul2026/3: sent 09:34, completed call actual_time 00:44 / Timestamp 11:14 the same day.
+ const shifted={...log('E5','2026-11-01 03:30:00','Transfer To Harpal Singh'),Timestamp:'2026-11-01 14:00:00'};
+ const r=await ds.reconcileDialShree(pool([],[shifted]),'2026-11-01','2026-11-02','2026-11-01');
+ const pub=Object.fromEntries(r.leads.map(l=>[l.dialer_lead_id,ds.toPublicLead(l)]));
+ assert.equal(pub.D5.status,'FOUND');assert.equal(pub.D5.retryStage,null);
+ assert.equal(r.totals.criticalLost,3); // D2, D3, D4 (empty hopper, no final call); D5 no longer counted
 });
 test('missing hopper table: every unresolved lead is Critical Lost, nothing crashes',async()=>{
  const t=(await ds.reconcileDialShree(pool(null),'2026-11-01','2026-11-02','2026-11-01')).totals;

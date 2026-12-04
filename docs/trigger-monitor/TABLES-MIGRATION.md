@@ -5,12 +5,42 @@
 > `tm_sheets`, `tm_sync_runs`) with no `ALTER`; `tm_functions` and the `doc` column below would then not be needed.
 > The code in this branch stays switched OFF until that is decided.
 
-**Script ID -> `tm_projects` (2026-12-04, always on, no switch):** saving a Script ID on
-`/settings/automation/trigger-management` also inserts a `tm_projects` row (`discovered_via='manual'`,
-`link_source='trigger-management'`) whenever a database is configured (`lib/trigger-monitor/projects-table.ts`).
-Insert-only: an existing `script_id` row is never changed. Deploying it is a production data write: Gate 4
-approval is required before merge/deploy. Rollback: revert the commit; rows added can be listed with
-`SELECT id, script_id FROM tm_projects WHERE link_source = 'trigger-management'`.
+## Saved scripts move to `tm_projects` (2026-12-04)
+
+Ruling (user, 2026-12-04): saved Script IDs are stored in `tm_projects`, not in `email_trigger_state`; the
+ones already there are moved. The page may update the main CRM's row for a script it uses. The page shows only
+its own scripts. One script can be run by several accounts.
+
+Where each field goes (`lib/trigger-monitor/projects-table.ts`, used by `store.ts`):
+
+| Page field | Stored in |
+|---|---|
+| Script ID, name, first account, saved date | `tm_projects.script_id`, `project_name`, `owner_email`, `created_at` |
+| Every account that uses the script | **new** `tm_project_accounts (project_id, account_email, added_at)`; a row here = "the page's own" |
+| Function names | `tm_triggers.handler` (missing ones added as `source='inferred'`, `type='unknown'`) |
+| Sheet ID / sheet name / sheet owner | `tm_projects.sheet_id`, `container_file_name`; `tm_sheets (sheet_id, owner_email, name)` |
+| Connector key | `tm_projects.connector_hash`: on main-CRM rows only filled when empty, never replaced or cleared |
+| Last inventory / last Google check | `last_inventory_at` / `link_verified_at` + `link_status` (`verified` / `needs_mapping`) |
+| Google's error text | not stored; the page shows a fixed "could not read this script" message |
+
+Behaviour: until `tm_project_accounts` exists, nothing changes. Once it exists, the first save moves every
+project from the JSON row into the tables in the same transaction, and the JSON row keeps `projects: []`.
+
+Dry run against the shared database (2026-12-04, read-only, writes recorded not run), 63 saved scripts:
+32 `INSERT tm_projects`, 63 `INSERT tm_project_accounts`, up to 76 `INSERT tm_triggers` (skipped where the handler
+exists), 13 `INSERT tm_sheets`, 23 existing main-CRM rows touched (21 get `project_name` set to the page's name, often the same value; 2 get an
+empty `connector_hash` filled; 1 also gets sheet and inventory columns).
+
+Gate 4 (approval on the linked issue before any step):
+1. Recovery point: export `email_trigger_state` row 2 and `tm_projects`, `tm_triggers`, `tm_sheets`.
+2. `CREATE TABLE tm_project_accounts` (SQL in `CREATE_LINK_TABLE_SQL`, `projects-table.ts`).
+3. Deploy. The next save (the cron, or any page action) moves the projects.
+4. Verify: `SELECT COUNT(*) FROM tm_project_accounts` = 63; `JSON_LENGTH(state_json, '$.projects')` = 0 for row 2.
+
+Rollback: restore row 2 from the export and `DROP TABLE tm_project_accounts` (the code then uses row 2 again).
+Rows this page inserted: `SELECT id, script_id FROM tm_projects WHERE link_source = 'trigger-management'`.
+
+(Superseded: PR #32 inserted a `tm_projects` row on each Script ID save; that insert now happens in the store.)
 
 Status: **code ready, switched OFF, not yet applied to any database.** Gate 4 approval (Abhilash, on a linked
 GitHub issue/PR) is required before the SQL below is run or the backfill is executed.

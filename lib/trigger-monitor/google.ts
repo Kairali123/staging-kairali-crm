@@ -27,7 +27,7 @@ export async function scanAccount(email: string) {
         if(!f.id) continue
         const key=projectKey(email,f.id), existing=s.projects.find(p=>p.key===key)
         if(existing) existing.name=f.name||existing.name
-        else if(s.projects.length<1000) s.projects.push({key,email,scriptId:f.id,name:f.name||'Apps Script project',discoveredAt:a.lastScan})
+        else if(s.projects.length<1000) s.projects.push({key,email,scriptId:f.id,name:f.name||'Apps Script project',discoveredAt:a.lastScan,via:'drive'})
         else a.scanError='Project limit reached (1000); discovery is incomplete.'
       }
     })

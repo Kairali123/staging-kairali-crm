@@ -351,14 +351,15 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
         if (!candidates || candidates.length === 0) return;
 
         const tsMs = toMs(r.actual_time || r.Timestamp);
-        let best: any = null;
+        // The latest send at or before the call. A call whose time is before every send (e.g. a shifted
+        // actual_time) still belongs to this lead id: it goes to the first send instead of being dropped.
+        let best: any = candidates[0];
         for (let i = candidates.length - 1; i >= 0; i--) {
             if (candidates[i].sentMs <= tsMs) {
                 best = candidates[i];
                 break;
             }
         }
-        if (!best) return;
 
         const cls = classifyLog(r, mode);
 
