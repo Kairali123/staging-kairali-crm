@@ -783,13 +783,14 @@ export default function DialShreeLeadLostPage() {
             setExporting(false);
             return;
         }
-        const headers = ["Lead ID", "Dialer Sent Lead ID", "Client Name", "Mobile", "Company", "Data Source", "Sent Date", "No. of Days", "Status", "Call Count", "Outcome", "Call Status", "Reason"];
+        const headers = ["Enquiry ID", "Dialer Sent Lead ID", "Client Name", "Mobile", "Company", "Campaign", "Data Source", "Sent Date", "No. of Days", "Status", "Call Count", "Outcome", "Call Status", "Reason"];
         const rows = allLeads.map(l => [
             l.id,
             l.dialerLeadId,
             l.name_of_client,
             l.mobile,
             l.company,
+            l.campaign_name,
             l.data_source,
             l.sent_date ? fmtDateTime(l.sent_date) : "",
             l.daysPending,
