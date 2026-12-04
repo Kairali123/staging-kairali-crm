@@ -449,6 +449,115 @@ export function classifySingleLeadForFunnel(lead: FunnelPopupLead): Record<Funne
   return { A: inA, B: inB, C: inC, D: inD, E: inE, F: inF, X: inX, U: inU, P: inP }
 }
 
+export type FunnelExitKey = "A (Del)" | "B (NQ)" | "C" | "D" | "E"
+
+export interface LeadStoppedPosition {
+  stageKey: FunnelStageKey
+  calloutKey?: "U" | "P"
+  exitKey?: FunnelExitKey
+  badgeLabel: string
+  detailLabel: string
+}
+
+export function getLeadStoppedFunnelPosition(lead: FunnelPopupLead): LeadStoppedPosition {
+  const flags = classifySingleLeadForFunnel(lead)
+  const rawAsg = (lead.assignedTo || "").trim()
+  const isDeleted = Boolean(lead.isDeleted) || /data\s*backup.*delete|deleted/i.test(rawAsg)
+  const isKserveOnly = rawAsg.toLowerCase() === "kserve"
+  const hasHuman = (lead.totalFollowups || 0) > 0
+  const allDisps = [
+    lead.finalStatus || "",
+    lead.latestDisposition || "",
+    ...(lead.followups || []).map(f => f?.disposition || ""),
+  ]
+    .join(" ")
+    .toLowerCase()
+
+  if (flags.F) {
+    return {
+      stageKey: "F",
+      badgeLabel: "F · Purchase",
+      detailLabel: "F · Purchase (Converted)",
+    }
+  }
+
+  if (flags.X) {
+    const hadEval = /meeting|followup|follow-up|negoti|doctor\s*consult/.test(allDisps)
+    const hadIntent = /first\s*contact|sales\s*pitch|call\s*back|callback/.test(allDisps)
+    if (isDeleted) {
+      return {
+        stageKey: "X",
+        exitKey: "A (Del)",
+        badgeLabel: "Deleted (End)",
+        detailLabel: "X · Cold / Dead (Buffer Deleted from A)",
+      }
+    }
+    if (isKserveOnly && !hasHuman) {
+      return {
+        stageKey: "X",
+        exitKey: "B (NQ)",
+        badgeLabel: "KServe NQ (End)",
+        detailLabel: "X · Cold / Dead (KServe Not Qualified at B)",
+      }
+    }
+    const exitKey: FunnelExitKey = hadEval ? "E" : hadIntent ? "D" : "C"
+    return {
+      stageKey: "X",
+      exitKey,
+      badgeLabel: `Cold from ${exitKey}`,
+      detailLabel: `X · Cold / Dead (Sales Cold at ${exitKey})`,
+    }
+  }
+
+  if (flags.E) {
+    return {
+      stageKey: "E",
+      badgeLabel: "E · Evaluation",
+      detailLabel: "E · Evaluation (Meeting / Followup / Negotiation)",
+    }
+  }
+
+  if (flags.D) {
+    return {
+      stageKey: "D",
+      badgeLabel: "D · Intent",
+      detailLabel: "D · Intent (First Contact - Sales Pitch)",
+    }
+  }
+
+  if (flags.C) {
+    return {
+      stageKey: "C",
+      badgeLabel: "C · Consideration",
+      detailLabel: "C · Consideration (Sales Engaged)",
+    }
+  }
+
+  if (flags.B) {
+    if (isKserveOnly) {
+      return {
+        stageKey: "B",
+        calloutKey: "P",
+        badgeLabel: "B · KServe Queue",
+        detailLabel: "B · Interest (KServe AI Voice Queue)",
+      }
+    }
+    return {
+      stageKey: "B",
+      calloutKey: "P",
+      badgeLabel: "B→C Pending Call",
+      detailLabel: `Assigned to ${rawAsg || "Sales"} (Awaiting 1st Call)`,
+    }
+  }
+
+  return {
+    stageKey: "A",
+    calloutKey: "U",
+    badgeLabel: "A · Unassigned",
+    detailLabel: "A · Awareness (Unassigned in Buffer)",
+  }
+}
+
 export function computeClientFunnelSummary(leads: FunnelPopupLead[]): LeadFunnelSummary {
   const sourceTotals = new Map<string, number>()
   const stageCounts: Record<FunnelStageKey, number> = {
@@ -702,6 +811,7 @@ interface LeadConversionFunnelProps {
   loading: boolean
   filterSummaryLabel: string
   isDefaultView: boolean
+  isSearchMode?: boolean
   datePreset: string
   startDate: string
   endDate: string
@@ -717,6 +827,7 @@ export function LeadConversionFunnel({
   loading,
   filterSummaryLabel,
   isDefaultView,
+  isSearchMode = false,
   datePreset,
   startDate,
   endDate,
@@ -905,6 +1016,48 @@ export function LeadConversionFunnel({
   const isColdSelected = selectedStageKey === "X"
   const isColdHovered = hoveredStageKey === "X"
 
+  // Search-only active lead stop highlight (STRICTLY disabled on date presets)
+  const searchStopSummary = useMemo(() => {
+    if (!isSearchMode || isDefaultView || !localLeads || localLeads.length === 0) {
+      return null
+    }
+    const stageCounts: Partial<Record<FunnelStageKey, number>> = {}
+    const calloutCounts: Partial<Record<"U" | "P", number>> = {}
+    const exitKeys = new Set<FunnelExitKey>()
+    const detailCounts = new Map<string, { stageKey: FunnelStageKey; count: number; label: string }>()
+
+    for (const lead of localLeads) {
+      const pos = getLeadStoppedFunnelPosition(lead)
+      stageCounts[pos.stageKey] = (stageCounts[pos.stageKey] || 0) + 1
+      if (pos.calloutKey) {
+        calloutCounts[pos.calloutKey] = (calloutCounts[pos.calloutKey] || 0) + 1
+      }
+      if (pos.exitKey) {
+        exitKeys.add(pos.exitKey)
+      }
+      const prev = detailCounts.get(pos.badgeLabel)
+      if (prev) {
+        prev.count += 1
+      } else {
+        detailCounts.set(pos.badgeLabel, { stageKey: pos.stageKey, count: 1, label: pos.detailLabel })
+      }
+    }
+
+    const breakdown = Array.from(detailCounts.entries())
+      .map(([badgeLabel, info]) => ({ badgeLabel, ...info }))
+      .sort((a, b) => b.count - a.count)
+
+    return {
+      totalMatched: localLeads.length,
+      stageCounts,
+      calloutCounts,
+      exitKeys,
+      breakdown,
+    }
+  }, [isSearchMode, isDefaultView, localLeads])
+
+  const isColdStopped = Boolean((searchStopSummary?.stageCounts.X || 0) > 0)
+
   return (
     <>
       <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-b from-white via-white to-slate-50/60 shadow-sm overflow-hidden transition-all duration-300">
@@ -1004,6 +1157,38 @@ export function LeadConversionFunnel({
                         "linear-gradient(90deg, #dc2626, #f97316, #eab308, #22c55e, #0284c7, #7e22ce, #dc2626)",
                     }}
                   />
+                  {searchStopSummary && (
+                    <div className="mt-2 inline-flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50/95 border border-amber-300 shadow-xs text-[11px]">
+                      <span className="inline-flex items-center gap-1 font-extrabold text-amber-950 uppercase tracking-wider">
+                        <span className="relative flex h-2 w-2">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-500 opacity-90" />
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-600" />
+                        </span>
+                        Search Lead Position ({searchStopSummary.totalMatched}):
+                      </span>
+                      {searchStopSummary.breakdown.slice(0, 5).map(item => {
+                        const th = STAGE_THEMES[item.stageKey]
+                        return (
+                          <button
+                            key={item.badgeLabel}
+                            type="button"
+                            onClick={() => handleStageClick(item.stageKey)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white hover:bg-amber-100/80 border border-amber-300 font-bold text-slate-900 cursor-pointer transition-colors shadow-2xs"
+                            title={item.label}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full flex-shrink-0"
+                              style={{ backgroundColor: th.badgeBg }}
+                            />
+                            <span>{searchStopSummary.totalMatched === 1 ? item.label : item.badgeLabel}</span>
+                            {searchStopSummary.totalMatched > 1 && (
+                              <span className="font-extrabold text-amber-800">({item.count})</span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div className="relative w-full overflow-x-auto">
@@ -1094,12 +1279,16 @@ export function LeadConversionFunnel({
                       const pct = st?.pctOfTotal ?? (band.key === "A" ? 100 : 0)
                       const isSelected = selectedStageKey === band.key
                       const isHovered = hoveredStageKey === band.key
+                      const stoppedHereCount = searchStopSummary?.stageCounts[band.key] || 0
+                      const isSearchStopped = stoppedHereCount > 0
 
                       return (
                         <g
                           key={band.key}
                           style={{ animationDelay: `${idx * 65}ms` }}
-                          className="animate-funnel-band cursor-pointer"
+                          className={`animate-funnel-band cursor-pointer ${
+                            isSearchStopped ? "animate-funnel-search-blink" : ""
+                          }`}
                           role="button"
                           tabIndex={0}
                           aria-label={`Stage ${band.key}: ${th.title} (${th.crmSubtitle}) — ${count} leads, ${pct}%`}
@@ -1116,8 +1305,8 @@ export function LeadConversionFunnel({
                           <path
                             d={band.path}
                             fill={`url(#coneGrad-${band.key})`}
-                            stroke={isSelected ? "#0f172a" : "rgba(255,255,255,0.65)"}
-                            strokeWidth={isSelected ? 3 : 1.3}
+                            stroke={isSearchStopped ? "#facc15" : isSelected ? "#0f172a" : "rgba(255,255,255,0.65)"}
+                            strokeWidth={isSearchStopped ? 4 : isSelected ? 3 : 1.3}
                             style={{
                               filter: isSelected || isHovered ? "brightness(1.07)" : "none",
                               transition: "filter 180ms ease, stroke-width 180ms ease",
@@ -1227,7 +1416,7 @@ export function LeadConversionFunnel({
                     {/* STAGE A -> B & B -> C PENDING CALLOUTS (EXPLAINS NON-COLD GAPS)   */}
                     {/* ================================================================= */}
                     <g
-                      className="cursor-pointer"
+                      className={`cursor-pointer ${(searchStopSummary?.calloutCounts.U || 0) > 0 ? "animate-funnel-search-blink" : ""}`}
                       role="button"
                       tabIndex={0}
                       onClick={() => handleStageClick("U")}
@@ -1240,7 +1429,7 @@ export function LeadConversionFunnel({
                         x2="866"
                         y2="61"
                         stroke="#e11d48"
-                        strokeWidth="1.8"
+                        strokeWidth={(searchStopSummary?.calloutCounts.U || 0) > 0 ? "2.6" : "1.8"}
                         className="animate-pending-dash"
                       />
                       <circle cx="846" cy="61" r="3.5" fill="#e11d48" stroke="#ffffff" strokeWidth="1.3" />
@@ -1252,16 +1441,16 @@ export function LeadConversionFunnel({
                           ry="8"
                           width="192"
                           height="22"
-                          fill={selectedStageKey === "U" ? "#e11d48" : "#fff1f2"}
-                          stroke="#fb7185"
-                          strokeWidth="1.3"
+                          fill={selectedStageKey === "U" || (searchStopSummary?.calloutCounts.U || 0) > 0 ? "#e11d48" : "#fff1f2"}
+                          stroke={(searchStopSummary?.calloutCounts.U || 0) > 0 ? "#facc15" : "#fb7185"}
+                          strokeWidth={(searchStopSummary?.calloutCounts.U || 0) > 0 ? "2.4" : "1.3"}
                           filter="url(#badgeDropShadow)"
                         />
                         <text
                           x="96"
                           y="14.5"
                           textAnchor="middle"
-                          fill={selectedStageKey === "U" ? "#ffffff" : "#9f1239"}
+                          fill={selectedStageKey === "U" || (searchStopSummary?.calloutCounts.U || 0) > 0 ? "#ffffff" : "#9f1239"}
                           fontSize="10.2"
                           fontWeight="800"
                         >
@@ -1273,7 +1462,7 @@ export function LeadConversionFunnel({
                     </g>
 
                     <g
-                      className="cursor-pointer"
+                      className={`cursor-pointer ${(searchStopSummary?.calloutCounts.P || 0) > 0 ? "animate-funnel-search-blink" : ""}`}
                       role="button"
                       tabIndex={0}
                       onClick={() => handleStageClick("P")}
@@ -1286,7 +1475,7 @@ export function LeadConversionFunnel({
                         x2="768"
                         y2="200"
                         stroke="#d97706"
-                        strokeWidth="1.8"
+                        strokeWidth={(searchStopSummary?.calloutCounts.P || 0) > 0 ? "2.6" : "1.8"}
                         className="animate-pending-dash"
                       />
                       <circle cx="750" cy="200" r="3.5" fill="#d97706" stroke="#ffffff" strokeWidth="1.3" />
@@ -1298,15 +1487,15 @@ export function LeadConversionFunnel({
                           ry="7"
                           width="192"
                           height="20"
-                          fill={selectedStageKey === "P" ? "#d97706" : "#fffbeb"}
-                          stroke="#fbbf24"
-                          strokeWidth="1.3"
+                          fill={selectedStageKey === "P" || (searchStopSummary?.calloutCounts.P || 0) > 0 ? "#d97706" : "#fffbeb"}
+                          stroke={(searchStopSummary?.calloutCounts.P || 0) > 0 ? "#facc15" : "#fbbf24"}
+                          strokeWidth={(searchStopSummary?.calloutCounts.P || 0) > 0 ? "2.4" : "1.3"}
                         />
                         <text
                           x="96"
                           y="13.8"
                           textAnchor="middle"
-                          fill={selectedStageKey === "P" ? "#ffffff" : "#92400e"}
+                          fill={selectedStageKey === "P" || (searchStopSummary?.calloutCounts.P || 0) > 0 ? "#ffffff" : "#92400e"}
                           fontSize="9.8"
                           fontWeight="800"
                         >
@@ -1427,16 +1616,20 @@ export function LeadConversionFunnel({
                         },
                       ].map((ex, exIdx) => {
                         const hasFlow = ex.count > 0
+                        const isSearchExitStopped = Boolean(searchStopSummary?.exitKeys.has(ex.stage as FunnelExitKey))
                         return (
-                          <g key={`exit-${ex.stage}`}>
+                          <g
+                            key={`exit-${ex.stage}`}
+                            className={isSearchExitStopped ? "animate-funnel-search-blink" : undefined}
+                          >
                             <path
                               d={ex.path}
                               fill="none"
-                              stroke="#be123c"
-                              strokeWidth={isColdSelected || isColdHovered ? 2.5 : hasFlow ? 2 : 1.3}
+                              stroke={isSearchExitStopped ? "#e11d48" : "#be123c"}
+                              strokeWidth={isSearchExitStopped ? 3.2 : isColdSelected || isColdHovered ? 2.5 : hasFlow ? 2 : 1.3}
                               strokeDasharray={hasFlow ? undefined : "5 4"}
                               className={hasFlow ? "animate-exit-dash" : undefined}
-                              opacity={hasFlow ? (isColdSelected || isColdHovered ? 0.96 : 0.82) : 0.35}
+                              opacity={hasFlow ? (isColdSelected || isColdHovered || isSearchExitStopped ? 1 : 0.82) : 0.35}
                               markerEnd="url(#coldExitArrow)"
                             />
                             {hasFlow && (
@@ -1452,7 +1645,7 @@ export function LeadConversionFunnel({
                             <circle
                               cx={ex.ox}
                               cy={ex.oy}
-                              r="4"
+                              r={isSearchExitStopped ? "5.2" : "4"}
                               fill={ex.dotColor}
                               stroke="#ffffff"
                               strokeWidth="1.5"
@@ -1469,9 +1662,9 @@ export function LeadConversionFunnel({
                                 ry="6"
                                 width={ex.pillW}
                                 height="18"
-                                fill={hasFlow ? "#fff1f2" : "#f8fafc"}
-                                stroke={hasFlow ? "#fda4af" : "#cbd5e1"}
-                                strokeWidth="1.1"
+                                fill={isSearchExitStopped ? "#ffe4e6" : hasFlow ? "#fff1f2" : "#f8fafc"}
+                                stroke={isSearchExitStopped ? "#be123c" : hasFlow ? "#fda4af" : "#cbd5e1"}
+                                strokeWidth={isSearchExitStopped ? "1.8" : "1.1"}
                               />
                               <circle cx="9" cy="9" r="3.5" fill={ex.dotColor} />
                               <text
@@ -1539,22 +1732,24 @@ export function LeadConversionFunnel({
                       </g>
 
                       {/* 3D Cold / Dead Side-Exit Mini-Cone Body + Spout */}
-                      <path
-                        d="M 996 268 Q 1062 278 1128 268 L 1102 332 Q 1062 340 1022 332 Z"
-                        fill="url(#coneGrad-X)"
-                        stroke={isColdSelected ? "#be123c" : "rgba(255,255,255,0.7)"}
-                        strokeWidth={isColdSelected ? 3 : 1.4}
-                        style={{
-                          filter: isColdSelected || isColdHovered ? "brightness(1.12)" : "none",
-                          transition: "filter 180ms ease",
-                        }}
-                      />
-                      <path
-                        d="M 1022 332 Q 1062 340 1102 332 L 1070 368 L 1048 352 Z"
-                        fill="url(#coneGrad-X)"
-                        stroke={isColdSelected ? "#be123c" : "rgba(255,255,255,0.6)"}
-                        strokeWidth={isColdSelected ? 2.5 : 1.2}
-                      />
+                      <g className={isColdStopped ? "animate-funnel-search-blink" : undefined}>
+                        <path
+                          d="M 996 268 Q 1062 278 1128 268 L 1102 332 Q 1062 340 1022 332 Z"
+                          fill="url(#coneGrad-X)"
+                          stroke={isColdStopped ? "#facc15" : isColdSelected ? "#be123c" : "rgba(255,255,255,0.7)"}
+                          strokeWidth={isColdStopped ? 3.8 : isColdSelected ? 3 : 1.4}
+                          style={{
+                            filter: isColdSelected || isColdHovered || isColdStopped ? "brightness(1.12)" : "none",
+                            transition: "filter 180ms ease",
+                          }}
+                        />
+                        <path
+                          d="M 1022 332 Q 1062 340 1102 332 L 1070 368 L 1048 352 Z"
+                          fill="url(#coneGrad-X)"
+                          stroke={isColdStopped ? "#facc15" : isColdSelected ? "#be123c" : "rgba(255,255,255,0.6)"}
+                          strokeWidth={isColdStopped ? 3.2 : isColdSelected ? 2.5 : 1.2}
+                        />
+                      </g>
                       <ellipse
                         cx="1062"
                         cy="268"
@@ -1606,13 +1801,26 @@ export function LeadConversionFunnel({
                         stroke="#ffffff"
                         strokeWidth="1.8"
                       />
+                      {isColdStopped && (
+                        <circle
+                          cx="1198"
+                          cy="300"
+                          r="32"
+                          fill="none"
+                          stroke="#facc15"
+                          strokeWidth="2.5"
+                          className="animate-funnel-ping"
+                          style={{ pointerEvents: "none" }}
+                        />
+                      )}
                       <circle
                         cx="1198"
                         cy="300"
-                        r={isColdSelected || isColdHovered ? 28 : 26}
+                        r={isColdSelected || isColdHovered || isColdStopped ? 28 : 26}
                         fill="#be123c"
-                        stroke={isColdSelected ? "#0f172a" : "#ffffff"}
-                        strokeWidth={isColdSelected ? 3 : 2}
+                        stroke={isColdStopped ? "#facc15" : isColdSelected ? "#0f172a" : "#ffffff"}
+                        strokeWidth={isColdStopped ? 3.5 : isColdSelected ? 3 : 2}
+                        className={isColdStopped ? "animate-funnel-search-blink" : undefined}
                         filter="url(#badgeDropShadow)"
                       />
                       <text
@@ -1713,12 +1921,16 @@ export function LeadConversionFunnel({
                       const pct = st?.pctOfTotal ?? (band.key === "A" ? 100 : 0)
                       const isSelected = selectedStageKey === band.key
                       const isHovered = hoveredStageKey === band.key
+                      const stoppedCount = searchStopSummary?.stageCounts[band.key] || 0
+                      const isSearchStopped = stoppedCount > 0
 
                       return (
                         <g
                           key={`callout-${band.key}`}
                           style={{ animationDelay: `${idx * 70 + 40}ms` }}
-                          className="animate-funnel-callout cursor-pointer"
+                          className={`animate-funnel-callout cursor-pointer ${
+                            isSearchStopped ? "animate-funnel-search-blink" : ""
+                          }`}
                           onClick={() => handleStageClick(band.key)}
                           onMouseEnter={() => setHoveredStageKey(band.key)}
                           onMouseLeave={() => setHoveredStageKey(null)}
@@ -1825,13 +2037,25 @@ export function LeadConversionFunnel({
                           </g>
 
                           {/* Left Colored Circular Letter Badge (A, B, C, D, E, F) */}
+                          {isSearchStopped && (
+                            <circle
+                              cx="54"
+                              cy={band.cy}
+                              r="33"
+                              fill="none"
+                              stroke="#facc15"
+                              strokeWidth="2.5"
+                              className="animate-funnel-ping"
+                              style={{ pointerEvents: "none" }}
+                            />
+                          )}
                           <circle
                             cx="54"
                             cy={band.cy}
-                            r={isSelected || isHovered ? 30 : 28}
+                            r={isSelected || isHovered || isSearchStopped ? 30 : 28}
                             fill={th.badgeBg}
-                            stroke={isSelected ? "#0f172a" : "#ffffff"}
-                            strokeWidth={isSelected ? 3 : 2}
+                            stroke={isSearchStopped ? "#facc15" : isSelected ? "#0f172a" : "#ffffff"}
+                            strokeWidth={isSearchStopped ? 3.6 : isSelected ? 3 : 2}
                             filter="url(#badgeDropShadow)"
                           />
                           <text
@@ -1856,6 +2080,14 @@ export function LeadConversionFunnel({
                   {stages.map(st => {
                     const th = STAGE_THEMES[st.key]
                     const active = selectedStageKey === st.key
+                    const stoppedHereCount = searchStopSummary?.stageCounts[st.key] || 0
+                    const calloutStoppedCount =
+                      st.key === "U"
+                        ? searchStopSummary?.calloutCounts.U || 0
+                        : st.key === "P"
+                        ? searchStopSummary?.calloutCounts.P || 0
+                        : 0
+                    const isStoppedPill = stoppedHereCount > 0 || calloutStoppedCount > 0
                     return (
                       <React.Fragment key={st.key}>
                         {st.key === "X" && (
@@ -1868,7 +2100,7 @@ export function LeadConversionFunnel({
                             active
                               ? "bg-slate-900 text-white border-slate-900 shadow-sm scale-[1.03]"
                               : `${th.pillBg} ${th.pillText} ${th.pillBorder}`
-                          }`}
+                          } ${isStoppedPill ? "animate-funnel-search-pill ring-2 ring-amber-400 font-extrabold" : ""}`}
                         >
                           <span
                             className="w-4 h-4 rounded-full text-[10px] font-black text-white flex items-center justify-center"
@@ -1881,6 +2113,12 @@ export function LeadConversionFunnel({
                             <SmoothCounter value={st.count} />
                           </span>
                           <span className="opacity-80">({st.pctOfTotal}%)</span>
+                          {isStoppedPill && (
+                            <span className="inline-flex items-center gap-1 ml-0.5 px-1.5 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black uppercase tracking-wider">
+                              <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-ping" />
+                              HERE
+                            </span>
+                          )}
                         </button>
                       </React.Fragment>
                     )

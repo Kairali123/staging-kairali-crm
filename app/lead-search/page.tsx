@@ -5,6 +5,8 @@ import { DashboardLayout } from "@/components/dashboard-layout"
 import {
   LeadConversionFunnel,
   computeClientFunnelSummary,
+  getLeadStoppedFunnelPosition,
+  type FunnelStageKey,
   type LeadFunnelSummary,
 } from "@/components/lead-conversion-funnel"
 import { useAuth } from "@/hooks/use-auth"
@@ -68,6 +70,7 @@ import {
   Check,
   ExternalLink,
   MessageSquare,
+  Layers,
 } from "lucide-react"
 
 interface FollowUp {
@@ -3359,6 +3362,481 @@ function EnquiryDetailsModal({ lead, onClose }: { lead: LeadJourney; onClose: ()
   )
 }
 
+function getPositionBadgeClass(stageKey: FunnelStageKey) {
+  switch (stageKey) {
+    case "A":
+      return "bg-red-50 text-red-800 border-red-300"
+    case "B":
+      return "bg-orange-50 text-orange-800 border-orange-300"
+    case "C":
+      return "bg-yellow-50 text-amber-900 border-yellow-300"
+    case "D":
+      return "bg-emerald-50 text-emerald-800 border-emerald-300"
+    case "E":
+      return "bg-sky-50 text-sky-800 border-sky-300"
+    case "F":
+      return "bg-purple-50 text-purple-800 border-purple-300"
+    case "X":
+      return "bg-rose-50 text-rose-800 border-rose-300"
+    default:
+      return "bg-slate-50 text-slate-700 border-slate-300"
+  }
+}
+
+function BulkSnapshotModal({
+  submittedIds,
+  leads,
+  onClose,
+  onViewJourney,
+}: {
+  submittedIds: string[]
+  leads: LeadJourney[]
+  onClose: () => void
+  onViewJourney: (lead: LeadJourney) => void
+}) {
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "Converted" | "Followup" | "New" | "Cold" | "NOT_FOUND">("ALL")
+  const [stageFilter, setStageFilter] = useState<"ALL" | FunnelStageKey>("ALL")
+  const [quickFilter, setQuickFilter] = useState("")
+
+  const uniqueSubmitted = useMemo(() => {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const raw of submittedIds) {
+      const clean = raw.trim()
+      if (!clean || seen.has(clean)) continue
+      seen.add(clean)
+      out.push(clean)
+    }
+    return out
+  }, [submittedIds])
+
+  const matchedIdSet = useMemo(() => new Set(leads.map(l => (l.leadId || "").trim())), [leads])
+  const notFoundIds = useMemo(
+    () => uniqueSubmitted.filter(id => !matchedIdSet.has(id)),
+    [uniqueSubmitted, matchedIdSet]
+  )
+
+  const totalEntered = uniqueSubmitted.length > 0 ? uniqueSubmitted.length : leads.length
+
+  const summaryCounts = useMemo(() => {
+    let converted = 0
+    let followup = 0
+    let pendingNew = 0
+    let cold = 0
+    const byStage: Record<string, number> = { A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, X: 0 }
+
+    for (const l of leads) {
+      const st = l.leadStatus || "New"
+      if (st === "Converted") converted += 1
+      else if (st === "Cold" || l.isDeleted) cold += 1
+      else if (st === "Followup") followup += 1
+      else pendingNew += 1
+
+      const pos = getLeadStoppedFunnelPosition(l)
+      byStage[pos.stageKey] = (byStage[pos.stageKey] || 0) + 1
+    }
+
+    return {
+      totalEntered,
+      matched: leads.length,
+      notFound: notFoundIds.length,
+      converted,
+      followup,
+      pendingNew,
+      cold,
+      byStage,
+    }
+  }, [leads, totalEntered, notFoundIds.length])
+
+  const nowIso = useMemo(() => new Date().toISOString(), [])
+
+  const enrichedRows = useMemo(() => {
+    return leads.map(lead => {
+      const pos = getLeadStoppedFunnelPosition(lead)
+      const fallbackTat = lead.bufferArrival ? calculateTat(lead.bufferArrival, nowIso) : "—"
+      const delayLabel = lead.tatLabel || fallbackTat
+      const delayStage =
+        lead.tatStage || (lead.isDeleted ? "Deleted" : lead.totalFollowups > 0 ? "1st Call" : lead.assignedTo ? "Assigned" : "Waiting")
+      const disposition =
+        lead.finalStatus ||
+        lead.latestDisposition ||
+        (lead.isDeleted ? "Data Backup - Deleted" : lead.kserveStatus || "Pending")
+      const status = (lead.isDeleted ? "Cold" : lead.leadStatus || "New") as "Converted" | "Followup" | "Cold" | "New"
+
+      return {
+        lead,
+        pos,
+        delayLabel,
+        delayStage,
+        disposition,
+        status,
+      }
+    })
+  }, [leads, nowIso])
+
+  const filteredRows = useMemo(() => {
+    if (statusFilter === "NOT_FOUND") return []
+    const q = quickFilter.trim().toLowerCase()
+    return enrichedRows.filter(item => {
+      if (statusFilter !== "ALL" && item.status !== statusFilter) return false
+      if (stageFilter !== "ALL" && item.pos.stageKey !== stageFilter) return false
+      if (q) {
+        const hay = `${item.lead.leadId} ${item.lead.clientName || ""} ${item.pos.detailLabel} ${item.disposition} ${item.status}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [enrichedRows, statusFilter, stageFilter, quickFilter])
+
+  const pctOfMatched = (n: number) => (summaryCounts.matched > 0 ? Math.round((n / summaryCounts.matched) * 100) : 0)
+
+  return (
+    <Dialog open onOpenChange={open => { if (!open) onClose() }}>
+      <DialogContent
+        showCloseButton={false}
+        className="w-[96vw] max-w-6xl sm:max-w-6xl h-[88vh] max-h-[88vh] flex flex-col p-0 rounded-2xl shadow-2xl border border-slate-700 bg-white overflow-hidden"
+      >
+        {/* Fixed Header with Summary KPI */}
+        <div className="flex-shrink-0 bg-gradient-to-r from-[#130b2e] via-[#1c1142] to-[#231649] text-white p-4 border-b border-white/10 shadow-md space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Badge className="bg-indigo-500/30 text-indigo-100 border border-indigo-400/50 text-[11px] font-extrabold px-2.5 py-0.5 flex items-center gap-1">
+                  <Layers className="h-3.5 w-3.5 text-amber-300" /> Bulk Search Snapshot
+                </Badge>
+                {summaryCounts.notFound > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter(prev => (prev === "NOT_FOUND" ? "ALL" : "NOT_FOUND"))}
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                      statusFilter === "NOT_FOUND"
+                        ? "bg-amber-400 text-slate-950 border-amber-300"
+                        : "bg-amber-500/20 text-amber-200 border-amber-400/40 hover:bg-amber-500/30"
+                    }`}
+                  >
+                    {summaryCounts.notFound} Not Found in CRM
+                  </button>
+                )}
+              </div>
+              <DialogTitle className="text-lg sm:text-xl font-black text-white mt-1 tracking-tight">
+                Bulk Lead ID Lifecycle Summary ({summaryCounts.totalEntered.toLocaleString("en-IN")} Lead ID{summaryCounts.totalEntered === 1 ? "" : "s"} Uploaded)
+              </DialogTitle>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              aria-label="Close bulk snapshot popup"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {/* Summary KPI Cards on Popup Header */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            <button
+              type="button"
+              onClick={() => { setStatusFilter("ALL"); setStageFilter("ALL") }}
+              className={`text-left rounded-xl px-3 py-2 border transition-all cursor-pointer ${
+                statusFilter === "ALL" && stageFilter === "ALL"
+                  ? "bg-white/20 border-white shadow-sm"
+                  : "bg-white/[0.08] border-white/15 hover:bg-white/15"
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
+                Total Entered / Matched
+              </span>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <span className="text-lg font-black text-white tabular-nums">
+                  {summaryCounts.totalEntered.toLocaleString("en-IN")}
+                </span>
+                <span className="text-[11px] font-semibold text-indigo-200">
+                  ({summaryCounts.matched} found)
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter(prev => (prev === "Converted" ? "ALL" : "Converted"))}
+              className={`text-left rounded-xl px-3 py-2 border transition-all cursor-pointer ${
+                statusFilter === "Converted"
+                  ? "bg-emerald-500/35 border-emerald-300 shadow-sm"
+                  : "bg-emerald-500/15 border-emerald-400/30 hover:bg-emerald-500/25"
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-200 block">
+                Converted
+              </span>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <span className="text-lg font-black text-white tabular-nums">
+                  {summaryCounts.converted.toLocaleString("en-IN")}
+                </span>
+                <span className="text-[11px] font-bold text-emerald-200">
+                  ({pctOfMatched(summaryCounts.converted)}%)
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter(prev => (prev === "Followup" ? "ALL" : "Followup"))}
+              className={`text-left rounded-xl px-3 py-2 border transition-all cursor-pointer ${
+                statusFilter === "Followup"
+                  ? "bg-sky-500/35 border-sky-300 shadow-sm"
+                  : "bg-sky-500/15 border-sky-400/30 hover:bg-sky-500/25"
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-sky-200 block">
+                Follow-up Active
+              </span>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <span className="text-lg font-black text-white tabular-nums">
+                  {summaryCounts.followup.toLocaleString("en-IN")}
+                </span>
+                <span className="text-[11px] font-bold text-sky-200">
+                  ({pctOfMatched(summaryCounts.followup)}%)
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter(prev => (prev === "New" ? "ALL" : "New"))}
+              className={`text-left rounded-xl px-3 py-2 border transition-all cursor-pointer ${
+                statusFilter === "New"
+                  ? "bg-amber-500/35 border-amber-300 shadow-sm"
+                  : "bg-amber-500/15 border-amber-400/30 hover:bg-amber-500/25"
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-200 block">
+                New / Pending
+              </span>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <span className="text-lg font-black text-white tabular-nums">
+                  {summaryCounts.pendingNew.toLocaleString("en-IN")}
+                </span>
+                <span className="text-[11px] font-bold text-amber-200">
+                  ({pctOfMatched(summaryCounts.pendingNew)}%)
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setStatusFilter(prev => (prev === "Cold" ? "ALL" : "Cold"))}
+              className={`text-left rounded-xl px-3 py-2 border transition-all cursor-pointer col-span-2 sm:col-span-1 ${
+                statusFilter === "Cold"
+                  ? "bg-rose-500/35 border-rose-300 shadow-sm"
+                  : "bg-rose-500/15 border-rose-400/30 hover:bg-rose-500/25"
+              }`}
+            >
+              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-200 block">
+                Cold / Deleted
+              </span>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <span className="text-lg font-black text-white tabular-nums">
+                  {summaryCounts.cold.toLocaleString("en-IN")}
+                </span>
+                <span className="text-[11px] font-bold text-rose-200">
+                  ({pctOfMatched(summaryCounts.cold)}%)
+                </span>
+              </div>
+            </button>
+          </div>
+
+          {/* Stage Stuck Position Strip + Quick Search inside Popup Header */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-300 mr-0.5">
+                Position Split:
+              </span>
+              {(
+                [
+                  { key: "A", label: "A Awareness", dot: "bg-red-400" },
+                  { key: "B", label: "B Interest", dot: "bg-orange-400" },
+                  { key: "C", label: "C Consid.", dot: "bg-yellow-400" },
+                  { key: "D", label: "D Intent", dot: "bg-emerald-400" },
+                  { key: "E", label: "E Eval.", dot: "bg-sky-400" },
+                  { key: "F", label: "F Purchase", dot: "bg-purple-400" },
+                  { key: "X", label: "Cold/Deleted", dot: "bg-rose-400" },
+                ] as { key: FunnelStageKey; label: string; dot: string }[]
+              ).map(st => {
+                const cnt = summaryCounts.byStage[st.key] || 0
+                const isActive = stageFilter === st.key
+                return (
+                  <button
+                    key={st.key}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter("ALL")
+                      setStageFilter(prev => (prev === st.key ? "ALL" : st.key))
+                    }}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-all cursor-pointer ${
+                      isActive
+                        ? "bg-white text-slate-950 border-white shadow-xs"
+                        : cnt > 0
+                        ? "bg-white/10 text-white border-white/25 hover:bg-white/20"
+                        : "bg-white/5 text-slate-400 border-white/10"
+                    }`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${st.dot}`} />
+                    <span>{st.label}:</span>
+                    <strong className="tabular-nums">{cnt}</strong>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="relative w-full sm:w-56">
+              <Search className="h-3.5 w-3.5 text-slate-300 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Input
+                value={quickFilter}
+                onChange={e => setQuickFilter(e.target.value)}
+                placeholder="Filter Lead ID / Status..."
+                className="h-7 pl-8 text-[11px] bg-white/10 border-white/20 text-white placeholder:text-slate-300"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Screen-Fit Scrollable Concise Snapshot Body */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 bg-slate-50/70 journey-scroll">
+          {statusFilter === "NOT_FOUND" ? (
+            <div className="rounded-xl border border-amber-200 bg-white p-4 space-y-2">
+              <p className="text-xs font-bold text-amber-900">
+                Uploaded Lead IDs Not Found in Master Buffer ({notFoundIds.length}):
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {notFoundIds.map((id, i) => (
+                  <div key={id} className="px-3 py-2 rounded-lg bg-amber-50/70 border border-amber-200 text-xs font-mono text-slate-800 flex items-center justify-between gap-2">
+                    <span className="truncate" title={id}>{i + 1}. {id}</span>
+                    <Badge variant="outline" className="text-[10px] bg-white text-amber-800 border-amber-300 flex-shrink-0">
+                      Not Found
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : filteredRows.length === 0 ? (
+            <div className="text-center py-14 text-xs font-semibold text-slate-500">
+              No matching leads for this filter.{" "}
+              <button
+                type="button"
+                onClick={() => { setStatusFilter("ALL"); setStageFilter("ALL"); setQuickFilter("") }}
+                className="text-indigo-600 underline font-bold cursor-pointer"
+              >
+                Reset Filters
+              </button>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-[#231649] text-white font-bold">
+                  <tr>
+                    <th className="px-3 py-2.5 w-10 text-center">#</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Lead ID</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Stuck Position (Stage)</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Delay (TAT)</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Final Disposition</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                    <th className="px-3 py-2.5 whitespace-nowrap text-right">Journey</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredRows.map(({ lead, pos, delayLabel, delayStage, disposition, status }, idx) => (
+                    <tr key={lead.leadId} className="hover:bg-indigo-50/45 transition-colors">
+                      <td className="px-3 py-2 text-center font-semibold text-slate-400 tabular-nums">
+                        {idx + 1}
+                      </td>
+                      <td className="px-3 py-2 max-w-[230px]">
+                        <p className="font-mono font-bold text-slate-800 truncate text-[11px]" title={lead.leadId}>
+                          {lead.leadId}
+                        </p>
+                        {lead.clientName && (
+                          <p className="text-[10px] text-slate-500 truncate" title={lead.clientName}>
+                            {lead.clientName}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${getPositionBadgeClass(pos.stageKey)}`}
+                          title={pos.detailLabel}
+                        >
+                          <span>{pos.detailLabel}</span>
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 border border-red-200 text-red-700 text-[11px] font-extrabold tabular-nums">
+                            <Clock className="h-3 w-3 text-red-600 flex-shrink-0" />
+                            {delayLabel}
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-semibold">{delayStage}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 max-w-[210px]">
+                        <Badge className={`text-[11px] truncate max-w-[200px] ${getFinalStatusColor(disposition)}`} title={disposition}>
+                          {disposition}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <Badge className={`text-[11px] px-2 py-0.5 border ${getLeadStatusBadgeStyle(status)}`}>
+                            {status}
+                          </Badge>
+                          {lead.conversionAmount && lead.conversionAmount > 0 ? (
+                            <span className="text-[11px] font-extrabold text-emerald-700 tabular-nums">
+                              ₹{lead.conversionAmount.toLocaleString("en-IN")}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap text-right">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onViewJourney(lead)}
+                          className="h-7 px-2.5 text-[11px] font-bold text-indigo-700 border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100"
+                        >
+                          <Eye className="h-3 w-3 mr-1" /> View
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Fixed Compact Footer */}
+        <div className="flex-shrink-0 px-4 py-2.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-slate-600 font-medium">
+            Showing <strong>{statusFilter === "NOT_FOUND" ? notFoundIds.length : filteredRows.length}</strong> of{" "}
+            <strong>{summaryCounts.totalEntered.toLocaleString("en-IN")}</strong> uploaded ID(s)
+            {(statusFilter !== "ALL" || stageFilter !== "ALL" || quickFilter.trim()) && (
+              <button
+                type="button"
+                onClick={() => { setStatusFilter("ALL"); setStageFilter("ALL"); setQuickFilter("") }}
+                className="ml-2 text-indigo-600 hover:underline font-bold cursor-pointer"
+              >
+                Show All
+              </button>
+            )}
+          </span>
+          <Button type="button" size="sm" variant="outline" onClick={onClose} className="h-7 px-3 text-xs font-bold">
+            Close Snapshot
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export default function LeadSearchPage() {
   const { user, isLoading, hasPermission } = useAuth()
   const router = useRouter()
@@ -3373,6 +3851,9 @@ export default function LeadSearchPage() {
   const [enquiryLead, setEnquiryLead] = useState<LeadJourney | null>(null)
   const [bulkText, setBulkText] = useState("")
   const [isBulkMode, setIsBulkMode] = useState(false)
+  const [bulkSubmittedIds, setBulkSubmittedIds] = useState<string[]>([])
+  const [isBulkResultView, setIsBulkResultView] = useState(false)
+  const [showBulkSnapshotModal, setShowBulkSnapshotModal] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Date Filter, Company Filter, Datasource Filter, KPI, Sort & Pagination state
@@ -3442,6 +3923,8 @@ export default function LeadSearchPage() {
   ) => {
     setIsLoadingDate(true)
     setSearchError("")
+    setIsBulkResultView(false)
+    setShowBulkSnapshotModal(false)
     setDatePreset(preset)
     setCompanyFilter(company)
     setDatasourceFilter(datasource)
@@ -3599,6 +4082,8 @@ export default function LeadSearchPage() {
     setIsSearching(true)
     setSearchError("")
     setIsDefaultView(false)
+    setIsBulkResultView(false)
+    setShowBulkSnapshotModal(false)
     setKpiSummary(null)
     setResults([])
     try {
@@ -3626,14 +4111,22 @@ export default function LeadSearchPage() {
   }
 
   async function handleBulkSearch() {
-    const ids = bulkText.split(/[\n,]+/).map(s => s.trim()).filter(Boolean)
+    const rawIds = bulkText.split(/[\r\n,;]+/).map(s => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean)
+    const ids = [...new Set(rawIds)].slice(0, 200)
     if (ids.length === 0) return
     setIsSearching(true)
     setSearchError("")
     setIsDefaultView(false)
+    setIsBulkResultView(true)
+    setBulkSubmittedIds(ids)
+    setKpiSummary(null)
     setResults([])
     try {
-      const res = await fetch(`/api/lead-journey?ids=${encodeURIComponent(ids.join(","))}`)
+      const res = await fetch("/api/lead-journey", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+      })
       const data = await res.json()
       if (!data.success) throw new Error(data.error || "Bulk search failed")
       const list = data.results || []
@@ -3641,6 +4134,7 @@ export default function LeadSearchPage() {
       setTotalCount(list.length)
       setTotalPages(Math.max(1, Math.ceil(list.length / pageSize)))
       setCurrentPage(1)
+      setShowBulkSnapshotModal(true)
     } catch (err: any) {
       setSearchError(err.message || "Failed to bulk search")
     } finally {
@@ -3674,15 +4168,22 @@ export default function LeadSearchPage() {
     if (!file) return
     const reader = new FileReader()
     reader.onload = (ev) => {
-      const text = ev.target?.result as string || ""
-      // Extract first column values
-      const ids = text.split("\n")
-        .slice(1) // skip header
-        .map(row => row.split(",")[0].trim().replace(/"/g, ""))
+      const text = (ev.target?.result as string) || ""
+      const rows = text
+        .split(/\r?\n/)
+        .map(row => row.split(",")[0].trim().replace(/^["']|["']$/g, ""))
         .filter(Boolean)
-      setBulkText(ids.join("\n"))
+      // Skip first row only if it looks like a column header (not a Lead ID / phone / UUID)
+      const first = (rows[0] || "").toLowerCase()
+      const cleaned =
+        rows.length > 0 && /^(lead[_\s-]*id|id|mobile|phone|client|sl_?no|sr)/i.test(first)
+          ? rows.slice(1)
+          : rows
+      const uniqueIds = [...new Set(cleaned)].slice(0, 200)
+      setBulkText(uniqueIds.join("\n"))
     }
     reader.readAsText(file)
+    e.target.value = ""
   }
 
   function exportCSV() {
@@ -3994,7 +4495,7 @@ export default function LeadSearchPage() {
                 value={bulkText}
                 onChange={e => setBulkText(e.target.value)}
               />
-              <div className="flex gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button
                   variant="outline"
                   size="sm"
@@ -4002,15 +4503,27 @@ export default function LeadSearchPage() {
                 >
                   <Upload className="h-4 w-4 mr-2" /> Upload CSV
                 </Button>
-                <input ref={fileInputRef} type="file" accept=".csv" className="hidden" onChange={handleCSVUpload} />
+                <input ref={fileInputRef} type="file" accept=".csv,.txt" className="hidden" onChange={handleCSVUpload} />
                 <Button
                   size="sm"
                   onClick={handleBulkSearch}
                   disabled={isSearching || !bulkText.trim()}
                 >
                   {isSearching ? <RefreshCcw className="h-4 w-4 animate-spin mr-2" /> : <Search className="h-4 w-4 mr-2" />}
-                  Search {bulkText.split(/[\n,]+/).filter(Boolean).length > 0 && `(${bulkText.split(/[\n,]+/).filter(Boolean).length} IDs)`}
+                  Search {bulkText.split(/[\r\n,;]+/).filter(Boolean).length > 0 && `(${bulkText.split(/[\r\n,;]+/).filter(Boolean).length} IDs)`}
                 </Button>
+                {isBulkResultView && bulkSubmittedIds.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setShowBulkSnapshotModal(true)}
+                    className="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold"
+                  >
+                    <Layers className="h-4 w-4 mr-1.5 text-indigo-600" />
+                    Bulk Summary Popup ({results.length}/{bulkSubmittedIds.length})
+                  </Button>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -4232,6 +4745,7 @@ export default function LeadSearchPage() {
           loading={isDefaultView ? isLoadingFunnel : isSearching}
           filterSummaryLabel={funnelFilterLabel}
           isDefaultView={isDefaultView}
+          isSearchMode={!isDefaultView}
           datePreset={datePreset}
           startDate={startDate}
           endDate={endDate}
@@ -4300,7 +4814,18 @@ export default function LeadSearchPage() {
                       : `Found ${results.length} results matching query. Click 'View Journey' to see full lifecycle timeline.`}
                   </CardDescription>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {!isDefaultView && isBulkResultView && (
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="sm"
+                      onClick={() => setShowBulkSnapshotModal(true)}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-xs"
+                    >
+                      <Layers className="h-4 w-4 mr-1.5" /> Bulk Summary Popup
+                    </Button>
+                  )}
                   {isDefaultView && (
                     <Button 
                       variant="outline" 
@@ -4747,6 +5272,18 @@ export default function LeadSearchPage() {
               <RefreshCcw className="h-3.5 w-3.5 mr-1.5" /> Check Today's Leads
             </Button>
           </div>
+        )}
+
+        {/* Bulk Upload Summary KPI + Snapshot Popup */}
+        {showBulkSnapshotModal && isBulkResultView && (
+          <BulkSnapshotModal
+            submittedIds={bulkSubmittedIds}
+            leads={results}
+            onClose={() => setShowBulkSnapshotModal(false)}
+            onViewJourney={lead => {
+              handleViewJourney(lead)
+            }}
+          />
         )}
 
         {/* Journey Modal */}

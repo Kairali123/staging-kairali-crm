@@ -491,6 +491,39 @@
   animation: journeyLiveBadgeBlink 1.25s ease-in-out infinite;
 }
 
+/* Search-only Lead Stop Position Blink & Highlight on Funnel Infographic */
+@keyframes funnelSearchStageBlink {
+  0%,
+  100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.92)) brightness(1.06);
+  }
+  50% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 18px rgba(251, 191, 36, 1)) brightness(1.22);
+  }
+}
+
+.animate-funnel-search-blink {
+  animation: funnelSearchStageBlink 1.25s ease-in-out infinite;
+}
+
+@keyframes funnelSearchPillPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px #facc15, 0 0 12px rgba(250, 204, 21, 0.55);
+    transform: scale(1.02);
+  }
+  50% {
+    box-shadow: 0 0 0 3px #f59e0b, 0 0 20px rgba(245, 158, 11, 0.85);
+    transform: scale(1.06);
+  }
+}
+
+.animate-funnel-search-pill {
+  animation: funnelSearchPillPulse 1.25s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-funnel-band,
   .animate-funnel-callout,
@@ -505,7 +538,9 @@
   .animate-journey-box-sheen,
   .animate-journey-connector,
   .animate-journey-current-card,
-  .animate-journey-live-badge {
+  .animate-journey-live-badge,
+  .animate-funnel-search-blink,
+  .animate-funnel-search-pill {
     animation: none !important;
   }
 }

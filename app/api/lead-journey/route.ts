@@ -148,3 +148,37 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Server error', detail }, { status: 500 })
   }
 }
+
+export async function POST(request: NextRequest) {
+  try {
+    const user = await getSessionUser(request)
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const body = await request.json().catch(() => ({}))
+    const rawIds: string[] = Array.isArray(body?.ids)
+      ? body.ids.map((s: any) => String(s || '').trim()).filter(Boolean)
+      : String(body?.ids || '')
+          .split(/[\r\n,;]+/)
+          .map(s => s.trim())
+          .filter(Boolean)
+
+    if (rawIds.length === 0) {
+      return NextResponse.json({ success: false, error: 'No Lead IDs provided' }, { status: 400 })
+    }
+
+    const pool = await getPool()
+    const results = await fetchBulkLeadJourneys(pool, rawIds)
+    return NextResponse.json({
+      success: true,
+      results,
+      count: results.length,
+      submittedCount: Math.min(rawIds.length, 200),
+    })
+  } catch (err: any) {
+    console.error('[lead-journey] bulk POST error:', err)
+    const detail = process.env.NODE_ENV !== 'production' ? (err?.sqlMessage || err?.message) : undefined
+    return NextResponse.json({ success: false, error: 'Server error', detail }, { status: 500 })
+  }
+}
