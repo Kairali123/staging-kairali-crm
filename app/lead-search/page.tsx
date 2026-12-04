@@ -3410,10 +3410,26 @@ function BulkSnapshotModal({
     return out
   }, [submittedIds])
 
-  const matchedIdSet = useMemo(() => new Set(leads.map(l => (l.leadId || "").trim())), [leads])
+  const matchedTokenSet = useMemo(() => {
+    const s = new Set<string>()
+    for (const l of leads) {
+      if (l.leadId) s.add(l.leadId.trim().toLowerCase())
+      if (l.kserveLeadId) s.add(l.kserveLeadId.trim().toLowerCase())
+      if (l.kserveCallSubId) s.add(l.kserveCallSubId.trim().toLowerCase())
+      const mobDigits = (l.mobile || "").replace(/\D/g, "")
+      if (mobDigits.length >= 10) s.add(mobDigits.slice(-10))
+    }
+    return s
+  }, [leads])
   const notFoundIds = useMemo(
-    () => uniqueSubmitted.filter(id => !matchedIdSet.has(id)),
-    [uniqueSubmitted, matchedIdSet]
+    () =>
+      uniqueSubmitted.filter(id => {
+        const lower = id.trim().toLowerCase()
+        const digits = id.replace(/\D/g, "")
+        const tail10 = digits.length >= 10 ? digits.slice(-10) : ""
+        return !matchedTokenSet.has(lower) && !(tail10 && matchedTokenSet.has(tail10))
+      }),
+    [uniqueSubmitted, matchedTokenSet]
   )
 
   const totalEntered = uniqueSubmitted.length > 0 ? uniqueSubmitted.length : leads.length
@@ -3850,11 +3866,13 @@ export default function LeadSearchPage() {
   const [selectedLead, setSelectedLead] = useState<LeadJourney | null>(null)
   const [enquiryLead, setEnquiryLead] = useState<LeadJourney | null>(null)
   const [bulkText, setBulkText] = useState("")
+  const [bulkFileName, setBulkFileName] = useState("")
   const [isBulkMode, setIsBulkMode] = useState(false)
   const [bulkSubmittedIds, setBulkSubmittedIds] = useState<string[]>([])
   const [isBulkResultView, setIsBulkResultView] = useState(false)
   const [showBulkSnapshotModal, setShowBulkSnapshotModal] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const hasLoadedInitialRef = useRef(false)
 
   // Date Filter, Company Filter, Datasource Filter, KPI, Sort & Pagination state
   const [datePreset, setDatePreset] = useState<"today" | "yesterday" | "last7days" | "thisMonth" | "lastMonth" | "custom">("today")
@@ -3957,9 +3975,10 @@ export default function LeadSearchPage() {
     }
   }
 
-  // Load current date's leads automatically on initial page load
+  // Load current date's leads automatically ONLY once after auth finishes (prevents Auth re-renders from resetting search/bulk view)
   useEffect(() => {
-    if (!isLoading && user && hasPermission("leads.view")) {
+    if (!isLoading && user && hasPermission("leads.view") && !hasLoadedInitialRef.current) {
+      hasLoadedInitialRef.current = true
       loadDateLeads("today", 1, pageSize, "", "", "ALL", "ALL")
     }
   }, [isLoading, user, hasPermission])
@@ -4110,9 +4129,14 @@ export default function LeadSearchPage() {
     await handleSearchWithFilters(searchQuery.trim(), companyFilter, datasourceFilter)
   }
 
-  async function handleBulkSearch() {
-    const rawIds = bulkText.split(/[\r\n,;]+/).map(s => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean)
-    const ids = [...new Set(rawIds)].slice(0, 200)
+  async function handleBulkSearch(overrideIds?: string[]) {
+    const sourceIds = overrideIds
+      ? overrideIds
+      : bulkText
+          .split(/[\r\n,;\t]+/)
+          .map(s => s.trim().replace(/^["']|["']$/g, ""))
+          .filter(Boolean)
+    const ids = [...new Set(sourceIds)].slice(0, 200)
     if (ids.length === 0) return
     setIsSearching(true)
     setSearchError("")
@@ -4166,21 +4190,30 @@ export default function LeadSearchPage() {
   function handleCSVUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
+    setBulkFileName(file.name)
     const reader = new FileReader()
     reader.onload = (ev) => {
       const text = (ev.target?.result as string) || ""
-      const rows = text
-        .split(/\r?\n/)
-        .map(row => row.split(",")[0].trim().replace(/^["']|["']$/g, ""))
+      const lines = text.split(/\r?\n/).filter(line => line.trim().length > 0)
+      if (lines.length === 0) return
+
+      // Auto-detect Lead ID column in multi-column CSV exports, fallback to col 0
+      const headerCols = lines[0].split(",").map(c => c.trim().replace(/^["']|["']$/g, ""))
+      const detectedIdx = headerCols.findIndex(h => /^lead[_\s-]*id$/i.test(h) || /^id$/i.test(h))
+      const colIdx = detectedIdx >= 0 ? detectedIdx : 0
+      const hasHeaderRow =
+        detectedIdx >= 0 ||
+        /^(lead[_\s-]*id|id|mobile|phone|client|sl_?no|sr)/i.test(headerCols[colIdx] || "")
+
+      const dataLines = hasHeaderRow ? lines.slice(1) : lines
+      const extracted = dataLines
+        .map(row => (row.split(",")[colIdx] || "").trim().replace(/^["']|["']$/g, ""))
         .filter(Boolean)
-      // Skip first row only if it looks like a column header (not a Lead ID / phone / UUID)
-      const first = (rows[0] || "").toLowerCase()
-      const cleaned =
-        rows.length > 0 && /^(lead[_\s-]*id|id|mobile|phone|client|sl_?no|sr)/i.test(first)
-          ? rows.slice(1)
-          : rows
-      const uniqueIds = [...new Set(cleaned)].slice(0, 200)
+      const uniqueIds = [...new Set(extracted)].slice(0, 200)
       setBulkText(uniqueIds.join("\n"))
+      if (uniqueIds.length > 0) {
+        void handleBulkSearch(uniqueIds)
+      }
     }
     reader.readAsText(file)
     e.target.value = ""
@@ -4506,11 +4539,11 @@ export default function LeadSearchPage() {
                 <input ref={fileInputRef} type="file" accept=".csv,.txt" className="hidden" onChange={handleCSVUpload} />
                 <Button
                   size="sm"
-                  onClick={handleBulkSearch}
+                  onClick={() => handleBulkSearch()}
                   disabled={isSearching || !bulkText.trim()}
                 >
                   {isSearching ? <RefreshCcw className="h-4 w-4 animate-spin mr-2" /> : <Search className="h-4 w-4 mr-2" />}
-                  Search {bulkText.split(/[\r\n,;]+/).filter(Boolean).length > 0 && `(${bulkText.split(/[\r\n,;]+/).filter(Boolean).length} IDs)`}
+                  Search {bulkText.split(/[\r\n,;\t]+/).filter(Boolean).length > 0 && `(${bulkText.split(/[\r\n,;\t]+/).filter(Boolean).length} IDs)`}
                 </Button>
                 {isBulkResultView && bulkSubmittedIds.length > 0 && (
                   <Button
@@ -4518,11 +4551,16 @@ export default function LeadSearchPage() {
                     size="sm"
                     variant="secondary"
                     onClick={() => setShowBulkSnapshotModal(true)}
-                    className="bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-bold"
+                    className="bg-indigo-600 hover:bg-indigo-700 text-white border border-indigo-700 font-bold shadow-xs"
                   >
-                    <Layers className="h-4 w-4 mr-1.5 text-indigo-600" />
+                    <Layers className="h-4 w-4 mr-1.5" />
                     Bulk Summary Popup ({results.length}/{bulkSubmittedIds.length})
                   </Button>
+                )}
+                {bulkFileName && (
+                  <span className="text-xs text-slate-500 font-medium">
+                    File: <strong className="text-slate-700">{bulkFileName}</strong>
+                  </span>
                 )}
               </div>
             </CardContent>

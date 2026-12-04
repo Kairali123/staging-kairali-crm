@@ -1562,21 +1562,80 @@ export async function fetchLeadJourney(pool: any, q: string) {
 }
 
 export async function fetchBulkLeadJourneys(pool: any, ids: string[]) {
-  const safeIds = [
+  const cleanedInputs = [
     ...new Set(
       ids
         .slice(0, 200)
-        .flatMap(id => {
-          const clean = id.trim()
-          return [clean, stripSalesFollowupSuffix(clean)]
-        })
+        .map(id => String(id || '').trim().replace(/^["']|["']$/g, ''))
         .filter(Boolean)
     ),
   ]
-  if (!safeIds.length) return []
+  if (!cleanedInputs.length) return []
+
+  const directIdCandidates = [
+    ...new Set(
+      cleanedInputs
+        .flatMap(id => [id, stripSalesFollowupSuffix(id), stripKserveSuffix(id)])
+        .filter(Boolean)
+    ),
+  ]
+
+  // Detect any pure mobile numbers (10-13 digits) or KServe call_sub_id tokens (e.g. M69287)
+  const phoneTokens = cleanedInputs.filter(tok => detectQueryType(tok) === 'phone')
+  const kserveTokens = cleanedInputs.filter(tok => /^M\d+$/i.test(tok) || /-T[0-9a-f]{20,}$/i.test(tok))
+
+  const matchedLeadIds = new Set<string>()
+  const [byDirect]: any = await pool.query(
+    `SELECT lead_id FROM master_buffer USE INDEX (UX_master_lead_id) WHERE lead_id IN (?)`,
+    [directIdCandidates]
+  )
+  for (const r of byDirect || []) {
+    const lid = safeStr(r.lead_id).trim()
+    if (lid) matchedLeadIds.add(lid)
+  }
+
+  if (phoneTokens.length > 0) {
+    const allPhoneVars = [...new Set(phoneTokens.flatMap(p => phoneVariants(p)))]
+    if (allPhoneVars.length > 0) {
+      const [byMobSl]: any = await pool.query(
+        `SELECT sl_no FROM master_buffer USE INDEX (IX_master_mobile) WHERE Mobile IN (?) ORDER BY sl_no DESC LIMIT 200`,
+        [allPhoneVars]
+      )
+      const sls = (byMobSl || []).map((r: any) => Number(r.sl_no)).filter(Boolean)
+      if (sls.length > 0) {
+        const [mobRows]: any = await pool.query(
+          `SELECT lead_id FROM master_buffer WHERE sl_no IN (?)`,
+          [sls]
+        )
+        for (const r of mobRows || []) {
+          const lid = safeStr(r.lead_id).trim()
+          if (lid) matchedLeadIds.add(lid)
+        }
+      }
+    }
+  }
+
+  if (kserveTokens.length > 0) {
+    const [kRows]: any = await pool
+      .query(
+        `SELECT initial_id, lead_id FROM ai_voice_leads_received WHERE call_sub_id IN (?) OR lead_id IN (?)`,
+        [kserveTokens, kserveTokens]
+      )
+      .catch(() => [[]])
+    for (const r of kRows || []) {
+      const initId = safeStr(r.initial_id).trim()
+      const baseK = stripKserveSuffix(safeStr(r.lead_id).trim())
+      if (initId) matchedLeadIds.add(initId)
+      if (baseK) matchedLeadIds.add(baseK)
+    }
+  }
+
+  const finalIds = [...matchedLeadIds].slice(0, 200)
+  if (finalIds.length === 0) return []
+
   const [rows]: any = await pool.query(
     `${JOURNEY_SELECT} WHERE mb.lead_id IN (?) ORDER BY COALESCE(mb.Timestamp, mb.Date_Time) DESC, sbn.sl_no DESC`,
-    [safeIds]
+    [finalIds]
   )
   return toJourneys(pool, newestPerLead(rows), false)
 }
