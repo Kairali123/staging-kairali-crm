@@ -1252,11 +1252,21 @@ export function LeadConversionFunnel({
                         <feDropShadow dx="0" dy="2" stdDeviation="2.5" floodColor="#0f172a" floodOpacity="0.16" />
                       </filter>
 
-                      {/* Unique Spotlight Neon Glow Filter (Only used during active search highlight) */}
+                      {/* Unique Spotlight Neon Glow Filter + Sweeping Aurora Beam (Only used during active search highlight) */}
                       <filter id="searchSpotlightGlow" x="-30%" y="-30%" width="160%" height="160%">
-                        <feDropShadow dx="0" dy="0" stdDeviation="6" floodColor="#facc15" floodOpacity="0.95" />
-                        <feDropShadow dx="0" dy="0" stdDeviation="12" floodColor="#f59e0b" floodOpacity="0.7" />
+                        <feDropShadow dx="0" dy="0" stdDeviation="5" floodColor="#fde047" floodOpacity="0.9" />
+                        <feDropShadow dx="0" dy="0" stdDeviation="11" floodColor="#f59e0b" floodOpacity="0.55" />
                       </filter>
+
+                      <linearGradient id="searchAuroraBeamGrad" x1="-30%" y1="0%" x2="20%" y2="0%">
+                        <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+                        <stop offset="40%" stopColor="#fef9c3" stopOpacity="0.45" />
+                        <stop offset="50%" stopColor="#ffffff" stopOpacity="0.82" />
+                        <stop offset="60%" stopColor="#fef9c3" stopOpacity="0.45" />
+                        <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+                        <animate attributeName="x1" values="-45%;115%" dur="1.75s" repeatCount="indefinite" />
+                        <animate attributeName="x2" values="-5%;155%" dur="1.75s" repeatCount="indefinite" />
+                      </linearGradient>
 
                       {/* Diagonal 3D Specular Glass Sheen Gradient + Cone Clip Silhouette */}
                       <linearGradient id="coneLiveSheenGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -1314,8 +1324,8 @@ export function LeadConversionFunnel({
                           <path
                             d={band.path}
                             fill={`url(#coneGrad-${band.key})`}
-                            stroke={isSearchStopped ? "#0f172a" : isSelected ? "#0f172a" : "rgba(255,255,255,0.65)"}
-                            strokeWidth={isSearchStopped ? 3.5 : isSelected ? 3 : 1.3}
+                            stroke={isSearchStopped ? "#ffffff" : isSelected ? "#0f172a" : "rgba(255,255,255,0.65)"}
+                            strokeWidth={isSearchStopped ? 2.8 : isSelected ? 3 : 1.3}
                             filter={isSearchStopped ? "url(#searchSpotlightGlow)" : undefined}
                             style={{
                               filter: isSelected || isHovered || isSearchStopped ? "brightness(1.1)" : "none",
@@ -1349,62 +1359,60 @@ export function LeadConversionFunnel({
                       )
                     })}
 
-                    {/* SEARCH-ONLY UNIQUE SPOTLIGHT OVERLAY: RADAR RIPPLES + MARCHING BORDER + FLOATING PIN */}
+                    {/* SEARCH-ONLY UNIQUE SPOTLIGHT OVERLAY: AURORA BEAM + LUMINOUS SOLID BORDER + RADAR RIPPLES */}
                     {searchStopSummary &&
                       CONE_BANDS.map(band => {
                         const stoppedCnt = searchStopSummary.stageCounts[band.key] || 0
                         if (stoppedCnt <= 0) return null
+                        const bandTh = STAGE_THEMES[band.key]
                         return (
                           <g key={`search-cone-overlay-${band.key}`} style={{ pointerEvents: "none" }}>
-                            {/* Soft spotlight pulse fill */}
-                            <path d={band.path} fill="#ffffff" opacity="0.18">
+                            <defs>
+                              <clipPath id={`stop-band-clip-${band.key}`}>
+                                <path d={band.path} />
+                              </clipPath>
+                            </defs>
+                            {/* Soft golden-white spotlight breath */}
+                            <path d={band.path} fill="#fef9c3" opacity="0.16">
                               <animate
                                 attributeName="opacity"
-                                values="0.03;0.38;0.03"
-                                dur="1.05s"
+                                values="0.04;0.28;0.04"
+                                dur="1.35s"
                                 repeatCount="indefinite"
                               />
                             </path>
-                            {/* Outer dark frame for contrast against every color (especially yellow & orange) */}
+                            {/* Holographic sweeping aurora scanner beam clipped strictly to the stopped cone tier */}
+                            <g clipPath={`url(#stop-band-clip-${band.key})`}>
+                              <path d={band.path} fill="url(#searchAuroraBeamGrad)" />
+                            </g>
+                            {/* Smooth glowing amber-gold outer halo (zero black lines, zero dots) */}
                             <path
                               d={band.path}
                               fill="none"
-                              stroke="#0f172a"
-                              strokeWidth="6.5"
+                              stroke="#f59e0b"
+                              strokeWidth="5.5"
                               strokeLinejoin="round"
-                              opacity="0.88"
                               filter="url(#searchSpotlightGlow)"
-                            />
-                            {/* Rotating marching-ants neon gold & crisp white double dashed frame */}
-                            <path
-                              d={band.path}
-                              fill="none"
-                              stroke="#fde047"
-                              strokeWidth="3.6"
-                              strokeLinejoin="round"
-                              strokeDasharray="14 8"
                             >
                               <animate
-                                attributeName="stroke-dashoffset"
-                                from="44"
-                                to="0"
-                                dur="1.15s"
+                                attributeName="stroke-opacity"
+                                values="0.35;0.9;0.35"
+                                dur="1.25s"
                                 repeatCount="indefinite"
                               />
                             </path>
+                            {/* Crisp solid luminous inner rim */}
                             <path
                               d={band.path}
                               fill="none"
                               stroke="#ffffff"
-                              strokeWidth="1.8"
+                              strokeWidth="2.4"
                               strokeLinejoin="round"
-                              strokeDasharray="6 16"
                             >
                               <animate
-                                attributeName="stroke-dashoffset"
-                                from="0"
-                                to="44"
-                                dur="1.15s"
+                                attributeName="stroke-opacity"
+                                values="0.65;1;0.65"
+                                dur="1.25s"
                                 repeatCount="indefinite"
                               />
                             </path>
@@ -1417,8 +1425,8 @@ export function LeadConversionFunnel({
                                 cy={band.cy}
                                 r="8"
                                 fill="none"
-                                stroke="#fde047"
-                                strokeWidth="2.5"
+                                stroke={bandTh.lineStroke}
+                                strokeWidth="2.4"
                               >
                                 <animate
                                   attributeName="r"
@@ -1429,15 +1437,13 @@ export function LeadConversionFunnel({
                                 />
                                 <animate
                                   attributeName="opacity"
-                                  values="0.95;0"
+                                  values="0.9;0"
                                   dur="1.5s"
                                   begin={`${delaySec}s`}
                                   repeatCount="indefinite"
                                 />
                               </circle>
                             ))}
-
-                            {/* Floating Marker Moved Cleanly to Callout Zone (zero overlap with cone text) */}
                           </g>
                         )
                       })}
@@ -1662,7 +1668,7 @@ export function LeadConversionFunnel({
                           dotColor: "#dc2626",
                           ox: 816,
                           oy: 104,
-                          path: "M 816 104 L 972 104 Q 1002 104 1012 258",
+                          path: "M 816 104 L 958 104 Q 980 104 988 262",
                           pillX: 830,
                           pillY: 110,
                           pillW: 136,
@@ -1674,7 +1680,7 @@ export function LeadConversionFunnel({
                           dotColor: "#f5821f",
                           ox: 776,
                           oy: 156,
-                          path: "M 776 156 L 966 156 Q 992 156 1004 262",
+                          path: "M 776 156 L 956 156 Q 978 156 990 274",
                           pillX: 796,
                           pillY: 162,
                           pillW: 136,
@@ -1686,7 +1692,7 @@ export function LeadConversionFunnel({
                           dotColor: "#eab308",
                           ox: 722,
                           oy: 232,
-                          path: "M 722 232 L 958 232 Q 982 232 998 282",
+                          path: "M 722 232 L 954 232 Q 976 232 994 286",
                           pillX: 748,
                           pillY: 238,
                           pillW: 122,
@@ -1698,7 +1704,7 @@ export function LeadConversionFunnel({
                           dotColor: "#2ea44f",
                           ox: 676,
                           oy: 294,
-                          path: "M 676 294 L 950 294 Q 974 294 992 300",
+                          path: "M 676 294 L 948 294 Q 970 294 998 304",
                           pillX: 708,
                           pillY: 300,
                           pillW: 122,
@@ -1710,7 +1716,7 @@ export function LeadConversionFunnel({
                           dotColor: "#0284c7",
                           ox: 642,
                           oy: 358,
-                          path: "M 642 358 L 950 358 Q 978 358 1002 328",
+                          path: "M 642 358 L 948 358 Q 978 358 1008 326",
                           pillX: 690,
                           pillY: 364,
                           pillW: 122,
@@ -1787,9 +1793,9 @@ export function LeadConversionFunnel({
                         )
                       })}
 
-                      {/* Heading, Subtitle & Dynamic Count/% Pill Above 3D Cold/Dead Cone */}
+                      {/* Heading, Subtitle & Dynamic Count/% Pill Centered Cleanly on Mini-Cone Axis (x = 1062) */}
                       <text
-                        x="1082"
+                        x="1062"
                         y="190"
                         textAnchor="middle"
                         fill="#0f2537"
@@ -1799,23 +1805,23 @@ export function LeadConversionFunnel({
                         Cold / Dead
                       </text>
                       <text
-                        x="1082"
+                        x="1068"
                         y="208"
                         textAnchor="middle"
                         fill="#64748b"
-                        fontSize="10.8"
+                        fontSize="10.2"
                         fontWeight="600"
                       >
                         Deleted · KServe NQ · Sales Cold
                       </text>
 
-                      <g transform="translate(1014, 218)">
+                      <g transform="translate(1002, 218)">
                         <rect
                           x="0"
                           y="0"
                           rx="11"
                           ry="11"
-                          width="136"
+                          width="120"
                           height="22"
                           fill={isColdSelected ? "#be123c" : "#fff1f2"}
                           stroke="#be123c"
@@ -1823,7 +1829,7 @@ export function LeadConversionFunnel({
                           filter="url(#badgeDropShadow)"
                         />
                         <text
-                          x="68"
+                          x="60"
                           y="15"
                           textAnchor="middle"
                           fill={isColdSelected ? "#ffffff" : "#881337"}
@@ -1834,103 +1840,125 @@ export function LeadConversionFunnel({
                         </text>
                       </g>
 
-                      {/* 3D Cold / Dead Side-Exit Mini-Cone Body + Spout */}
+                      {/* 3D Cold / Dead Side-Exit Funnel Bucket (Balanced Symmetric Cone + Neck + Subtle 3D Shadow) */}
+                      <path
+                        d="M 1136 270 L 1148 274 C 1138 300, 1126 322, 1118 338 L 1084 362 L 1072 356 L 1110 330 Z"
+                        fill="url(#coneSideShadow)"
+                      />
                       <g filter={isColdStopped ? "url(#searchSpotlightGlow)" : undefined}>
+                        {/* Symmetric 3D Funnel Bowl */}
                         <path
-                          d="M 996 268 Q 1062 278 1128 268 L 1102 332 Q 1062 340 1022 332 Z"
+                          d="M 988 264 Q 1062 276 1136 264 C 1130 292, 1118 318, 1106 332 Q 1062 341 1018 332 C 1006 318, 994 292, 988 264 Z"
                           fill="url(#coneGrad-X)"
-                          stroke={isColdStopped ? "#0f172a" : isColdSelected ? "#be123c" : "rgba(255,255,255,0.7)"}
-                          strokeWidth={isColdStopped ? 4.2 : isColdSelected ? 3 : 1.4}
+                          stroke={isColdStopped ? "#ffffff" : isColdSelected ? "#be123c" : "rgba(255,255,255,0.72)"}
+                          strokeWidth={isColdStopped ? 2.8 : isColdSelected ? 3 : 1.4}
                           style={{
-                            filter: isColdSelected || isColdHovered || isColdStopped ? "brightness(1.12)" : "none",
+                            filter: isColdSelected || isColdHovered || isColdStopped ? "brightness(1.1)" : "none",
                             transition: "filter 180ms ease",
                           }}
                         />
+                        {/* Clean Symmetric 3D Funnel Neck / Spout Centered on x = 1062 */}
                         <path
-                          d="M 1022 332 Q 1062 340 1102 332 L 1070 368 L 1048 352 Z"
+                          d="M 1034 334 Q 1062 340 1090 334 L 1076 359 Q 1062 365 1048 359 Z"
                           fill="url(#coneGrad-X)"
-                          stroke={isColdStopped ? "#0f172a" : isColdSelected ? "#be123c" : "rgba(255,255,255,0.6)"}
-                          strokeWidth={isColdStopped ? 3.4 : isColdSelected ? 2.5 : 1.2}
+                          stroke={isColdStopped ? "#ffffff" : isColdSelected ? "#be123c" : "rgba(255,255,255,0.62)"}
+                          strokeWidth={isColdStopped ? 2.2 : isColdSelected ? 2.4 : 1.2}
                         />
                         {isColdStopped && (
                           <>
-                            <path
-                              d="M 996 268 Q 1062 278 1128 268 L 1102 332 Q 1062 340 1022 332 Z"
-                              fill="#ffffff"
-                              opacity="0.22"
-                              style={{ pointerEvents: "none" }}
-                            >
-                              <animate
-                                attributeName="opacity"
-                                values="0.03;0.38;0.03"
-                                dur="1s"
-                                repeatCount="indefinite"
+                            <defs>
+                              <clipPath id="stop-cold-bucket-clip">
+                                <path d="M 988 264 Q 1062 276 1136 264 C 1130 292, 1118 318, 1106 332 Q 1062 341 1018 332 C 1006 318, 994 292, 988 264 Z" />
+                              </clipPath>
+                            </defs>
+                            <g clipPath="url(#stop-cold-bucket-clip)" style={{ pointerEvents: "none" }}>
+                              <path
+                                d="M 988 264 Q 1062 276 1136 264 C 1130 292, 1118 318, 1106 332 Q 1062 341 1018 332 C 1006 318, 994 292, 988 264 Z"
+                                fill="url(#searchAuroraBeamGrad)"
                               />
-                            </path>
+                            </g>
                             <path
-                              d="M 996 268 Q 1062 278 1128 268 L 1102 332 Q 1062 340 1022 332 Z"
+                              d="M 988 264 Q 1062 276 1136 264 C 1130 292, 1118 318, 1106 332 Q 1062 341 1018 332 C 1006 318, 994 292, 988 264 Z"
                               fill="none"
-                              stroke="#fde047"
-                              strokeWidth="3.5"
-                              strokeDasharray="12 6"
+                              stroke="#f59e0b"
+                              strokeWidth="4.6"
+                              strokeLinejoin="round"
                               style={{ pointerEvents: "none" }}
                             >
-                              <animate
-                                attributeName="stroke-dashoffset"
-                                from="36"
-                                to="0"
-                                dur="1.1s"
-                                repeatCount="indefinite"
-                              />
+                              <animate attributeName="stroke-opacity" values="0.35;0.9;0.35" dur="1.25s" repeatCount="indefinite" />
                             </path>
+                            <path
+                              d="M 988 264 Q 1062 276 1136 264 C 1130 292, 1118 318, 1106 332 Q 1062 341 1018 332 C 1006 318, 994 292, 988 264 Z"
+                              fill="none"
+                              stroke="#ffffff"
+                              strokeWidth="2.2"
+                              strokeLinejoin="round"
+                              style={{ pointerEvents: "none" }}
+                            />
                           </>
                         )}
                       </g>
                       <ellipse
                         cx="1062"
-                        cy="268"
-                        rx="66"
-                        ry="8.5"
+                        cy="264"
+                        rx="74"
+                        ry="9"
                         fill="url(#coldTopRimGrad)"
-                        stroke="rgba(255,255,255,0.5)"
+                        stroke="rgba(255,255,255,0.52)"
                         strokeWidth="1.1"
                       />
 
-                      {/* Count & % Printed Inside the 3D Cold / Dead Mini-Cone */}
+                      {/* Clean Count & % Centered Inside Wide Upper Funnel Bowl */}
                       <text
                         x="1062"
                         y="306"
                         textAnchor="middle"
                         fill="#ffffff"
-                        fontSize="13.5"
+                        fontSize="14.5"
                         fontWeight="800"
-                        style={{ textShadow: "0 1px 3px rgba(0,0,0,0.55)", pointerEvents: "none" }}
+                        style={{ textShadow: "0 1px 3px rgba(0,0,0,0.45)", pointerEvents: "none" }}
                       >
                         {loading && !funnel ? "..." : `${coldCount.toLocaleString("en-IN")} · ${coldPct}%`}
                       </text>
-                      <text
-                        x="1062"
-                        y="323"
-                        textAnchor="middle"
-                        fill="#fda4af"
-                        fontSize="9.5"
-                        fontWeight="700"
-                        style={{ pointerEvents: "none" }}
-                      >
-                        Click for Source Split
-                      </text>
+
+                      {/* Crisp High-Contrast Action Pill Directly Below Funnel Spout (Zero Text Clipping/Breaking) */}
+                      <g transform="translate(993, 369)">
+                        <rect
+                          x="0"
+                          y="0"
+                          rx="10"
+                          ry="10"
+                          width="138"
+                          height="21"
+                          fill={isColdSelected || isColdHovered ? "#9f1239" : "#881337"}
+                          stroke="#fda4af"
+                          strokeWidth="1.25"
+                          filter="url(#badgeDropShadow)"
+                        />
+                        <text
+                          x="69"
+                          y="14"
+                          textAnchor="middle"
+                          fill="#ffffff"
+                          fontSize="9.8"
+                          fontWeight="800"
+                          letterSpacing="0.15"
+                        >
+                          Click for Source Split ▾
+                        </text>
+                      </g>
 
                       {/* Right Connector Line, Dot & Circular Badge (X) */}
                       <line
-                        x1="1112"
+                        x1="1122"
                         y1="300"
                         x2="1170"
                         y2="300"
                         stroke="#be123c"
-                        strokeWidth={isColdSelected || isColdHovered ? 3.4 : 2.5}
+                        strokeWidth={isColdSelected || isColdHovered || isColdStopped ? 3.4 : 2.5}
                       />
                       <circle
-                        cx="1110"
+                        cx="1120"
                         cy="300"
                         r={isColdSelected ? 6.5 : 5}
                         fill="#0f2537"
@@ -1944,12 +1972,24 @@ export function LeadConversionFunnel({
                             cy="300"
                             r="31"
                             fill="none"
-                            stroke="#eab308"
-                            strokeWidth="3.5"
+                            stroke="#e11d48"
+                            strokeWidth="3"
                             style={{ pointerEvents: "none" }}
                           >
-                            <animate attributeName="r" values="28;40;28" dur="1.15s" repeatCount="indefinite" />
-                            <animate attributeName="opacity" values="0.95;0;0.95" dur="1.15s" repeatCount="indefinite" />
+                            <animate attributeName="r" values="28;42;28" dur="1.25s" repeatCount="indefinite" />
+                            <animate attributeName="opacity" values="0.9;0;0.9" dur="1.25s" repeatCount="indefinite" />
+                          </circle>
+                          <circle
+                            cx="1198"
+                            cy="300"
+                            r="29"
+                            fill="none"
+                            stroke="#f59e0b"
+                            strokeWidth="2.4"
+                            style={{ pointerEvents: "none" }}
+                          >
+                            <animate attributeName="r" values="27;39;27" dur="1.25s" begin="0.45s" repeatCount="indefinite" />
+                            <animate attributeName="opacity" values="0.85;0;0.85" dur="1.25s" begin="0.45s" repeatCount="indefinite" />
                           </circle>
                           <g transform="translate(1152, 244)" style={{ pointerEvents: "none" }}>
                             <rect x="0" y="0" rx="9" ry="9" width="92" height="19" fill="#0f172a" stroke="#fde047" strokeWidth="1.5" />
@@ -1969,9 +2009,9 @@ export function LeadConversionFunnel({
                         cy="300"
                         r={isColdSelected || isColdHovered || isColdStopped ? 28 : 26}
                         fill="#be123c"
-                        stroke={isColdStopped ? "#fde047" : isColdSelected ? "#0f172a" : "#ffffff"}
-                        strokeWidth={isColdStopped ? 3.8 : isColdSelected ? 3 : 2}
-                        filter="url(#badgeDropShadow)"
+                        stroke={isColdStopped ? "#ffffff" : isColdSelected ? "#0f172a" : "#ffffff"}
+                        strokeWidth={isColdStopped ? 3.2 : isColdSelected ? 3 : 2}
+                        filter={isColdStopped ? "url(#searchSpotlightGlow)" : "url(#badgeDropShadow)"}
                       />
                       <text
                         x="1198"
@@ -2095,22 +2135,47 @@ export function LeadConversionFunnel({
                             y1={band.cy}
                             x2={band.dotX}
                             y2={band.cy}
-                            stroke={isSearchStopped ? "#0f172a" : th.lineStroke}
-                            strokeWidth={isSearchStopped ? 4.8 : isSelected || isHovered ? 3.6 : 2.6}
+                            stroke={th.lineStroke}
+                            strokeWidth={isSearchStopped ? 4.4 : isSelected || isHovered ? 3.6 : 2.6}
                           />
                           {isSearchStopped && (
-                            <line
-                              x1="84"
-                              y1={band.cy}
-                              x2={band.dotX}
-                              y2={band.cy}
-                              stroke="#fde047"
-                              strokeWidth="2.4"
-                              strokeDasharray="10 6"
-                              style={{ pointerEvents: "none" }}
-                            >
-                              <animate attributeName="stroke-dashoffset" from="32" to="0" dur="0.8s" repeatCount="indefinite" />
-                            </line>
+                            <>
+                              <line
+                                x1="84"
+                                y1={band.cy}
+                                x2={band.dotX}
+                                y2={band.cy}
+                                stroke="#ffffff"
+                                strokeWidth="1.5"
+                                style={{ pointerEvents: "none" }}
+                              >
+                                <animate attributeName="opacity" values="0.35;0.95;0.35" dur="1.1s" repeatCount="indefinite" />
+                              </line>
+                              <circle
+                                cy={band.cy}
+                                r="4.5"
+                                fill="#fde047"
+                                stroke="#ffffff"
+                                strokeWidth="1.6"
+                                filter="url(#searchSpotlightGlow)"
+                                style={{ pointerEvents: "none" }}
+                              >
+                                <animate
+                                  attributeName="cx"
+                                  from="86"
+                                  to={String(band.dotX - 4)}
+                                  dur="1.05s"
+                                  repeatCount="indefinite"
+                                />
+                                <animate
+                                  attributeName="opacity"
+                                  values="0;1;1;0"
+                                  keyTimes="0;0.15;0.85;1"
+                                  dur="1.05s"
+                                  repeatCount="indefinite"
+                                />
+                              </circle>
+                            </>
                           )}
                           <circle
                             cy={band.cy}
@@ -2259,31 +2324,24 @@ export function LeadConversionFunnel({
                                 cy={band.cy}
                                 r="32"
                                 fill="none"
-                                stroke="#f59e0b"
-                                strokeWidth="3.5"
+                                stroke={th.lineStroke}
+                                strokeWidth="3.2"
                                 style={{ pointerEvents: "none" }}
                               >
-                                <animate attributeName="r" values="28;42;28" dur="1.15s" repeatCount="indefinite" />
-                                <animate attributeName="opacity" values="0.95;0;0.95" dur="1.15s" repeatCount="indefinite" />
+                                <animate attributeName="r" values="28;44;28" dur="1.25s" repeatCount="indefinite" />
+                                <animate attributeName="opacity" values="0.9;0;0.9" dur="1.25s" repeatCount="indefinite" />
                               </circle>
                               <circle
                                 cx="54"
                                 cy={band.cy}
-                                r="35"
+                                r="30"
                                 fill="none"
-                                stroke="#0f172a"
+                                stroke="#f59e0b"
                                 strokeWidth="2.4"
-                                strokeDasharray="8 6"
                                 style={{ pointerEvents: "none" }}
                               >
-                                <animateTransform
-                                  attributeName="transform"
-                                  type="rotate"
-                                  from={`0 54 ${band.cy}`}
-                                  to={`360 54 ${band.cy}`}
-                                  dur="4s"
-                                  repeatCount="indefinite"
-                                />
+                                <animate attributeName="r" values="27;40;27" dur="1.25s" begin="0.45s" repeatCount="indefinite" />
+                                <animate attributeName="opacity" values="0.85;0;0.85" dur="1.25s" begin="0.45s" repeatCount="indefinite" />
                               </circle>
                             </>
                           )}
@@ -2292,9 +2350,9 @@ export function LeadConversionFunnel({
                             cy={band.cy}
                             r={isSelected || isHovered || isSearchStopped ? 30 : 28}
                             fill={th.badgeBg}
-                            stroke={isSearchStopped ? "#0f172a" : isSelected ? "#0f172a" : "#ffffff"}
-                            strokeWidth={isSearchStopped ? 3.8 : isSelected ? 3 : 2}
-                            filter="url(#badgeDropShadow)"
+                            stroke={isSearchStopped ? "#ffffff" : isSelected ? "#0f172a" : "#ffffff"}
+                            strokeWidth={isSearchStopped ? 3.2 : isSelected ? 3 : 2}
+                            filter={isSearchStopped ? "url(#searchSpotlightGlow)" : "url(#badgeDropShadow)"}
                           />
                           <text
                             x="54"
