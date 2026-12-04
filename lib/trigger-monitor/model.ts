@@ -14,7 +14,7 @@ export const reasons = {
 } as const
 export type Reason = keyof typeof reasons
 export type Account = { email: string; addedAt: string; connectedAt?: string; refreshToken?: string; lastScan?: string; scanError?: string; scanCursor?: string; processSyncedAt?: string; syncError?: string; alertedSyncError?: string; expiryWarnedFor?: string; mailSyncedAt?: string; mailError?: string }
-export type Project = { key: string; email: string; scriptId: string; name: string; discoveredAt: string; connectorHash?: string; lastInventory?: string; inventoryAt?: string; sheetId?: string; sheetName?: string; sheetOwner?: string; functions?: string[]; mappedAt?: string; mapError?: string }
+export type Project = { key: string; email: string; scriptId: string; name: string; discoveredAt: string; connectorHash?: string; lastInventory?: string; inventoryAt?: string; sheetId?: string; sheetName?: string; sheetOwner?: string; functions?: string[]; mappedAt?: string; mapError?: string; via?: 'drive' | 'manual' }
 export type MonitoredTrigger = { key: string; projectKey: string; triggerId: string; handler: string; type: string; sheetId?: string; sheetName?: string; sheetOwner?: string; createdAt?: string; firstSeen: string; lastSeen: string; removedAt?: string; assignee?: string; acknowledgedAt?: string }
 export type Execution = { key: string; triggerKey: string; runId: string; startedAt: string; finishedAt?: string; durationMs?: number; status: 'Running' | 'Success' | 'Failed'; reason: Reason }
 export type MonitorState = { version: 1; accounts: Account[]; projects: Project[]; triggers: MonitoredTrigger[]; executions: Execution[]; truncatedBefore?: string; heartbeat?: string; fns?: FnStat[]; seenRuns?: Record<string, Record<string, string>>; alertEmails?: string[] }

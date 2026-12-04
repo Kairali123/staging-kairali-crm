@@ -24,6 +24,7 @@ function fakeDb({ columns = FN_COLS, fks = [], blob } = {}) {
   db.query = async (sql, p = []) => {
     const q = sql.replace(/\s+/g, ' ').trim(); db.log.push(q.split(' ').slice(0, 4).join(' '))
     if (q.startsWith('SELECT COLUMN_NAME')) return [p[0] === 'tm_functions' ? db.columns.map(name => ({ name })) : [{ name: 'setting_key' }, { name: 'setting_value' }], null]
+    if (q.includes('INFORMATION_SCHEMA.TABLES')) return [[{ n: 0 }], null] // tm_project_accounts absent: projects stay in state
     if (q.startsWith('SELECT CONSTRAINT_NAME')) return [db.fks.map(name => ({ name })), null]
     if (q.startsWith('SELECT setting_key, setting_value')) return [[...db.settings].filter(([k]) => k.startsWith('tmon.')).map(([setting_key, setting_value]) => ({ setting_key, setting_value })), null]
     if (q.startsWith('SELECT setting_value')) return [[], null]

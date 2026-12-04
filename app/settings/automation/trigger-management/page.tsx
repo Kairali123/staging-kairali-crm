@@ -31,9 +31,6 @@ async function request(url: string, body?: unknown) {
 }
 /** A Script ID, or the ID inside any script editor / executions URL (…/projects/<id>/…). */
 const scriptIdFrom = (input: string) => input.match(/\/projects\/([\w-]{10,200})/)?.[1] || input.trim()
-/** Where the API says the Script ID was recorded in the shared tm_projects table. */
-const projectsTableNote = (t?: { table: string; id?: number; error?: string }) =>
-  t?.table === 'inserted' ? ` Added to tm_projects (#${t.id}).` : t?.table === 'exists' ? ` Already in tm_projects (#${t.id}).` : t?.table === 'error' ? ` Could not add to tm_projects: ${t.error}` : ''
 function GoogleLink({ url, children }: { url?: string | null; children: React.ReactNode }) {
   return url
     ? <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-sm font-medium text-indigo-700 hover:underline">{children}<ExternalLink size={13} /></a>
@@ -202,7 +199,7 @@ export default function TriggerManagement() {
             setScriptInput('')
             setNotice((r.linked
               ?`Script linked${r.sheetName ? ` · Sheet: ${r.sheetName}` : ''}. Open script / sheet links now work for every trigger of "${detail.projectName}".${r.mapError ? ` Google could not verify it yet: ${r.mapError}` : ''}`
-              : `Saved, but Google reports this script as "${r.title}", not "${detail.projectName}". Check the Script ID and try again.`) + projectsTableNote(r.projectsTable))
+              : `Saved, but Google reports this script as "${r.title}", not "${detail.projectName}". Check the Script ID and try again.`))
           })
         }}>
           <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-amber-900">Link this project&apos;s script (one time)<button type="button" className="text-xs font-medium text-indigo-700 underline" onClick={() => openGuide('guide-link')}>How to find it?</button></p>
@@ -302,7 +299,7 @@ export default function TriggerManagement() {
 
       <section className="rounded-xl border bg-white p-5"><h2 className="font-semibold">Link a sheet&apos;s script (shows the sheet name on its triggers)</h2>
         <button className="mt-1 text-xs font-medium text-indigo-700 underline" onClick={() => openGuide('guide-link')}>How to find a Script ID?</button>
-        <form onSubmit={e => { e.preventDefault(); void perform(async () => { const r = await request('/api/trigger-monitor', { action: 'project', email: accountEmail, scriptId: scriptIdFrom(scriptId), name: projectName || 'Apps Script project' }); setScriptId(''); setProjectName(''); setNotice('Script linked. Its project and sheet now show on matching triggers.' + projectsTableNote(r.projectsTable)) }) }} className="mt-4 grid gap-3 md:grid-cols-4">
+        <form onSubmit={e => { e.preventDefault(); void perform(async () => { await request('/api/trigger-monitor', { action: 'project', email: accountEmail, scriptId: scriptIdFrom(scriptId), name: projectName || 'Apps Script project' }); setScriptId(''); setProjectName(''); setNotice('Script linked. Its project and sheet now show on matching triggers.') }) }} className="mt-4 grid gap-3 md:grid-cols-4">
           <select aria-label="Project account" className={control} value={accountEmail} onChange={e => setProjectEmail(e.target.value)}>{data?.accounts.map(a => <option key={a.email}>{a.email}</option>)}</select>
           <input required className={control} aria-label="Script ID" placeholder="Script ID or script URL" value={scriptId} onChange={e => setScriptId(e.target.value)} />
           <input className={control} aria-label="Project name" placeholder="Name (optional)" value={projectName} onChange={e => setProjectName(e.target.value)} />
