@@ -2235,6 +2235,13 @@ export const PAGE_PERMISSIONS_MODULES: PagePermissionModule[] = [
     description: "Track unmatched and lost leads sent to KServe AI voice",
   },
   {
+    key: "lead_lost_monitor",
+    label: "Lead Lost Monitor",
+    category: "AI Voice & DialShree",
+    actions: ["view"],
+    description: "CRM reconciliation: leads lost between Direct, Medium, Buffer and CRM",
+  },
+  {
     key: "dialshree_lead_lost",
     label: "DialShree Lead Lost Tracker",
     category: "AI Voice & DialShree",

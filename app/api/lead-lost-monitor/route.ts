@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
     role === 'super_admin' ||
     role === 'super admin' ||
     (user?.permissions as string[] | undefined)?.includes('all')
-  if (!isSuperAdmin && !hasPermission(user, 'leadguard_lead_lost_monitor.view') && !hasPermission(user, 'voicecall_kserve_lead_lost.view')) {
+  if (!isSuperAdmin && !hasPermission(user, 'lead_lost_monitor.view')) {
     return NextResponse.json(
       { error: 'Access denied. Permission required.' },
       { status: 403, headers: HEADERS }

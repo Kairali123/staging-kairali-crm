@@ -325,6 +325,14 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
       return
     }
 
+    // Lead Lost Monitor: managed by the lead_lost_monitor column (Users → Lead Lost Monitor → View)
+    if (cleanPath === '/lead-lost-monitor' || cleanPath.startsWith('/lead-lost-monitor/')) {
+      if (!hasPermission('lead_lost_monitor.view')) {
+        router.replace('/access-denied')
+      }
+      return
+    }
+
     // Check if current path requires permission
     const requiredPermission = pagePermissions[pathname]
 

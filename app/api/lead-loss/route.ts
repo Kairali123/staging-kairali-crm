@@ -2,6 +2,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 import { getPool } from "@/lib/db";
+import type { NextRequest } from "next/server";
+import { getSessionUser, hasPermission } from "@/lib/authz";
 
 // ─── Company / Source → SQL table mapping ────────────────────────────────────
 interface SourceConfig {
@@ -2838,7 +2840,19 @@ async function handleDetailsRequest(pool: any, requestUrl: URL) {
 
 // ─── Main GET handler ─────────────────────────────────────────────────────────
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
+  // Same access as the /lead-lost-monitor page: the lead_lost_monitor column, or super admin.
+  // The response carries client names, emails and mobiles, so a login alone is not enough.
+  const user = getSessionUser(request);
+  if (!user) {
+    return Response.json({ error: "Please sign in to view this dashboard." }, { status: 401, headers: { "Cache-Control": "private, no-store" } });
+  }
+  const role = String(user?.role || "").trim().toLowerCase();
+  const isSuperAdmin = role === "super_admin" || role === "super admin";
+  if (!isSuperAdmin && !hasPermission(user, "lead_lost_monitor.view")) {
+    return Response.json({ error: "Access denied. Lead Lost Monitor permission required." }, { status: 403, headers: { "Cache-Control": "private, no-store" } });
+  }
+
   const requestUrl = new URL(request.url);
 
   try {

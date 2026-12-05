@@ -161,7 +161,8 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       pathname.startsWith("/lead-search") ||
       pathname.startsWith("/good-lead-leakage") ||
       pathname === "/voicecall/kserve-lead-lost" ||
-      pathname === "/dialShree/lead-lost"
+      pathname === "/dialShree/lead-lost" ||
+      pathname.startsWith("/lead-lost-monitor")
     ) {
       setLeadManagementExpanded(true)
     }
@@ -472,13 +473,19 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const hasDialShreeLeadLostPermission = () =>
     isSuperAdmin || Boolean(user?.permissions?.includes("dialshree_lead_lost.view"))
 
+  // Managed by the lead_lost_monitor column (Users → Lead Lost Monitor → View).
+  const hasLeadLostMonitorPermission = () =>
+    isSuperAdmin || Boolean(user?.permissions?.includes("all")) ||
+    hasPermission("lead_lost_monitor.view")
+
   const hasLeadManagementPermission = () => {
     return (
       hasLeadsAssignPermission() ||
       hasLeadSearchPermission() ||
       hasGoodLeadLeakagePermission() ||
       hasKserveLeadLostPermission() ||
-      hasDialShreeLeadLostPermission()
+      hasDialShreeLeadLostPermission() ||
+      hasLeadLostMonitorPermission()
     )
   }
 
@@ -556,6 +563,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     if (hasGoodLeadLeakagePermission()) searchableItems.push({ name: "Good Lead Leakage", href: "/good-lead-leakage", description: "Good lead leakage report", icon: Search })
     if (hasKserveLeadLostPermission()) searchableItems.push({ name: "K-Serve Lead Lost", href: "/voicecall/kserve-lead-lost", description: "K-Serve lead lost tracker", icon: PhoneCall })
     if (hasDialShreeLeadLostPermission()) searchableItems.push({ name: "DialShree Lead Lost", href: "/dialShree/lead-lost", description: "DialShree lead lost tracker", icon: PhoneCall })
+    if (hasLeadLostMonitorPermission()) searchableItems.push({ name: "Lead Lost Monitor", href: "/lead-lost-monitor", description: "Lead Lost Monitor", icon: AlertTriangle })
   }
   if (hasClientDatabasePermission() || hasClientDatabaseUploadPermission()) {
     if (hasClientDatabasePermission()) searchableItems.push({ name: "Client Database", href: "/client-database", description: "Client Database records", icon: Database })
@@ -694,12 +702,14 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       const isGoodLeadLeakageRoute = pathname.startsWith("/good-lead-leakage")
       const isKserveLeadLostRoute = pathname === "/voicecall/kserve-lead-lost"
       const isDialShreeLeadLostRoute = pathname === "/dialShree/lead-lost"
+      const isLeadLostMonitorRoute = pathname.startsWith("/lead-lost-monitor")
       const isActive = (hasLeadsAssignPermission() && isLeadsAssignRoute) ||
                        (hasLeadsAssignPermission() && isMorningAllocationRoute) ||
                        (hasLeadSearchPermission() && isLeadSearchRoute) ||
                        (hasGoodLeadLeakagePermission() && isGoodLeadLeakageRoute) ||
                        (hasKserveLeadLostPermission() && isKserveLeadLostRoute) ||
-                       (hasDialShreeLeadLostPermission() && isDialShreeLeadLostRoute)
+                       (hasDialShreeLeadLostPermission() && isDialShreeLeadLostRoute) ||
+                       (hasLeadLostMonitorPermission() && isLeadLostMonitorRoute)
 
       const visibleSubMenu = leadManagementSubMenu.filter((subItem) => {
         if (subItem.href === "/leads/assign") return hasLeadsAssignPermission()
@@ -708,6 +718,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
         if (subItem.href === "/good-lead-leakage") return hasGoodLeadLeakagePermission()
         if (subItem.href === "/voicecall/kserve-lead-lost") return hasKserveLeadLostPermission()
         if (subItem.href === "/dialShree/lead-lost") return hasDialShreeLeadLostPermission()
+        if (subItem.href === "/lead-lost-monitor") return hasLeadLostMonitorPermission()
         return hasPermission(subItem.permission) || hasPermission("all")
       })
       if (visibleSubMenu.length === 0) return null
