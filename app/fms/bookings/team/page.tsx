@@ -491,7 +491,7 @@ export default function SalesAccountsTeamPage() {
     _setBookings(update);
     setFetchedBookings(update as any);
   }, [setFetchedBookings]);
-  const { user, hasActionPermission } = useAuth()
+  const { user, hasActionPermission, hasPermission } = useAuth()
   const router = useRouter()
 
   const aliasLookup = useMemo(() => {
@@ -5893,6 +5893,8 @@ export default function SalesAccountsTeamPage() {
 
             {/* ================= RIGHT SECTION ================= */}
             <div className="flex flex-col sm:flex-row w-full lg:w-auto items-stretch sm:items-center justify-start lg:justify-end gap-3">
+              {/* Only for users with KTAHV Operations Report → View (ktahv_opration_report column). */}
+              {hasPermission("ktahv_opration_report.view") && (
               <Button
                 type="button"
                 onClick={() => router.push("/fms/bookings/team/operations-report")}
@@ -5901,6 +5903,7 @@ export default function SalesAccountsTeamPage() {
                 <BarChart3 className="h-4 w-4 text-teal-700" />
                 <span>Operations &amp; Occupancy Report</span>
               </Button>
+              )}
               <div
                 className="
             w-full sm:w-auto

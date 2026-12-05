@@ -2131,6 +2131,13 @@ export const PAGE_PERMISSIONS_MODULES: PagePermissionModule[] = [
     actions: ["view", "edit", "delete", "create"],
     description: "Daily PI review, accounts audit & status tracking",
   },
+  {
+    key: "ktahv_opration_report",
+    label: "KTAHV Operations Report",
+    category: "FMS & Booking Systems",
+    actions: ["view"],
+    description: "Live occupancy, room board, arrivals, departures & revenue report",
+  },
 
   // 4. DialShree & AI Voice
   {

@@ -305,7 +305,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
 
   const fmsSubMenu = [
     { name: "KTAHV Booking FMS", href: "/fms/bookings/team", icon: Users, permission: "team.view", description: "KTAHV booking management" },
-    { name: "KTAHV Operations Report", href: "/fms/bookings/team/operations-report", icon: BarChart3, permission: "team.view", description: "Live occupancy, room board, arrivals, departures & revenue report" },
+    { name: "KTAHV Operations Report", href: "/fms/bookings/team/operations-report", icon: BarChart3, permission: "ktahv_opration_report.view", description: "Live occupancy, room board, arrivals, departures & revenue report" },
     { name: "Villa Raag Booking FMS", href: "/fms/bookings/villa-raag", icon: Home, permission: "villa_raag.view", description: "Villa Raag FMS" },
     { name: "Booking PI Review Tracker", href: "/fms/booking-pi-review-tracker", icon: Receipt, permission: "ktahv_pi_audit_tracker.view", description: "Daily PI review & accounts audit" },
     { name: "Pending Aging Tracker", href: "/fms/bookings/pending-aging", icon: Clock, permission: "team.view", description: "KTAHV pending stage aging by employee" },

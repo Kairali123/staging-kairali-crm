@@ -53,6 +53,7 @@ export const PERMISSION_MODULE_COLUMNS = [
   'dialshree_menu',
   'sales_calling',
   'ktahv_pi_audit_tracker',
+  'ktahv_opration_report',
   'good_lead_leakage',
   'marketing_daily_report',
   'daily_sales_alert',
