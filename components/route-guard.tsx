@@ -26,7 +26,7 @@ const pagePermissions: Record<string, string> = {
   '/fms/bookings/villa-raag': 'villa_raag.view',
   '/fms/bookings/employee-wise': 'bookings.view',
   '/fms/bookings/team': 'team.view',
-  '/fms/bookings/team/operations-report': 'team.view',
+  '/fms/bookings/team/operations-report': 'ktahv_opration_report.view',
   '/fms/bookings/new': 'bookings.view',
   '/fms/bookings/verified': 'bookings.view',
   '/fms/bookings/unverified': 'bookings.view',
@@ -321,6 +321,14 @@ export default function RouteGuard({ children }: { children: React.ReactNode }) 
       if (!hasAccess) {
         router.replace('/access-denied')
         return
+      }
+      return
+    }
+
+    // Lead Lost Monitor: managed by the lead_lost_monitor column (Users → Lead Lost Monitor → View)
+    if (cleanPath === '/lead-lost-monitor' || cleanPath.startsWith('/lead-lost-monitor/')) {
+      if (!hasPermission('lead_lost_monitor.view')) {
+        router.replace('/access-denied')
       }
       return
     }

@@ -2131,6 +2131,13 @@ export const PAGE_PERMISSIONS_MODULES: PagePermissionModule[] = [
     actions: ["view", "edit", "delete", "create"],
     description: "Daily PI review, accounts audit & status tracking",
   },
+  {
+    key: "ktahv_opration_report",
+    label: "KTAHV Operations Report",
+    category: "FMS & Booking Systems",
+    actions: ["view"],
+    description: "Live occupancy, room board, arrivals, departures & revenue report",
+  },
 
   // 4. DialShree & AI Voice
   {
@@ -2233,6 +2240,13 @@ export const PAGE_PERMISSIONS_MODULES: PagePermissionModule[] = [
     category: "AI Voice & DialShree",
     actions: ["view", "viewAll", "edit", "viewSelf"],
     description: "Track unmatched and lost leads sent to KServe AI voice",
+  },
+  {
+    key: "lead_lost_monitor",
+    label: "Lead Lost Monitor",
+    category: "AI Voice & DialShree",
+    actions: ["view"],
+    description: "CRM reconciliation: leads lost between Direct, Medium, Buffer and CRM",
   },
   {
     key: "dialshree_lead_lost",
