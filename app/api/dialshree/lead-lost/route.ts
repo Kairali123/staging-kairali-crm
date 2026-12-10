@@ -182,7 +182,23 @@ export async function GET(request: NextRequest) {
 
             const total = filteredLeads.length;
             const totalPages = Math.max(1, Math.ceil(total / perPage));
-            const paginated = filteredLeads.slice((page - 1) * perPage, page * perPage).map(toPublicLead);
+            // includeLogs=1 (Excel export only) adds every call log of each lead, oldest first.
+            const includeLogs = wantAll && searchParams.get("includeLogs") === "1";
+            const paginated = filteredLeads.slice((page - 1) * perPage, page * perPage).map(r => !includeLogs ? toPublicLead(r) : {
+                ...toPublicLead(r),
+                logs: r.logs.map((l: any) => ({
+                    log_id: l.rowId,
+                    log_time: l.received_date,
+                    call_start_time: l.call_start_time,
+                    call_end_time: l.call_end_time,
+                    duration_sec: l.duration_sec,
+                    outcome: l.outcome,
+                    classification: l.classification,
+                    followup: l.followup_status,
+                    lead_category: l.calc_status,
+                    recording_url: l.ivr_url,
+                })),
+            });
 
             return NextResponse.json({
                 mode: reconciled.mode,

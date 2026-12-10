@@ -43,6 +43,19 @@ interface ReconciledLead {
     deciding: DecidingLog | null;
 }
 
+interface ExportLog {
+    log_id: number;
+    log_time: string;
+    call_start_time: string;
+    call_end_time: string;
+    duration_sec: number;
+    outcome: string;
+    classification: string;
+    followup: string;
+    lead_category: string;
+    recording_url: string;
+}
+
 interface DailySummaryRow {
     dayKey: string;
     sent: number;
@@ -753,13 +766,14 @@ export default function DialShreeLeadLostPage() {
 
     const hasActiveFilters = company !== "all" || disposition !== "all" || selectedDay !== "all" || search !== "";
 
-    // Export CSV
-    const handleExportCSV = async () => {
+    // Export Excel: 4 tabs (Sent Lead Summary, Lead-wise Call Logs, Last Disposition Summary,
+    // Disposition-wise Log Summary) for the active filters. Logs are oldest first, so the last one
+    // is the lead's latest call (ties broken by log ID, as in the reconciliation).
+    const handleExportExcel = async () => {
         if (!leads.length || exporting) return;
         setExporting(true);
-        // `leads` is only the current page; fetch every lead for the active filters in one request.
-        let allLeads: ReconciledLead[] = [];
         try {
+            // `leads` is only the current page; fetch every lead (with its logs) for the active filters.
             const params = new URLSearchParams();
             params.set("mode", "an");
             if (dateMode === "month") {
@@ -775,39 +789,66 @@ export default function DialShreeLeadLostPage() {
             if (activeTab === "hopper") params.set("status", "HOPPER_PENDING");
             else if (activeTab === "critical") params.set("status", "CRITICAL_LOST");
             params.set("perPage", "all");
+            params.set("includeLogs", "1");
             const res = await fetchLeads(params);
             if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`);
-            allLeads = (await res.json()).leads || [];
+            const allLeads: (ReconciledLead & { logs: ExportLog[] })[] = (await res.json()).leads || [];
+
+            const NO_LOG = "No Log Received";
+            const dispo = (o: string) => o.trim() || "(Blank)";
+            const dt = (v: string) => (v ? fmtDateTime(v) : "");
+
+            const summary = allLeads.map(l => {
+                const last = l.logs[l.logs.length - 1];
+                return [l.id, l.dialerLeadId || "", l.name_of_client, l.mobile, l.company, l.campaign_name, l.data_source,
+                    dt(l.sent_date), l.logs.length, last ? dt(last.log_time) : "", last ? dispo(last.outcome) : NO_LOG,
+                    verdictLabel(l), leadReason(l), l.daysPending];
+            });
+            const logRows = allLeads.flatMap(l => l.logs.map(g => [l.id, l.mobile, dt(l.sent_date), g.log_id, dt(g.log_time),
+                dt(g.call_end_time), g.duration_sec, dispo(g.outcome), g.classification, g.followup, g.lead_category, g.recording_url]));
+
+            // Tab 3: each lead counted once under its latest disposition.
+            const byLast = new Map<string, { leads: number; logs: number }>();
+            allLeads.forEach(l => {
+                const key = l.logs.length ? dispo(l.logs[l.logs.length - 1].outcome) : NO_LOG;
+                const row = byLast.get(key) || { leads: 0, logs: 0 };
+                row.leads++; row.logs += l.logs.length;
+                byLast.set(key, row);
+            });
+            // Tab 4: every log counted under its own disposition; unique leads per disposition.
+            const byDispo = new Map<string, { logs: number; leads: Set<ReconciledLead> }>();
+            allLeads.forEach(l => l.logs.forEach(g => {
+                const key = dispo(g.outcome);
+                const row = byDispo.get(key) || { logs: 0, leads: new Set<ReconciledLead>() };
+                row.logs++; row.leads.add(l);
+                byDispo.set(key, row);
+            }));
+            const lastRows = [...byLast].filter(([k]) => k !== NO_LOG).sort((a, b) => b[1].leads - a[1].leads).map(([k, v]) => [k, v.leads, v.logs]);
+            if (byLast.has(NO_LOG)) lastRows.push([NO_LOG, byLast.get(NO_LOG)!.leads, 0]);
+            const dispoRows = [...byDispo].sort((a, b) => b[1].logs - a[1].logs).map(([k, v]) => [k, v.logs, v.leads.size]);
+            const total = (rows: any[][], cols: number[]) => ["Total", ...cols.map(c => rows.reduce((n, r) => n + r[c], 0))];
+
+            const XLSX = await import("xlsx");
+            const wb = XLSX.utils.book_new();
+            const add = (name: string, header: string[], rows: any[][], widths: number[]) => {
+                const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+                ws["!cols"] = widths.map(wch => ({ wch }));
+                XLSX.utils.book_append_sheet(wb, ws, name);
+            };
+            add("Sent Lead Summary", ["Enquiry ID", "Dialer Lead ID", "Client Name", "Mobile", "Company", "Campaign", "Data Source", "Sent Date",
+                "Total Logs Received", "Last Log Date", "Last Disposition", "Status", "Reason", "No. of Days"], summary,
+                [14, 14, 22, 14, 14, 20, 16, 20, 10, 20, 26, 16, 40, 8]);
+            add("Lead-wise Call Logs", ["Enquiry ID", "Mobile", "Sent Date", "Log ID", "Log Date", "Call End", "Duration (sec)",
+                "Disposition", "Call Status", "Followup", "Lead Category", "Recording URL"], logRows,
+                [14, 14, 20, 10, 20, 20, 10, 26, 12, 16, 16, 40]);
+            add("Last Disposition Summary", ["Last Disposition", "Number of Leads", "Total Logs for These Leads"],
+                [...lastRows, total(lastRows, [1, 2])], [30, 16, 24]);
+            add("Disposition-wise Log Summary", ["Disposition", "Total Logs Received", "Unique Leads"],
+                [...dispoRows, total(dispoRows, [1])], [30, 18, 14]);
+            XLSX.writeFile(wb, `dialshree_lead_logs_${windowInfo?.label || "export"}.xlsx`);
         } catch (e: any) {
             setError(e.message || "Failed to export");
-            setExporting(false);
-            return;
         }
-        const headers = ["Enquiry ID", "Dialer Sent Lead ID", "Client Name", "Mobile", "Company", "Campaign", "Data Source", "Sent Date", "No. of Days", "Status", "Call Count", "Outcome", "Call Status", "Reason"];
-        const rows = allLeads.map(l => [
-            l.id,
-            l.dialerLeadId,
-            l.name_of_client,
-            l.mobile,
-            l.company,
-            l.campaign_name,
-            l.data_source,
-            l.sent_date ? fmtDateTime(l.sent_date) : "",
-            l.daysPending,
-            verdictLabel(l),
-            l.callCount,
-            l.deciding ? l.deciding.outcome : "",
-            l.deciding ? l.deciding.call_status : "",
-            leadReason(l)
-        ]);
-        const csvContent = [headers.join(","), ...rows.map(e => e.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
-        const url = URL.createObjectURL(new Blob(["﻿" + csvContent], { type: "text/csv;charset=utf-8;" }));
-        const link = document.createElement("a");
-        link.setAttribute("href", url);
-        link.setAttribute("download", `dialshree_reconciliation_${windowInfo?.label || "export"}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
         setExporting(false);
     };
 
@@ -973,7 +1014,7 @@ export default function DialShreeLeadLostPage() {
                     </button>
 
                     <button
-                        onClick={handleExportCSV}
+                        onClick={handleExportExcel}
                         disabled={loading || exporting || leads.length === 0}
                         style={{
                             height: 36,
@@ -987,7 +1028,7 @@ export default function DialShreeLeadLostPage() {
                             color: "#fff"
                         }}
                     >
-                        {exporting ? "⏳ Exporting…" : "📥 Export CSV"}
+                        {exporting ? "⏳ Exporting…" : "📥 Export Excel"}
                     </button>
 
                     {canUploadHopper && <>
