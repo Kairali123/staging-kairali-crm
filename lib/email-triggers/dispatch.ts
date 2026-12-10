@@ -179,6 +179,37 @@ export async function buildEmail(t:Trigger,at:number){
    hasData=reportData.totals.allChatsCombined>0||reportData.totals.totalConversions>0
    html=renderAiChatWeeklyEmailHtml(reportData,{appUrl,includeDetails:t.reportDetail!=='Summary only'})
   }
+  else if(t.reportId==='lead-lost-actual-alert'){
+   reportTitle='Lead Lost Monitor — Daily Actual Lost Alert'
+   reportSlug='Lead-Lost-Actual-Alert'
+   const appUrl=process.env.NEXT_PUBLIC_APP_URL||'https://staging-kairali-crm.vercel.app'
+   const {loadPendingLeadLostDates,markLeadLostEmailSent}=await import('./load-lead-lost-actual')
+   const {buildLeadLostActualAlertEmail,buildLeadLostActualSubject}=await import('./templates/lead-lost-actual-alert')
+   const pending=await loadPendingLeadLostDates({
+    period:t.period,
+    selectedDate:t.previewDate,
+    sinceDate:t.start,
+    company:t.company,
+    lookbackDays:2,
+    at,
+   })
+   hasData=pending.length>0
+   const pNote=(s:string,summaryDate:string)=>(s||'').trim()?'<div style="padding:18px 24px;white-space:pre-wrap;font:14px/1.8 Arial">'+esc(s.replaceAll('{{report_date}}',summaryDate).replaceAll('{{company_name}}',t.company).replaceAll('{{recipient_name}}','Team'))+'</div>':''
+   const recipientCount=[t.to,t.cc,t.bcc].flatMap(x=>x.split(',').filter(y=>y.trim())).length
+   messages=pending.map(summary=>{
+    const itemSubject=buildLeadLostActualSubject(t.subject,summary,t.company)
+    let itemHtml=buildLeadLostActualAlertEmail(summary,appUrl,{includeDetails:t.reportDetail!=='Summary only'})
+    itemHtml=itemHtml.includes('<!--email-intro-->')
+     ?itemHtml.replace('<!--email-intro-->',()=>pNote(t.intro,summary.date)).replace('<!--email-closing-->',()=>pNote(t.closing,summary.date))
+     :itemHtml.replace(/(<body[^>]*>)/,'$1'+pNote(t.intro,summary.date)).replace('</body>',pNote(t.closing,summary.date)+'</body>')
+    return {
+     subject:itemSubject,
+     html:itemHtml,
+     afterAccepted:()=>markLeadLostEmailSent(summary,{triggerId:t.id,companyScope:t.company,recipientCount,subject:itemSubject}),
+    }
+   })
+   html=messages[0]?.html||''
+  }
   else{
    throw new Error(`Unhandled email trigger report template: "${t.reportId}"`)
   }
@@ -188,7 +219,7 @@ export async function buildEmail(t:Trigger,at:number){
    html=html.includes('<!--email-intro-->')?html.replace('<!--email-intro-->',()=>p(t.intro)).replace('<!--email-closing-->',()=>p(t.closing)):html.replace(/(<body[^>]*>)/,'$1'+p(t.intro)).replace('</body>',p(t.closing)+'</body>')
   }
   // booking-pi-review-alert and kserve-lead-lost-alert and sales-call-audit skip JPEG rendering — they use inline HTML tables
-  if(t.reportId!=='client-assigned-doctor-report'&&t.reportId!=='trigger-health-digest'&&t.reportId!=='sales-call-audit'&&t.reportId!=='kserve-lead-lost-alert'&&t.reportId!=='dialshree-lead-lost-alert'&&t.reportId!=='kserve-daily-call-audit-feedback-alert'&&t.reportId!=='booking-pi-review-alert'&&t.reportId!=='ktahv-daily-sales-report'&&t.reportId!=='riya-sharma-ai-report'&&t.reportId!=='website-enquiry-alert'&&t.reportId!=='ai-chat-weekly-report'){
+  if(t.reportId!=='client-assigned-doctor-report'&&t.reportId!=='trigger-health-digest'&&t.reportId!=='sales-call-audit'&&t.reportId!=='kserve-lead-lost-alert'&&t.reportId!=='dialshree-lead-lost-alert'&&t.reportId!=='kserve-daily-call-audit-feedback-alert'&&t.reportId!=='booking-pi-review-alert'&&t.reportId!=='ktahv-daily-sales-report'&&t.reportId!=='riya-sharma-ai-report'&&t.reportId!=='website-enquiry-alert'&&t.reportId!=='ai-chat-weekly-report'&&t.reportId!=='lead-lost-actual-alert'){
    try{
     const {renderJPEG}=await import('@/lib/whatsapp-triggers/render')
     if(typeof renderJPEG==='function'){

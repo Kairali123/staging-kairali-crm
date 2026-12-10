@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { dispatchDue } from '@/lib/email-triggers/dispatch'
 import { readState, transaction } from '@/lib/email-triggers/store'
 import { seedAiChatWeeklyTrigger, AI_CHAT_WEEKLY_REPORT_ID } from '@/lib/email-triggers/ai-chat-weekly-default'
+import { seedLeadLostActualTrigger, LEAD_LOST_ACTUAL_REPORT_ID } from '@/lib/email-triggers/lead-lost-actual-default'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -50,6 +51,9 @@ async function handleRequest(req: NextRequest) {
     const curState = await readState()
     if (!curState.triggers.some(t => t.reportId === AI_CHAT_WEEKLY_REPORT_ID) && !curState.seedSuppressed?.includes(AI_CHAT_WEEKLY_REPORT_ID) && curState.triggers.length < 100) {
       await transaction(s => { seedAiChatWeeklyTrigger(s); return s })
+    }
+    if (!curState.triggers.some(t => t.reportId === LEAD_LOST_ACTUAL_REPORT_ID) && !curState.seedSuppressed?.includes(LEAD_LOST_ACTUAL_REPORT_ID) && curState.triggers.length < 100) {
+      await transaction(s => { seedLeadLostActualTrigger(s); return s })
     }
     const result = await dispatchDue()
     return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })

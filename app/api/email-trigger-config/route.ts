@@ -11,6 +11,7 @@ import { seedDoctorAssignmentDraft } from '@/lib/email-triggers/doctor-assignmen
 import { seedTriggerHealthDraft } from '@/lib/email-triggers/trigger-health-default'
 import { seedKserveFeedbackTrigger, KSERVE_FEEDBACK_REPORT_ID } from '@/lib/email-triggers/kserve-feedback-default'
 import { seedAiChatWeeklyTrigger, AI_CHAT_WEEKLY_REPORT_ID } from '@/lib/email-triggers/ai-chat-weekly-default'
+import { seedLeadLostActualTrigger, LEAD_LOST_ACTUAL_REPORT_ID } from '@/lib/email-triggers/lead-lost-actual-default'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -378,6 +379,9 @@ export async function GET(req: NextRequest) {
     }
     if (!state.triggers.some(t => t.reportId === AI_CHAT_WEEKLY_REPORT_ID) && !state.seedSuppressed?.includes(AI_CHAT_WEEKLY_REPORT_ID) && state.triggers.length < 100) {
       state = await transaction(s => { seedAiChatWeeklyTrigger(s); return s })
+    }
+    if (!state.triggers.some(t => t.reportId === LEAD_LOST_ACTUAL_REPORT_ID) && !state.seedSuppressed?.includes(LEAD_LOST_ACTUAL_REPORT_ID) && state.triggers.length < 100) {
+      state = await transaction(s => { seedLeadLostActualTrigger(s); return s })
     }
     if (!process.env.VERCEL) {
       try {

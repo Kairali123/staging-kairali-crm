@@ -16,6 +16,7 @@ export const emailReportTemplates = {
   'website-enquiry-alert': { name: 'Website Lead & Online PPC Enquiry Alert', path: '/api/website-enquiry-alert-preview' },
   'kserve-daily-call-audit-feedback-alert': { name: 'Kserve Daily call Audit Feedback Alert', path: '/api/kserve-feedback-alert-preview' },
   'ai-chat-weekly-report': { name: 'AI Chat Weekly Consolidated Report', path: '/ai-chat-reports' },
+  'lead-lost-actual-alert': { name: 'Lead Lost Monitor — Daily Actual Lost Alert', path: '/api/lead-lost-actual-alert-preview' },
 } as const
 export type EmailReportId = keyof typeof emailReportTemplates
 /** Names this report was saved under before it was renamed; still accepted and shown under the current name. */

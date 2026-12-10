@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),ts=require('typescript'),vm=require('node:vm');
-function setup(){const root=fs.mkdtempSync(path.join(os.tmpdir(),'email-trigger-test-')),cache={};function load(file){file=path.resolve(file);if(cache[file])return cache[file].exports;const module={exports:{}};cache[file]=module;const req=id=>{if(id.startsWith('@/lib/')&&!id.includes('email-triggers'))return id.includes('marketing-report-email')?{marketingMailConfig:()=>({configured:true})}:{};if(id==='nodemailer')return {};if(id.startsWith('./load-'))return {};if(id.startsWith('.'))return load(path.resolve(path.dirname(file),id+'.ts'));return require(id)};const js=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021,esModuleInterop:true}}).outputText;vm.runInNewContext(js,{module,exports:module.exports,require:req,process:{...process,env:{},cwd:()=>root},Buffer,console,Date,setTimeout});return module.exports}return {load,root,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})}}
+function setup(){const root=fs.mkdtempSync(path.join(os.tmpdir(),'email-trigger-test-')),cache={};function load(file){file=path.resolve(file);if(cache[file])return cache[file].exports;const module={exports:{}};cache[file]=module;const req=id=>{if(id==='@/app/api/lead-loss/route')return {GET:async()=>({ok:true,json:async()=>({live:true,rows:[]})})};if(id.startsWith('@/lib/')&&!id.includes('email-triggers'))return id.includes('marketing-report-email')?{marketingMailConfig:()=>({configured:true})}:{};if(id==='nodemailer')return {};if(id.startsWith('./load-'))return {};if(id.startsWith('.'))return load(path.resolve(path.dirname(file),id+'.ts'));return require(id)};const js=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2021,esModuleInterop:true}}).outputText;vm.runInNewContext(js,{module,exports:module.exports,require:req,process:{...process,env:{},cwd:()=>root},Buffer,console,Date,setTimeout});return module.exports}return {load,root,cleanup:()=>fs.rmSync(root,{recursive:true,force:true})}}
 const env=setup(),schedule=env.load('lib/email-triggers/schedule.ts');
 const base={frequency:'Daily',time:'09:00',custom:'09:00, 13:30, 18:00',interval:'6',weekday:'Monday',monthday:'Last day',timezone:'Asia/Kolkata',start:'2026-09-14',end:''};
 test('daily IST schedule and exact-run boundary',()=>{assert.equal(schedule.nextRun(base,Date.parse('2026-09-14T03:29Z')),'2026-09-14T03:30:00.000Z');assert.equal(schedule.nextRun(base,Date.parse('2026-09-14T03:30Z')),'2026-09-15T03:30:00.000Z')});
@@ -133,4 +133,108 @@ test('ai-chat-weekly-report trigger auto-seeds active weekly Monday 09:00 IST sc
  assert.equal(seedAiChatWeeklyTrigger(s),false);
  removeTrigger(s,t.id,t.revision);
  assert.equal(seedAiChatWeeklyTrigger(s),false);
+});
+
+test('lead-lost-actual-alert auto-seeds active hourly trigger and stays suppressed after delete',()=>{
+ const {seedLeadLostActualTrigger}=env.load('lib/email-triggers/lead-lost-actual-default.ts');
+ const schema=env.load('lib/email-triggers/schema.ts').triggerSchema;
+ const {removeTrigger}=env.load('lib/email-triggers/delete.ts');
+ const s={version:1,triggers:[],runs:[]};
+ assert.equal(seedLeadLostActualTrigger(s,new Date('2026-12-10T04:15:00Z')),true);
+ const t=s.triggers[0];
+ assert.equal(t.reportId,'lead-lost-actual-alert');
+ assert.equal(t.name,'Lead Lost Monitor — Daily Actual Lost Alert');
+ assert.equal(t.frequency,'Hourly');
+ assert.equal(t.interval,'1');
+ assert.equal(t.status,'Active');
+ assert.equal(t.condition,'Only when data is available');
+ assert.equal(t.to,'sysadmin@kairali.com');
+ assert.equal(schema.safeParse(t).success,true);
+ assert.equal(seedLeadLostActualTrigger(s),false);
+ removeTrigger(s,t.id,t.revision);
+ assert.equal(seedLeadLostActualTrigger(s),false);
+});
+
+test('lead-lost-actual-alert aggregates per-date sources, renders HTML, and deduplicates 1 email per date',async()=>{
+ const x=setup();
+ try{
+  const tpl=x.load('lib/email-triggers/templates/lead-lost-actual-alert.ts');
+  const loader=x.load('lib/email-triggers/load-lead-lost-actual.ts');
+  const mockRows=[
+   {
+    date:'2026-12-10',
+    company:'Kairali Ayurvedic Product',
+    source:'IVR',
+    direct:24,medium:24,buffer:18,crm:18,
+    directMediumGap:0,unexplainedMediumGap:3,masterCrmLost:0,
+    records:[
+     {id:'fea89aa9-d797-4807-b592-3ae619308f02',name:'Unnamed lead',phone:'7561817213',email:'',date:'2026-12-10',status:'Lost',mediumBufferLost:true,reason:'No earlier forwarded lead matched'},
+     {id:'fa96525c-c644-45c3-ae79-a4078c419183',name:'Unnamed lead',phone:'9537937824',email:'',date:'2026-12-10',status:'Lost',mediumBufferLost:true,reason:'No earlier forwarded lead matched'},
+     {id:'1e4d65e3-3acd-4710-8d4d-4be745d495e8',name:'Unnamed lead',phone:'8400990035',email:'',date:'2026-12-10',status:'Lost',mediumBufferLost:true,reason:'No earlier forwarded lead matched'},
+     {id:'dup-1',name:'Dup',phone:'9999999999',date:'2026-12-10',status:'Duplicate',expectedDuplicateGap:true},
+    ],
+   },
+   {
+    date:'2026-12-10',
+    company:'Kairali Ayurvedic Product',
+    source:'Others',
+    direct:4,medium:0,buffer:0,crm:0,
+    directMediumGap:4,unexplainedMediumGap:0,masterCrmLost:0,
+    records:[],
+   },
+   {
+    date:'2026-12-09',
+    company:'Kairali The Ayurvedic Healing Village',
+    source:'Facebook',
+    direct:10,medium:10,buffer:9,crm:8,
+    directMediumGap:0,unexplainedMediumGap:0,masterCrmLost:1,
+    records:[
+     {id:'fb-gap3-1',name:'Lead <script>x</script>',phone:'9876543210',date:'2026-12-09',status:'Delayed',masterCrmLost:true},
+    ],
+   },
+  ];
+
+  const pendingFirst=await loader.loadPendingLeadLostDates({
+   period:'Today',
+   company:'All companies',
+   lookbackDays:2,
+   at:Date.parse('2026-12-10T05:00:00Z'),
+   fetchRows:async()=>mockRows,
+  });
+  assert.equal(pendingFirst.length,2);
+  assert.equal(pendingFirst[0].date,'2026-12-09');
+  assert.equal(pendingFirst[0].totalActualLost,1);
+  assert.equal(pendingFirst[1].date,'2026-12-10');
+  assert.equal(pendingFirst[1].totalActualLost,3);
+  assert.equal(pendingFirst[1].affectedSources.length,1);
+  assert.equal(pendingFirst[1].affectedSources[0].source,'IVR');
+  assert.equal(pendingFirst[1].lostLeads.length,3);
+
+  const subject=tpl.buildLeadLostActualSubject('[Lead Lost Alert] {{report_date}} — {{actual_lost_count}} Actual Lost ({{lost_sources}})',pendingFirst[1],'All companies');
+  assert.equal(subject,'[Lead Lost Alert] 2026-12-10 — 3 Actual Lost (Kairali Ayurvedic Product - IVR (3))');
+
+  const html=tpl.buildLeadLostActualAlertEmail(pendingFirst[1],'https://staging-kairali-crm.vercel.app');
+  assert.ok(html.includes('Kairali Ayurvedic Product'));
+  assert.ok(html.includes('IVR'));
+  assert.ok(html.includes('fea89aa9-d797-4807-b592-3ae619308f02'));
+  assert.ok(html.includes('/lead-lost-monitor?date=2026-12-10'));
+
+  const htmlEscaped=tpl.buildLeadLostActualAlertEmail(pendingFirst[0],'https://staging-kairali-crm.vercel.app');
+  assert.ok(htmlEscaped.includes('&lt;script&gt;'));
+  assert.ok(!htmlEscaped.includes('<script>x</script>'));
+
+  // Mark 2026-12-10 as sent -> next run must NOT return 2026-12-10 again (1 email per date)
+  await loader.markLeadLostEmailSent(pendingFirst[1],{triggerId:'t-ll',companyScope:'All companies',recipientCount:1,subject});
+  const pendingSecond=await loader.loadPendingLeadLostDates({
+   period:'Today',
+   company:'All companies',
+   lookbackDays:2,
+   at:Date.parse('2026-12-10T06:00:00Z'),
+   fetchRows:async()=>mockRows,
+  });
+  assert.equal(pendingSecond.length,1);
+  assert.equal(pendingSecond[0].date,'2026-12-09');
+ }finally{
+  x.cleanup();
+ }
 });

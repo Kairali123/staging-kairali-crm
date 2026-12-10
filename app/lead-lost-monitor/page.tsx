@@ -751,6 +751,7 @@ export default function Home() {
         <div className="topbar-actions">
           <button type="button" onClick={() => openDetailed("Open incidents", x => x.status !== "Resolved")}>! Incidents {summary.breaches + openLoss}</button>
           <button type="button" onClick={() => openDetailed("Duplicate proof", x => x.validDuplicate ?? Boolean(x.original))}>⌘ Duplicate proof</button>
+          <a href={`/settings/automation/email-triggers?report=lead-lost-actual-alert${date !== "All dates" ? `&date=${encodeURIComponent(date)}` : ""}`} style={{ display: "inline-flex", alignItems: "center", gap: "6px", border: "1px solid #dce5ea", background: "#fff", color: "#12202f", borderRadius: "8px", padding: "8px 12px", fontSize: "12px", fontWeight: 700, textDecoration: "none" }}>✉ Email Alert Config</a>
         </div>
         <div className="top-actions">
           <span className={`mode ${payload?.live ? "live" : "demo"}`}><i/>{payload?.live ? "LIVE DATA" : payload ? "SOURCE ERROR" : "CONNECTING"}</span>
