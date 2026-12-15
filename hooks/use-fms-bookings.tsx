@@ -147,9 +147,15 @@ export interface Booking {
   arrivalTime?: string
   arrivalMode?: string
   arrivalPickup?: string
+  arrivalRemarks?: string
   departureTime?: string
   departureMode?: string
   departurePickup?: string
+  departureRemarks?: string
+  companyName?: string
+  attendeesBystander?: string
+  packageType?: string
+  narration?: string
   mlFinalStatus?: string
   mlRemarks?: string
   isEditedOneTime?: boolean
@@ -491,9 +497,15 @@ export function useBookings() {
               arrivalTime: item?.travelDetails?.arrivalTime || "",
               arrivalMode: item?.travelDetails?.arrivalMode || "",
               arrivalPickup: item?.travelDetails?.arrivalPickup || "",
+              arrivalRemarks: item?.travelDetails?.arrivalRemarks || "",
               departureTime: item?.travelDetails?.departureTime || "",
               departureMode: item?.travelDetails?.departureMode || "",
               departurePickup: item?.travelDetails?.departurePickup || "",
+              departureRemarks: item?.travelDetails?.departureRemarks || "",
+              companyName: item?.companyName || "",
+              attendeesBystander: item?.attendeesBystander || "",
+              packageType: item?.packageType || "",
+              narration: item?.narration || "",
 
               mlFinalStatus: item?.mlDetails?.mlFinalStatus || "",
               mlRemarks: item?.mlDetails?.mlRemarks || "",

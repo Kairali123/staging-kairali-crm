@@ -103,6 +103,75 @@ export interface CollectionTodayDetail {
   kind: "advance" | "bill";
 }
 
+export interface MonthDaySummary {
+  dateKey: string;
+  dayNumber: number;
+  weekday: string;
+  occupiedRooms: number;
+  occupancyPct: number;
+  arrivals: number;
+  departures: number;
+  isToday: boolean;
+  isPast: boolean;
+  isFuture: boolean;
+}
+
+export interface DailyOccupancySheetRow {
+  slNo: number | null;
+  villaNo: string;
+  isCompanionRow: boolean;
+  bookingId: string;
+  ipId: string;
+  patientName: string;
+  genderCode: string;
+  pax: number;
+  bystanderName: string;
+  bystanderPax: number | "";
+  nation: string;
+  admissionLabel: string;
+  dischargeLabel: string;
+  treatmentPackageCode: string;
+  treatmentPackageFull: string;
+  company: string;
+  advanceCollectedLabel: string;
+  invoiceLabel: string;
+  balanceToCollectLabel: string;
+  pendingInr: number;
+  remarks: string;
+}
+
+export interface DailyOccupancyManagementRow {
+  slNo: number;
+  villaNo: string;
+  bookingId: string;
+  name: string;
+  genderCode: string;
+  pax: number;
+  nation: string;
+  occDateLabel: string;
+  depDateLabel: string;
+  designation: string;
+}
+
+export interface DailyOccupancySheetData {
+  stayingInPatients: DailyOccupancySheetRow[];
+  expectedDischarges: DailyOccupancySheetRow[];
+  expectedAdmissions: DailyOccupancySheetRow[];
+  managementOccupied: DailyOccupancyManagementRow[];
+  totals: {
+    stayingRooms: number;
+    totalInPatients: number;
+    totalBystanders: number;
+    expectedDischargesRooms: number;
+    expectedDischargesPax: number;
+    expectedAdmissionsRooms: number;
+    expectedAdmissionsPax: number;
+    closingInPatients: number;
+    mtdInPatients: number;
+    mtdBookings: number;
+  };
+}
+
 export interface OperationsReportData {
   asOfKey: string;
   asOfLabel: string;
@@ -212,6 +281,10 @@ export interface OperationsReportData {
     unverifiedAccountsCount: number;
     pendingPaymentCount: number;
   };
+  monthLabel: string;
+  monthKey: string;
+  monthDays: MonthDaySummary[];
+  dailyOccupancySheet: DailyOccupancySheetData;
 }
 
 // ─── Date Utilities (Calendar-safe, IST-aligned) ──────────────────────────────
@@ -344,6 +417,28 @@ export function formatShortDDMMYYYY(dateKey: string): string {
   if (!dateKey) return "-";
   const [y, m, d] = dateKey.split("-");
   return `${d}-${m}-${y}`;
+}
+
+export function formatSheetDate(dateKey: string): string {
+  if (!dateKey) return "-";
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = pad2(d);
+  const mon = dt.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  const yr = String(y).slice(-2);
+  return `${day}-${mon}-${yr}`;
+}
+
+export function formatMonthYearLabel(monthKey: string): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, 1));
+  return dt.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+export function shiftMonthKey(monthKey: string, deltaMonths: number): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1 + deltaMonths, 1));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}`;
 }
 
 function getWeekdayShort(dateKey: string): string {
@@ -1165,5 +1260,223 @@ export function buildOperationsReport(
     purposeMix,
     tariffAuditRows,
     tariffAuditTotals,
+    monthLabel: formatMonthYearLabel(asOfKey.slice(0, 7)),
+    monthKey: asOfKey.slice(0, 7),
+    monthDays: (() => {
+      const todayKey = getTodayIstKey();
+      const [yStr, mStr] = asOfKey.slice(0, 7).split("-");
+      const yearNum = Number(yStr);
+      const monthNum = Number(mStr);
+      const daysInMonth = new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate();
+      const list: MonthDaySummary[] = [];
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dk = `${yStr}-${mStr}-${pad2(day)}`;
+        const ns = computeNightStats(dk);
+        list.push({
+          dateKey: dk,
+          dayNumber: day,
+          weekday: getWeekdayShort(dk),
+          occupiedRooms: ns.occupiedRooms,
+          occupancyPct: ns.occupancyPct,
+          arrivals: ns.arrivals,
+          departures: ns.departures,
+          isToday: dk === todayKey,
+          isPast: dk < todayKey,
+          isFuture: dk > todayKey,
+        });
+      }
+      return list;
+    })(),
+    dailyOccupancySheet: (() => {
+      const isMgmtStay = (s: OperationsBookingSummary) => {
+        const hay = `${s.booking.clientCategory || ""} ${s.booking.clientType || ""} ${s.booking.bookingType || ""} ${s.purposeOfStay || ""}`.toLowerCase();
+        return /\b(management|staff|rmo|gm|internal|complimentry|complimentary)\b/.test(hay) &&
+          s.totalAmountInr <= 0;
+      };
+
+      const formatNativeMoney = (amt: number, cur: string) => {
+        if (!amt || Math.round(amt) <= 0) return "0";
+        const c = (cur || "INR").trim().toUpperCase();
+        const formatted = c === "INR"
+          ? Math.round(amt).toLocaleString("en-IN")
+          : Math.round(amt).toLocaleString("en-US");
+        return `${formatted} ${c}`;
+      };
+
+      const shortPkgCode = (s: OperationsBookingSummary): string => {
+        const p = (s.programmeName || "").toLowerCase();
+        if (s.totalAmountInr <= 0 && /compliment/i.test(`${s.programmeName} ${s.booking.clientCategory || ""}`)) {
+          return "Complimentry";
+        }
+        if (p.includes("rejuvenation") && p.includes("detox")) return "R&D";
+        if (p.includes("panchakarma")) return "PT";
+        if (p.includes("preventive") || p.includes("regenerative")) return "P&R";
+        if (p.includes("weight")) return "WM";
+        if (p.includes("joint") || p.includes("arthritis")) return "JR";
+        if (p.includes("stress")) return "SR";
+        if (p.includes("personalized") || p.includes("customized")) return "PCH";
+        if (p.includes("back pain") || p.includes("spine")) return "BPR";
+        if (p.includes("addiction")) return "AR";
+        if (s.programmeName && s.programmeName !== "Ayurveda / General Stay") {
+          return s.programmeName.length > 18 ? `${s.programmeName.slice(0, 16)}…` : s.programmeName;
+        }
+        return "-";
+      };
+
+      const formatGender = (s: OperationsBookingSummary): string => {
+        const g = (s.booking.gender || "").trim().toUpperCase();
+        if (g.startsWith("M")) return "M";
+        if (g.startsWith("F")) return "F";
+        if (s.male > 0 && s.female === 0) return "M";
+        if (s.female > 0 && s.male === 0) return "F";
+        return "-";
+      };
+
+      const formatCompany = (s: OperationsBookingSummary): string => {
+        const compRaw = (s.booking.companyName || "").trim();
+        const srcRaw = (s.booking.dataSource || s.source || "").trim();
+        const ag = (s.agent || "").trim();
+        const base = compRaw && compRaw !== "-"
+          ? compRaw
+          : srcRaw && srcRaw !== "-"
+          ? (/direct|online|website/i.test(srcRaw) ? "HO" : srcRaw)
+          : "HO";
+        if (!ag || ag === "-" || base.toLowerCase().includes(ag.toLowerCase())) {
+          return base;
+        }
+        return `${base} / ${ag}`;
+      };
+
+      const buildRemarks = (s: OperationsBookingSummary, mode: "staying" | "discharge" | "admission"): string => {
+        const b = s.booking;
+        if (mode === "discharge") {
+          const parts = [
+            b.departurePickup && b.departurePickup !== "-" ? b.departurePickup : "",
+            b.departureMode && b.departureMode !== "-" ? b.departureMode : "",
+            b.departureTime && b.departureTime !== "-" ? `C/out @${b.departureTime}` : "",
+            b.departureRemarks || "",
+          ].filter(Boolean);
+          return parts.join(" · ") || s.specialRequests.join(" · ");
+        }
+        if (mode === "admission") {
+          const parts = [
+            b.arrivalPickup && b.arrivalPickup !== "-" ? `Pickup: ${b.arrivalPickup}` : "",
+            b.arrivalMode && b.arrivalMode !== "-" ? b.arrivalMode : "",
+            b.arrivalTime && b.arrivalTime !== "-" ? `@${b.arrivalTime}` : "",
+            b.arrivalRemarks || "",
+          ].filter(Boolean);
+          return parts.join(" · ") || s.specialRequests.join(" · ");
+        }
+        return [b.narration || "", ...s.specialRequests].filter(Boolean).join(" · ");
+      };
+
+      const toSheetRows = (
+        list: OperationsBookingSummary[],
+        mode: "staying" | "discharge" | "admission"
+      ): DailyOccupancySheetRow[] => {
+        const sorted = [...list].sort((a, b) => {
+          const cmp = a.primaryRoom.localeCompare(b.primaryRoom, undefined, { numeric: true });
+          if (cmp !== 0) return cmp;
+          if (b.totalAmountInr !== a.totalAmountInr) return b.totalAmountInr - a.totalAmountInr;
+          return a.guestName.localeCompare(b.guestName);
+        });
+        let slCounter = 0;
+        let lastVilla = "";
+        return sorted.map((s) => {
+          const villa = s.primaryRoom;
+          const isCompanionRow = villa !== "Unassigned" && villa === lastVilla;
+          if (!isCompanionRow) {
+            slCounter += 1;
+            lastVilla = villa;
+          }
+          const cur = (s.booking.currency || "INR").trim().toUpperCase();
+          const nativeInv = toNum(s.booking.originalAmount) || (cur === "INR" ? s.totalAmountInr : s.totalAmountInr / (CONVERSION_RATES[cur] ?? 1));
+          const nativeAdv = toNum(s.booking.amountRecieved ?? s.booking.receivedAmount);
+          const nativeBal = Math.max(0, nativeInv - nativeAdv);
+          const bysRaw = (s.booking.attendeesBystander || "").trim();
+          const hasBystanderName =
+            Boolean(bysRaw) &&
+            !["optional", "mandatory", "no", "na", "n/a", "-", "0", "none"].includes(bysRaw.toLowerCase());
+
+          return {
+            slNo: isCompanionRow ? null : slCounter,
+            villaNo: isCompanionRow ? "" : villa,
+            isCompanionRow,
+            bookingId: s.bookingId,
+            ipId: (s.booking.guestId || "").trim() || s.bookingId,
+            patientName: s.guestName,
+            genderCode: formatGender(s),
+            pax: s.pax,
+            bystanderName: hasBystanderName ? bysRaw : "",
+            bystanderPax: hasBystanderName ? 1 : "",
+            nation: s.country,
+            admissionLabel: formatSheetDate(s.checkInKey),
+            dischargeLabel: formatSheetDate(s.checkOutKey),
+            treatmentPackageCode: shortPkgCode(s),
+            treatmentPackageFull: s.programmeName,
+            company: formatCompany(s),
+            advanceCollectedLabel: formatNativeMoney(nativeAdv, cur),
+            invoiceLabel: formatNativeMoney(nativeInv, cur),
+            balanceToCollectLabel: formatNativeMoney(nativeBal, cur),
+            pendingInr: s.pendingInr,
+            remarks: buildRemarks(s, mode),
+          };
+        });
+      };
+
+      const stayingAll = stayingThroughList;
+      const mgmtStaying = stayingAll.filter(isMgmtStay);
+      const patientStaying = stayingAll.filter((s) => !isMgmtStay(s));
+
+      const stayingInPatients = toSheetRows(patientStaying, "staying");
+      const expectedDischarges = toSheetRows(departuresDueToday, "discharge");
+      const expectedAdmissions = toSheetRows(arrivalsToday, "admission");
+      const managementOccupied: DailyOccupancyManagementRow[] = mgmtStaying
+        .sort((a, b) => a.primaryRoom.localeCompare(b.primaryRoom, undefined, { numeric: true }))
+        .map((s, idx) => ({
+          slNo: idx + 1,
+          villaNo: s.primaryRoom,
+          bookingId: s.bookingId,
+          name: s.guestName,
+          genderCode: formatGender(s),
+          pax: s.pax,
+          nation: s.country,
+          occDateLabel: formatSheetDate(s.checkInKey),
+          depDateLabel: formatSheetDate(s.checkOutKey),
+          designation: s.booking.clientCategory || s.booking.purposeOfStay || "Management",
+        }));
+
+      const totalInPatients = stayingInPatients.reduce((acc, r) => acc + r.pax, 0);
+      const totalBystanders = stayingInPatients.reduce(
+        (acc, r) => acc + (typeof r.bystanderPax === "number" ? r.bystanderPax : 0),
+        0
+      );
+      const expectedDischargesPax = expectedDischarges.reduce((acc, r) => acc + r.pax, 0);
+      const expectedAdmissionsPax = expectedAdmissions.reduce((acc, r) => acc + r.pax, 0);
+
+      const monthStartKey = `${asOfKey.slice(0, 7)}-01`;
+      const mtdAdmissions = summaries.filter(
+        (s) => s.checkInKey >= monthStartKey && s.checkInKey <= asOfKey && !isMgmtStay(s)
+      );
+
+      return {
+        stayingInPatients,
+        expectedDischarges,
+        expectedAdmissions,
+        managementOccupied,
+        totals: {
+          stayingRooms: new Set(patientStaying.map((s) => s.primaryRoom)).size,
+          totalInPatients,
+          totalBystanders,
+          expectedDischargesRooms: new Set(departuresDueToday.map((s) => s.primaryRoom)).size,
+          expectedDischargesPax,
+          expectedAdmissionsRooms: new Set(arrivalsToday.map((s) => s.primaryRoom)).size,
+          expectedAdmissionsPax,
+          closingInPatients: totalInPatients + expectedAdmissionsPax,
+          mtdInPatients: mtdAdmissions.reduce((acc, s) => acc + s.pax, 0),
+          mtdBookings: mtdAdmissions.length,
+        },
+      };
+    })(),
   };
 }

@@ -59,6 +59,8 @@ import {
   formatInrFull,
   formatShortDDMMYYYY,
   getTodayIstKey,
+  shiftMonthKey,
+  type DailyOccupancySheetRow,
   type OperationsBookingSummary,
   type OperationsReportData,
   type RoomMasterItem,
@@ -300,6 +302,89 @@ export default function KtahvOperationsReportView({
     URL.revokeObjectURL(url);
   };
 
+  const exportOccupancySheetCsv = () => {
+    const sheet = report.dailyOccupancySheet;
+    const cols = [
+      "Sl.No",
+      "Villa No",
+      "IP ID",
+      "Patient Name",
+      "M/F",
+      "Pax",
+      "Bystander Name",
+      "Pax",
+      "Nation",
+      "Admission",
+      "Discharge",
+      "Treatment Package",
+      "Company",
+      "Advance Collected",
+      "Invoice",
+      "Balance to Collect",
+      "Remarks",
+    ];
+    const lines: string[][] = [];
+    const pushSection = (title: string, rows: DailyOccupancySheetRow[]) => {
+      lines.push([title]);
+      lines.push(cols);
+      rows.forEach((r) => {
+        lines.push([
+          r.slNo === null ? "" : String(r.slNo),
+          r.villaNo,
+          r.ipId,
+          r.patientName,
+          r.genderCode,
+          String(r.pax),
+          r.bystanderName,
+          r.bystanderPax === "" ? "" : String(r.bystanderPax),
+          r.nation,
+          r.admissionLabel,
+          r.dischargeLabel,
+          r.treatmentPackageCode,
+          r.company,
+          r.advanceCollectedLabel,
+          r.invoiceLabel,
+          r.balanceToCollectLabel,
+          r.remarks,
+        ]);
+      });
+      lines.push([]);
+    };
+
+    pushSection(`KTAHV - Daily Occupancy Report (${report.asOfLabel})`, sheet.stayingInPatients);
+    pushSection("Expected IP Discharges", sheet.expectedDischarges);
+    pushSection("Expected IP Admissions", sheet.expectedAdmissions);
+    lines.push(["Villas Occupied By Ktahv Management"]);
+    lines.push(["Sl.No", "Villa No", "Name", "M/F", "Pax", "Nation", "OCC.DATE", "DEP. DATE", "DESIGNATION"]);
+    sheet.managementOccupied.forEach((m) => {
+      lines.push([
+        String(m.slNo),
+        m.villaNo,
+        m.name,
+        m.genderCode,
+        String(m.pax),
+        m.nation,
+        m.occDateLabel,
+        m.depDateLabel,
+        m.designation,
+      ]);
+    });
+    lines.push([]);
+    lines.push(["TOTAL IN-PATIENTS", String(sheet.totals.totalInPatients)]);
+    lines.push(["TOTAL BY-STANDERS", String(sheet.totals.totalBystanders)]);
+    lines.push(["M.T.D IN-PATIENTS", String(sheet.totals.mtdInPatients)]);
+
+    const esc = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = lines.map((r) => r.map(esc).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `KTAHV-Daily-Occupancy-Report-${report.asOfKey}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const tabs: Array<{
     id: ReportTab;
     label: string;
@@ -468,7 +553,77 @@ export default function KtahvOperationsReportView({
             </div>
           </div>
 
-          {/* ── 8-Tab Horizontal Bar (matching uploaded reference) ──────── */}
+          {/* ── Full-Month Daily-Wise Date Tabs (Back-date & Future) ──── */}
+          <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center gap-2">
+            <div className="shrink-0 inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-1 py-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const prevMonth = shiftMonthKey(report.monthKey, -1);
+                  setAsOfKey(`${prevMonth}-01`);
+                }}
+                className="p-1 rounded hover:bg-white text-slate-600 hover:text-slate-900"
+                title="Previous Month"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="px-2 text-[11px] font-bold text-slate-800 whitespace-nowrap">
+                {report.monthLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextMonth = shiftMonthKey(report.monthKey, 1);
+                  setAsOfKey(`${nextMonth}-01`);
+                }}
+                className="p-1 rounded hover:bg-white text-slate-600 hover:text-slate-900"
+                title="Next Month"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5">
+              {report.monthDays.map((md) => {
+                const isSelected = md.dateKey === asOfKey;
+                return (
+                  <button
+                    key={md.dateKey}
+                    type="button"
+                    onClick={() => setAsOfKey(md.dateKey)}
+                    title={`${formatDisplayDate(md.dateKey)} · ${md.occupiedRooms}/${report.totalRooms} rooms (${md.occupancyPct}%) · +${md.arrivals} In / -${md.departures} Out`}
+                    className={`shrink-0 flex flex-col items-center justify-center rounded-lg px-2 py-1 min-w-[38px] border text-[10px] leading-tight transition-all ${
+                      isSelected
+                        ? "bg-indigo-600 border-indigo-600 text-white shadow-sm"
+                        : md.isToday
+                        ? "bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100"
+                        : md.isFuture
+                        ? "bg-indigo-50/40 border-indigo-100 text-slate-700 hover:bg-indigo-50"
+                        : "bg-white border-slate-200/80 text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className={`text-[9px] font-medium ${isSelected ? "text-indigo-100" : "text-slate-400"}`}>
+                      {md.weekday}
+                    </span>
+                    <span className="text-xs font-extrabold">{md.dayNumber}</span>
+                    <span
+                      className={`text-[9px] font-bold ${
+                        isSelected
+                          ? "text-indigo-100"
+                          : md.occupiedRooms > 0
+                          ? "text-teal-700"
+                          : "text-slate-300"
+                      }`}
+                    >
+                      {md.occupiedRooms}R
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* ── Tab Horizontal Bar ────────────────────────────────────── */}
           <nav
             className="mt-3 -mb-2 flex items-center gap-1 overflow-x-auto no-scrollbar"
             aria-label="Operations report views"
@@ -1753,10 +1908,316 @@ export default function KtahvOperationsReportView({
             )}
 
             {/* ============================================================
-                TAB 4: OCCUPANCY CHART (30-Day Trend + Category & Source Mix)
+                TAB 4: OCCUPANCY CHART (Daily Occupancy Sheet + 30-Day Trend)
             ============================================================ */}
-            {activeTab === "occupancy_chart" && (
+            {activeTab === "occupancy_chart" && (() => {
+              const sheet = report.dailyOccupancySheet;
+              const renderSheetTable = (
+                title: string,
+                subtitle: string,
+                rows: DailyOccupancySheetRow[],
+                accent: "teal" | "amber" | "emerald"
+              ) => {
+                const headerBg =
+                  accent === "teal"
+                    ? "bg-teal-700 text-white"
+                    : accent === "amber"
+                    ? "bg-amber-600 text-white"
+                    : "bg-emerald-700 text-white";
+                const totalPax = rows.reduce((a, r) => a + r.pax, 0);
+                const totalBys = rows.reduce(
+                  (a, r) => a + (typeof r.bystanderPax === "number" ? r.bystanderPax : 0),
+                  0
+                );
+                return (
+                  <div className="rounded-2xl bg-white border border-slate-200/90 overflow-hidden shadow-xs">
+                    <div className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 ${headerBg}`}>
+                      <div>
+                        <h3 className="text-sm font-extrabold tracking-tight">{title}</h3>
+                        <p className="text-[11px] opacity-90">{subtitle}</p>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs font-bold">
+                        <span className="rounded-md bg-white/20 px-2.5 py-0.5">
+                          {rows.filter((r) => !r.isCompanionRow).length} Villas · {totalPax} Pax
+                        </span>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-[11px] border-collapse">
+                        <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] font-bold border-b border-slate-200">
+                          <tr>
+                            <th className="px-2.5 py-2 text-center border-r border-slate-200/70">Sl.No</th>
+                            <th className="px-2.5 py-2 text-center border-r border-slate-200/70">Villa No</th>
+                            <th className="px-2.5 py-2 text-left border-r border-slate-200/70">IP ID</th>
+                            <th className="px-2.5 py-2 text-left border-r border-slate-200/70 min-w-[160px]">Patient Name</th>
+                            <th className="px-2.5 py-2 text-center border-r border-slate-200/70">M/F</th>
+                            <th className="px-2.5 py-2 text-center border-r border-slate-200/70">Pax</th>
+                            <th className="px-2.5 py-2 text-left border-r border-slate-200/70">Bystander Name</th>
+                            <th className="px-2.5 py-2 text-center border-r border-slate-200/70">Pax</th>
+                            <th className="px-2.5 py-2 text-left border-r border-slate-200/70">Nation</th>
+                            <th className="px-2.5 py-2 text-center border-r border-slate-200/70 whitespace-nowrap">Admission</th>
+                            <th className="px-2.5 py-2 text-center border-r border-slate-200/70 whitespace-nowrap">Discharge</th>
+                            <th className="px-2.5 py-2 text-center border-r border-slate-200/70">Treatment Package</th>
+                            <th className="px-2.5 py-2 text-left border-r border-slate-200/70 min-w-[140px]">Company</th>
+                            <th className="px-2.5 py-2 text-right border-r border-slate-200/70 whitespace-nowrap">Advance Collected</th>
+                            <th className="px-2.5 py-2 text-right border-r border-slate-200/70 whitespace-nowrap">Invoice</th>
+                            <th className="px-2.5 py-2 text-right border-r border-slate-200/70 whitespace-nowrap">Balance to Collect</th>
+                            <th className="px-2.5 py-2 text-left min-w-[150px]">Remarks</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200/70">
+                          {rows.length === 0 ? (
+                            <tr>
+                              <td colSpan={17} className="px-4 py-8 text-center text-slate-400">
+                                No entries for {report.asOfLabel}.
+                              </td>
+                            </tr>
+                          ) : (
+                            <>
+                              {rows.map((r, idx) => (
+                                <tr
+                                  key={`${r.bookingId}-${idx}`}
+                                  onClick={() => setSelectedBookingId(r.bookingId)}
+                                  className="hover:bg-indigo-50/50 cursor-pointer transition-colors"
+                                >
+                                  <td className="px-2.5 py-2 text-center font-bold text-slate-600 border-r border-slate-100">
+                                    {r.slNo ?? ""}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-center font-extrabold text-slate-900 border-r border-slate-100 whitespace-nowrap">
+                                    {r.villaNo}
+                                  </td>
+                                  <td
+                                    className="px-2.5 py-2 font-semibold text-indigo-700 border-r border-slate-100 whitespace-nowrap"
+                                    title={r.bookingId}
+                                  >
+                                    {r.ipId}
+                                  </td>
+                                  <td className="px-2.5 py-2 font-semibold text-slate-900 border-r border-slate-100">
+                                    {r.patientName}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-center font-medium text-slate-700 border-r border-slate-100">
+                                    {r.genderCode}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-center font-bold text-slate-900 border-r border-slate-100">
+                                    {r.pax}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-slate-700 border-r border-slate-100">
+                                    {r.bystanderName || "-"}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-center font-semibold text-slate-700 border-r border-slate-100">
+                                    {r.bystanderPax === "" ? "-" : r.bystanderPax}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-slate-700 border-r border-slate-100 whitespace-nowrap">
+                                    {r.nation}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-center text-slate-700 border-r border-slate-100 whitespace-nowrap">
+                                    {r.admissionLabel}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-center text-slate-700 border-r border-slate-100 whitespace-nowrap">
+                                    {r.dischargeLabel}
+                                  </td>
+                                  <td
+                                    className="px-2.5 py-2 text-center font-bold text-teal-800 border-r border-slate-100 whitespace-nowrap"
+                                    title={r.treatmentPackageFull}
+                                  >
+                                    {r.treatmentPackageCode}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-slate-700 border-r border-slate-100">
+                                    {r.company}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-right font-semibold text-emerald-700 border-r border-slate-100 whitespace-nowrap">
+                                    {r.advanceCollectedLabel}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-right font-semibold text-slate-900 border-r border-slate-100 whitespace-nowrap">
+                                    {r.invoiceLabel}
+                                  </td>
+                                  <td
+                                    className={`px-2.5 py-2 text-right font-bold border-r border-slate-100 whitespace-nowrap ${
+                                      r.pendingInr > 100 ? "text-rose-600" : "text-slate-600"
+                                    }`}
+                                  >
+                                    {r.balanceToCollectLabel}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-slate-600">
+                                    {r.remarks || "-"}
+                                  </td>
+                                </tr>
+                              ))}
+                              <tr className="bg-slate-50 font-bold text-slate-800 border-t-2 border-slate-200">
+                                <td colSpan={5} className="px-3 py-2 text-right uppercase text-[10px]">
+                                  Total
+                                </td>
+                                <td className="px-2.5 py-2 text-center text-indigo-700">{totalPax}</td>
+                                <td className="px-2.5 py-2" />
+                                <td className="px-2.5 py-2 text-center">{totalBys}</td>
+                                <td colSpan={9} />
+                              </tr>
+                            </>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              };
+
+              return (
               <div className="space-y-4">
+                {/* Daily Sheet Action Header & Summary Boxes */}
+                <div className="rounded-2xl bg-white border border-slate-200/80 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-900">
+                      KTAHV - Daily Occupancy Report ({report.asOfLabel})
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Live daily sheet synced with KTAHV PMS · Use month date tabs above to inspect any past or future date
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => window.print()}
+                      className="h-8 text-xs font-semibold"
+                    >
+                      <Printer className="h-3.5 w-3.5 mr-1.5" />
+                      Print Sheet
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={exportOccupancySheetCsv}
+                      className="h-8 text-xs font-semibold bg-teal-700 hover:bg-teal-800 text-white"
+                    >
+                      <Download className="h-3.5 w-3.5 mr-1.5" />
+                      Export Sheet CSV
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Sheet Summary KPI Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div className="rounded-xl bg-white border border-teal-200/80 p-3.5">
+                    <p className="text-[10px] font-bold uppercase text-teal-700">Total In-Patients</p>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-0.5">
+                      {sheet.totals.totalInPatients}
+                    </p>
+                    <p className="text-[11px] text-slate-500">{sheet.totals.stayingRooms} villas staying</p>
+                  </div>
+                  <div className="rounded-xl bg-white border border-slate-200/80 p-3.5">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Total By-Standers</p>
+                    <p className="text-2xl font-extrabold text-slate-900 mt-0.5">
+                      {sheet.totals.totalBystanders}
+                    </p>
+                    <p className="text-[11px] text-slate-500">In-house attendants</p>
+                  </div>
+                  <div className="rounded-xl bg-white border border-amber-200/80 p-3.5">
+                    <p className="text-[10px] font-bold uppercase text-amber-700">Expected IP Discharges</p>
+                    <p className="text-2xl font-extrabold text-amber-700 mt-0.5">
+                      {sheet.totals.expectedDischargesPax}
+                    </p>
+                    <p className="text-[11px] text-slate-500">{sheet.totals.expectedDischargesRooms} villas due out</p>
+                  </div>
+                  <div className="rounded-xl bg-white border border-emerald-200/80 p-3.5">
+                    <p className="text-[10px] font-bold uppercase text-emerald-700">Expected IP Admissions</p>
+                    <p className="text-2xl font-extrabold text-emerald-700 mt-0.5">
+                      {sheet.totals.expectedAdmissionsPax}
+                    </p>
+                    <p className="text-[11px] text-slate-500">{sheet.totals.expectedAdmissionsRooms} villas arriving</p>
+                  </div>
+                  <div className="rounded-xl bg-white border border-indigo-200/80 p-3.5">
+                    <p className="text-[10px] font-bold uppercase text-indigo-700">Closing In-Patients</p>
+                    <p className="text-2xl font-extrabold text-indigo-700 mt-0.5">
+                      {sheet.totals.closingInPatients}
+                    </p>
+                    <p className="text-[11px] text-slate-500">Staying + Admissions</p>
+                  </div>
+                  <div className="rounded-xl bg-white border border-violet-200/80 p-3.5">
+                    <p className="text-[10px] font-bold uppercase text-violet-700">M.T.D In-Patients</p>
+                    <p className="text-2xl font-extrabold text-violet-700 mt-0.5">
+                      {sheet.totals.mtdInPatients}
+                    </p>
+                    <p className="text-[11px] text-slate-500">{sheet.totals.mtdBookings} bookings in {report.monthLabel}</p>
+                  </div>
+                </div>
+
+                {/* 1. KTAHV - Daily Occupancy Report */}
+                {renderSheetTable(
+                  "KTAHV - Daily Occupancy Report",
+                  `In-house staying patients as of ${report.asOfLabel} (click any row for details)`,
+                  sheet.stayingInPatients,
+                  "teal"
+                )}
+
+                {/* 2. Expected IP Discharges */}
+                {renderSheetTable(
+                  "Expected IP Discharges",
+                  `Patients scheduled for discharge on ${report.asOfLabel}`,
+                  sheet.expectedDischarges,
+                  "amber"
+                )}
+
+                {/* 3. Expected IP Admissions */}
+                {renderSheetTable(
+                  "Expected IP Admissions",
+                  `Patients scheduled for admission on ${report.asOfLabel}`,
+                  sheet.expectedAdmissions,
+                  "emerald"
+                )}
+
+                {/* 4. Villas Occupied By Ktahv Management */}
+                <div className="rounded-2xl bg-white border border-slate-200/90 overflow-hidden shadow-xs">
+                  <div className="px-4 py-2.5 bg-slate-800 text-white flex items-center justify-between">
+                    <h3 className="text-sm font-extrabold">Villas Occupied By Ktahv Management</h3>
+                    <span className="rounded-md bg-white/15 px-2.5 py-0.5 text-xs font-bold">
+                      {sheet.managementOccupied.length} Villas
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-[11px] border-collapse">
+                      <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="px-3 py-2 text-center">Sl.No</th>
+                          <th className="px-3 py-2 text-center">Villa No</th>
+                          <th className="px-3 py-2 text-left">Name</th>
+                          <th className="px-3 py-2 text-center">M/F</th>
+                          <th className="px-3 py-2 text-center">Pax</th>
+                          <th className="px-3 py-2 text-left">Nation</th>
+                          <th className="px-3 py-2 text-center">OCC.DATE</th>
+                          <th className="px-3 py-2 text-center">DEP. DATE</th>
+                          <th className="px-3 py-2 text-left">DESIGNATION</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200/70">
+                        {sheet.managementOccupied.length === 0 ? (
+                          <tr>
+                            <td colSpan={9} className="px-4 py-5 text-center text-slate-400">
+                              No management-occupied villas recorded in PMS for {report.asOfLabel}.
+                            </td>
+                          </tr>
+                        ) : (
+                          sheet.managementOccupied.map((m) => (
+                            <tr
+                              key={m.bookingId}
+                              onClick={() => setSelectedBookingId(m.bookingId)}
+                              className="hover:bg-slate-50 cursor-pointer"
+                            >
+                              <td className="px-3 py-2 text-center font-bold">{m.slNo}</td>
+                              <td className="px-3 py-2 text-center font-extrabold">{m.villaNo}</td>
+                              <td className="px-3 py-2 font-semibold">{m.name}</td>
+                              <td className="px-3 py-2 text-center">{m.genderCode}</td>
+                              <td className="px-3 py-2 text-center font-bold">{m.pax}</td>
+                              <td className="px-3 py-2">{m.nation}</td>
+                              <td className="px-3 py-2 text-center">{m.occDateLabel}</td>
+                              <td className="px-3 py-2 text-center">{m.depDateLabel}</td>
+                              <td className="px-3 py-2 font-semibold text-indigo-700">{m.designation}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
                 <div className="rounded-2xl bg-white border border-slate-200/80 p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <div>
@@ -1884,7 +2345,8 @@ export default function KtahvOperationsReportView({
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* ============================================================
                 TAB 5: GUEST ALERTS
