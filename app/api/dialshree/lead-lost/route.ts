@@ -216,6 +216,7 @@ export async function GET(request: NextRequest) {
                 dispositions: reconciled.dispositions,
                 methodAgreement: reconciled.methodAgreement,
                 hopper: reconciled.hopper,
+                statusModule: reconciled.statusModule,
                 canUploadHopper: isSuperAdmin(session.user),
             }, { headers: noStoreHeaders });
 

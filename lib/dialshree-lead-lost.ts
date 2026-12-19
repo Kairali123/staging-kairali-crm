@@ -3,6 +3,7 @@
 // Sent = dialshree_kairali_sent, Received = lead_fms (sheet_name = 'DailShree Received Sheet'),
 // matched on lead_id.
 import { formatIsoIST } from "@/lib/lead-date";
+import { loadStatusRules, statusKey, type StatusRules } from "@/lib/dialshree-status-module";
 
 export const RECEIVED_SHEET = "DailShree Received Sheet";
 
@@ -80,6 +81,8 @@ const COMPLETED_OUTCOMES = new Set([
 export const REASON_NO_LOG = "No log received";
 export const REASON_NOT_FINAL = "Logs received, none final";
 export const REASON_HOPPER_DONE = "Marked done (x) in the dialer hopper";
+export const REASON_MAX_ATTEMPT = "Max attempts reached (status-module)";
+export const REASON_CALLBACK = "Callback scheduled";
 
 
 
@@ -105,6 +108,11 @@ interface LogItem {
     received_date: string;
     cls: LogClass;
     classification: string;
+    callCount: number | null;   // dialer call_Count on this row
+    callbackMs: number;         // callback_datetime (0 = none)
+    callbackAt: string;
+    dialerStatus: string;       // dailshreestatus
+    campaign: string;           // campaign_name
 }
 
 interface Verdict {
@@ -187,7 +195,7 @@ function classifyLead(logs: LogItem[]): Verdict {
  *  active, recomputed on just the filtered scope — so the KPI cards, tab labels
  *  and Daily Summary table always agree with the leads actually listed. */
 export function aggregateTotals(leadsSubset: any[], startIso: string, lastDayIso: string) {
-    const blank = () => ({ sent: 0, found: 0, foundViaHopper: 0, lost: 0, noLog: 0, notFinal: 0, hopperPending: 0, criticalLost: 0 });
+    const blank = () => ({ sent: 0, found: 0, foundViaHopper: 0, foundViaMaxAttempt: 0, lost: 0, noLog: 0, notFinal: 0, hopperPending: 0, callbackPending: 0, criticalLost: 0 });
     const dailyMap: Record<string, any> = {};
     listDays(startIso, lastDayIso).forEach(iso => { dailyMap[iso] = { iso, dayKey: dayKeyFromIso(iso), ...blank() }; });
     const totals = blank();
@@ -201,6 +209,7 @@ export function aggregateTotals(leadsSubset: any[], startIso: string, lastDayIso
         if (v.status === "FOUND") {
             day.found++; totals.found++;
             if (r.receivedViaHopper) { day.foundViaHopper++; totals.foundViaHopper++; }
+            if (r.receivedViaMaxAttempt) { day.foundViaMaxAttempt++; totals.foundViaMaxAttempt++; }
             return;
         }
         day.lost++; totals.lost++;
@@ -208,6 +217,7 @@ export function aggregateTotals(leadsSubset: any[], startIso: string, lastDayIso
         else { day.notFinal++; totals.notFinal++; }
         if (r.isCriticalLost) { day.criticalLost++; totals.criticalLost++; }
         else { day.hopperPending++; totals.hopperPending++; }
+        if (r.callbackPending) { day.callbackPending++; totals.callbackPending++; }   // subset of Hopper Pending
     });
 
     const dailySummary = Object.values(dailyMap).sort((a: any, b: any) =>
@@ -241,7 +251,7 @@ export const isHopperDone = (status: string) => status.trim().toLowerCase() === 
 
 /** Reconciles every lead sent in [startIso, endExclusiveIso) (IST calendar days) against
  *  the received call logs. Computed fresh on every call (no cache). */
-export async function reconcileDialShree(pool: any, startIso: string, endExclusiveIso: string, lastDayIso: string, mode: Mode = "an") {
+export async function reconcileDialShree(pool: any, startIso: string, endExclusiveIso: string, lastDayIso: string, mode: Mode = "an", statusRules?: StatusRules) {
     const startDate = `${startIso} 00:00:00`;
     const endDate = `${endExclusiveIso} 00:00:00`; // exclusive
 
@@ -251,7 +261,7 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
     // actual_time is a little earlier than their Timestamp); the exact per-send
     // time check still happens below. Rows with a NULL Timestamp are picked up
     // by the second branch.
-    const [[sentRowsAll], [rcvRows], hopper]: any = await Promise.all([pool.execute(`
+    const [[sentRowsAll], [rcvRows], hopper, rules]: any = await Promise.all([pool.execute(`
         SELECT
             s.id AS sent_row_id,
             s.lead_id AS enquiry_id,
@@ -276,7 +286,8 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
             sl_no, lead_id, Name_of_Client, Mobile,
             actual_time, send_lead_Date_Time, call_recording_duration,
             Full_Disposition, Followup, IVR_URL, latest_recording_url,
-            lead_category, Timestamp
+            lead_category, Timestamp,
+            call_Count, callback_datetime, dailshreestatus, campaign_name
         FROM lead_fms
         WHERE sheet_name = ? AND Timestamp >= DATE_SUB(?, INTERVAL 2 DAY)
         UNION ALL
@@ -284,11 +295,14 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
             sl_no, lead_id, Name_of_Client, Mobile,
             actual_time, send_lead_Date_Time, call_recording_duration,
             Full_Disposition, Followup, IVR_URL, latest_recording_url,
-            lead_category, Timestamp
+            lead_category, Timestamp,
+            call_Count, callback_datetime, dailshreestatus, campaign_name
         FROM lead_fms
         WHERE sheet_name = ? AND Timestamp IS NULL AND actual_time >= ?
     `, [RECEIVED_SHEET, startDate, RECEIVED_SHEET, startDate]),
-    loadHopper(pool)]);
+    loadHopper(pool),
+    statusRules ? Promise.resolve(statusRules) : loadStatusRules()]);
+    const statusModule: StatusRules = rules;
 
     // Only rows whose response_result JSON has status:true count as Sent.
     const sentRows = (sentRowsAll as any[]).filter(r =>
@@ -388,6 +402,11 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
             received_date: safeDateStr(r.actual_time || r.Timestamp),
             cls,
             classification: CLASS_LABEL[cls],
+            callCount: r.call_Count === null || r.call_Count === undefined || r.call_Count === "" ? null : Number(r.call_Count),
+            callbackMs: toMs(r.callback_datetime),
+            callbackAt: safeDateStr(r.callback_datetime),
+            dialerStatus: norm(r.dailshreestatus),
+            campaign: norm(r.campaign_name),
         } as LogItem);
     });
 
@@ -404,10 +423,22 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
         r.hopperStatus = hopperStatus ?? null;
 
         if (verdict.status === "LOST") {
+            const last: LogItem | null = verdict.deciding;
+            // status-module rule for the latest call: Campaign + dialer status, call_Count >= Attempt Maximum
+            const maxAttempts = last && last.dialerStatus ? statusModule.maxByKey.get(statusKey(last.campaign, last.dialerStatus)) : undefined;
             if (hopperStatus !== undefined && isHopperDone(hopperStatus)) {
                 // No final call disposition, but the dialer marks it done (status "x"): counted as Received.
                 verdict = { status: "FOUND", reason: REASON_HOPPER_DONE, deciding: verdict.deciding };
                 r.receivedViaHopper = true;
+            } else if (last && maxAttempts !== undefined && last.callCount !== null && last.callCount >= maxAttempts) {
+                // The max-attempt transfer (sendToNextStep) takes this lead over: counted as Received.
+                verdict = { status: "FOUND", reason: `${REASON_MAX_ATTEMPT}: ${last.callCount}/${maxAttempts} calls, status ${last.dialerStatus}`, deciding: last };
+                r.receivedViaMaxAttempt = true;
+            } else if (last && last.callbackMs > nowMs) {
+                // The dialer will call back at a future time: waiting, not lost.
+                verdict = { status: "LOST", reason: `${REASON_CALLBACK} for ${last.callbackAt}`, deciding: last };
+                r.callbackPending = true;
+                r.isCriticalLost = false;
             } else {
                 // Still in the hopper (will be called) = Hopper Pending; anything else = Critical Lost.
                 r.isCriticalLost = hopperStatus === undefined;
@@ -416,7 +447,7 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
         r.verdict = verdict;
 
         // Time to receive: leads closed by a final call only, send -> deciding log's Call End (else log timestamp)
-        if (verdict.status === "FOUND" && !r.receivedViaHopper && verdict.deciding) {
+        if (verdict.status === "FOUND" && !r.receivedViaHopper && !r.receivedViaMaxAttempt && verdict.deciding) {
             const endMs = verdict.deciding.callEndMs || verdict.deciding.tsMs;
             if (endMs && endMs >= r.sentMs) {
                 r.minutesToReceive = Math.round((endMs - r.sentMs) / 60000);
@@ -439,6 +470,7 @@ export async function reconcileDialShree(pool: any, startIso: string, endExclusi
         dispositions: Array.from(new Set(allLeads.map(r => r.verdict?.deciding?.outcome).filter(Boolean) as string[])).sort((a, b) => a.localeCompare(b)),
         methodAgreement: agreement,
         hopper: { rows: hopper.rows, uploadedAt: hopper.uploadedAt },
+        statusModule: { loaded: statusModule.loaded, rules: statusModule.maxByKey.size, error: statusModule.error ?? null },
     };
 }
 
@@ -464,6 +496,9 @@ export function toPublicLead(r: any) {
         // Unresolved leads: still in the dialer hopper (will be called) or Critical Lost.
         retryStage: (v.status === "LOST" ? (r.isCriticalLost ? "CRITICAL_LOST" : "HOPPER_PENDING") : null) as "CRITICAL_LOST" | "HOPPER_PENDING" | null,
         receivedViaHopper: Boolean(r.receivedViaHopper),
+        receivedViaMaxAttempt: Boolean(r.receivedViaMaxAttempt),
+        callbackPending: Boolean(r.callbackPending),
+        callbackAt: d && r.callbackPending ? d.callbackAt : "",
         hopperStatus: r.hopperStatus as string | null,
         callCount: r.logs.length,
         receivedCount: r.logs.length,

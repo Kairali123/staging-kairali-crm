@@ -37,6 +37,11 @@ interface ReconciledLead {
     retryStage?: "HOPPER_PENDING" | "CRITICAL_LOST" | null;
     // Received because the hopper file marks it done (status "x"), not by a final call.
     receivedViaHopper?: boolean;
+    // Received because the status-module attempt limit was reached (max-attempt transfer).
+    receivedViaMaxAttempt?: boolean;
+    // Hopper Pending because a future callback is scheduled.
+    callbackPending?: boolean;
+    callbackAt?: string;
     hopperStatus?: string | null;
     callCount: number;
     daysPending: number;
@@ -66,6 +71,8 @@ interface DailySummaryRow {
     hopperPending: number;
     criticalLost: number;
     foundViaHopper?: number;
+    foundViaMaxAttempt?: number;
+    callbackPending?: number;
 }
 
 interface Totals {
@@ -77,6 +84,8 @@ interface Totals {
     hopperPending: number;
     criticalLost: number;
     foundViaHopper?: number;
+    foundViaMaxAttempt?: number;
+    callbackPending?: number;
 }
 
 interface CallLogItem {
@@ -428,7 +437,7 @@ function CallLogsModal({
 
                 {/* Body */}
                 <div style={{ padding: "16px 20px", overflowY: "auto", flex: 1 }}>
-                    {(lead.status !== "FOUND" || lead.receivedViaHopper) && (() => {
+                    {(lead.status !== "FOUND" || lead.receivedViaHopper || lead.receivedViaMaxAttempt) && (() => {
                         const critical = lead.retryStage === "CRITICAL_LOST";
                         const label = lead.status === "FOUND" ? "Received" : critical ? "Critical Lost" : "Hopper Pending";
                         return (
@@ -1097,6 +1106,11 @@ export default function DialShreeLeadLostPage() {
                             {returnRate}% of Sent
                         </div>
                     </div>
+                    {!loading && (totals.foundViaMaxAttempt ?? 0) > 0 && (
+                        <div style={{ fontSize: 10.5, color: "#15803d", marginTop: 2 }}>
+                            incl. {totals.foundViaMaxAttempt} max-attempt
+                        </div>
+                    )}
                 </div>
                 <KPICard
                     label="Hopper Pending"
@@ -1105,7 +1119,7 @@ export default function DialShreeLeadLostPage() {
                     bg="#fffbeb"
                     color="#d97706"
                     solidBg="linear-gradient(135deg, #f59e0b 0%, #d97706 100%)"
-                    sub={`${hopperPendingRate}% of Sent · in the dialer hopper, will be called`}
+                    sub={`${hopperPendingRate}% of Sent · in the dialer hopper, will be called${(totals.callbackPending ?? 0) > 0 ? ` · incl. ${totals.callbackPending} future callback` : ""}`}
                     highlight={totals.hopperPending > 0}
                 />
                 <KPICard
