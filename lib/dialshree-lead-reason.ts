@@ -15,6 +15,10 @@ export interface LeadReasonInput {
     status: "FOUND" | "LOST";
     retryStage?: "HOPPER_PENDING" | "CRITICAL_LOST" | null;
     receivedViaHopper?: boolean;
+    receivedViaMaxAttempt?: boolean;
+    callbackPending?: boolean;
+    callbackAt?: string;
+    reason?: string;
     hopperStatus?: string | null;
     callCount: number;
     daysPending: number;
@@ -24,6 +28,9 @@ export interface LeadReasonInput {
 /** Plain-language reason for the lead's bucket; "" for a lead closed by a final call. */
 export function leadReason(lead: LeadReasonInput): string {
     if (lead.status === "FOUND") {
+        if (lead.receivedViaMaxAttempt) {
+            return `No final call disposition, but the lead reached the status-module attempt limit (${(lead.reason || "").replace(/^Max attempts reached \(status-module\): /, "")}), so it moves to the user's sheet and is counted as RECEIVED.`;
+        }
         return lead.receivedViaHopper
             ? "No final call disposition was received, but the latest dialer hopper file marks this lead as done (status \"x\"), so it is counted as RECEIVED."
             : "";
@@ -32,7 +39,9 @@ export function leadReason(lead: LeadReasonInput): string {
     const why = !d
         ? "Lead was sent to DialShree, but no call log has been received for it yet."
         : `${lead.callCount} call log${lead.callCount === 1 ? "" : "s"} received, but the latest call (${fmtDateTime(d.call_start_time)}) ended with outcome "${d.outcome || "blank"}", which is not a final disposition.`;
-    const where = lead.retryStage === "CRITICAL_LOST"
+    const where = lead.callbackPending
+        ? `The dialer has a callback scheduled for ${fmtDateTime(lead.callbackAt)}, so it is waiting to be called: HOPPER PENDING.`
+        : lead.retryStage === "CRITICAL_LOST"
         ? `It is not in the latest dialer hopper file, so it will not be called again: CRITICAL LOST (${lead.daysPending} day${lead.daysPending === 1 ? "" : "s"} since sent).`
         : `It is still in the dialer hopper (status "${lead.hopperStatus || "blank"}"), so it is waiting to be called: HOPPER PENDING.`;
     return `${why} ${where}`;
