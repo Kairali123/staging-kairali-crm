@@ -264,8 +264,11 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
 
   
   const emailMarketingSubMenu = [
+    { name: "Email Templates Library", href: "/email-marketing/templates", icon: FileText, permission: "email_marketing.view" },
     { name: "Email Campaigns", href: "/email-marketing/campaigns", icon: Mail, permission: "email_marketing.view" },
     { name: "Create Campaign", href: "/email-marketing/campaigns/create", icon: PlusCircle, permission: "email_marketing.view" },
+    { name: "AI Email Generator", href: "/email-marketing/generator", icon: PlusCircle, permission: "email_marketing.view" },
+    { name: "Auto Scheduler (2/Mo)", href: "/email-marketing/scheduler", icon: Mail, permission: "email_marketing.view" },
     { name: "Email Configuration", href: "/admin/email-configuration", icon: Settings, permission: "email_marketing.view" },
   ]
   const guestExperienceSubMenu = [

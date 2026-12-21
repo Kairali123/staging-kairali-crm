@@ -1,11 +1,21 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  serverExternalPackages: ['playwright-core'],
+  serverExternalPackages: ['playwright-core', '@sparticuz/chromium'],
   outputFileTracingIncludes: {
     '/api/trigger-monitor/connector': ['./docs/trigger-monitor/connector.gs'],
     '/sales/reports/email-trigger-config': ['./docs/email-trigger-config/*.html', './docs/email-trigger-config/*.js'],
     '/settings/automation/email-triggers': ['./docs/email-trigger-config/*.html', './docs/email-trigger-config/*.js'],
     '/api/daily-sales-report-alert': ['./data/daily-sales-report/*.json'],
+    '/api/email/templates/export-jpg': [
+      './node_modules/playwright-core/browsers.json',
+      './node_modules/playwright-core/package.json',
+      './node_modules/@sparticuz/chromium/bin/**',
+    ],
+    '/api/email/templates/export-pdf': [
+      './node_modules/playwright-core/browsers.json',
+      './node_modules/playwright-core/package.json',
+      './node_modules/@sparticuz/chromium/bin/**',
+    ],
   },
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: true },

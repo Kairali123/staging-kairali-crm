@@ -297,6 +297,7 @@ const exemptApiPaths = new Set([
   '/api/voicecall/kserve-lead-lost/export',
   '/api/dialshree/lead-lost/export', // Handler verifies a signed 7-day link or a DialShree session.
   '/api/lead-loss',
+  '/api/public/launch-enquiry', // Public in-email launch enquiry form submission; rate-limited & validated in handler.
 ])
 
 // No active API prefix exemptions. `/api/meetings/*` stays behind the signed
