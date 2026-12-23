@@ -27,6 +27,7 @@ const pagePermissions: Record<string, string> = {
   '/fms/bookings/employee-wise': 'bookings.view',
   '/fms/bookings/team': 'team.view',
   '/fms/bookings/team/operations-report': 'ktahv_opration_report.view',
+  '/fms/bookings/team/weekly-audit': 'team.view',
   '/fms/bookings/new': 'bookings.view',
   '/fms/bookings/verified': 'bookings.view',
   '/fms/bookings/unverified': 'bookings.view',
