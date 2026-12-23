@@ -973,15 +973,25 @@ export default function WeeklyBookingAuditPage() {
                             / <span className="font-semibold text-slate-700">{Math.round(d.receivedPercent)}%</span>
                           </td>
                           <td className="px-3 py-2.5 space-y-1 min-w-[220px]">
-                            {d.flags.map((f) => (
-                              <div key={f.code} className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5">
-                                <span className="font-bold text-amber-800">
-                                  <ShieldAlert className="mr-1 inline h-3 w-3" />
-                                  {f.label}
-                                </span>
-                                <div className="text-slate-600 mt-0.5">{f.detail}</div>
-                              </div>
-                            ))}
+                            {d.flags.map((f) => {
+                              const isInfoFlag = f.code === "DISCOUNT_AMT_MISSING"
+                              return (
+                                <div
+                                  key={f.code}
+                                  className={`rounded-lg border px-2.5 py-1.5 ${
+                                    isInfoFlag
+                                      ? "border-sky-200 bg-sky-50"
+                                      : "border-amber-200 bg-amber-50"
+                                  }`}
+                                >
+                                  <span className={`font-bold ${isInfoFlag ? "text-sky-800" : "text-amber-800"}`}>
+                                    <ShieldAlert className="mr-1 inline h-3 w-3" />
+                                    {f.label}
+                                  </span>
+                                  <div className="text-slate-600 mt-0.5">{f.detail}</div>
+                                </div>
+                              )
+                            })}
                           </td>
                           <td className="px-3 py-2.5">
                             {renderReviewBlock(d.bookingId, d.guestName, d.bookingTakenBy, "discrepancy", d.review)}

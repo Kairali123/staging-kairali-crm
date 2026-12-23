@@ -10,7 +10,13 @@ import { normalizeUserName } from "@/lib/utils"
 export const HIGH_DISCOUNT_PCT = 20
 const REL_TOLERANCE = 0.01
 
-export type DiscrepancyCode = "TARIFF_MATH" | "PI_PAYMENT_MISMATCH" | "FX_SUSPECT" | "DISCOUNT_NO_APPROVAL" | "NO_PI"
+export type DiscrepancyCode =
+  | "TARIFF_MATH"
+  | "DISCOUNT_AMT_MISSING"
+  | "PI_PAYMENT_MISMATCH"
+  | "FX_SUSPECT"
+  | "DISCOUNT_NO_APPROVAL"
+  | "NO_PI"
 export type CancelFlagCode = "NO_REASON" | "REVIEW_REASON" | "ADVANCE_RECEIVED" | "NO_REMARKS"
 
 export interface AuditFlag<C extends string = string> {
@@ -197,13 +203,31 @@ export function evaluateDiscrepancies(
   const foreign = r.currency !== "INR"
 
   if (r.before > 0 && r.invoice > 0) {
-    const expected = r.before - r.discountAmt
-    if (Math.abs(expected - r.invoice) > Math.max(1, r.invoice * REL_TOLERANCE)) {
-      flags.push({
-        code: "TARIFF_MATH",
-        label: "Tariff math mismatch",
-        detail: `Gross ${r.before} − discount ${r.discountAmt} = ${Math.round(expected)}, but invoice is ${r.invoice}`,
-      })
+    const tol = Math.max(1, r.invoice * REL_TOLERANCE)
+    if (r.discountAmt === 0 && r.discountPct > 0) {
+      const expectedByPct = r.before * (1 - r.discountPct / 100)
+      if (Math.abs(expectedByPct - r.invoice) <= tol) {
+        flags.push({
+          code: "DISCOUNT_AMT_MISSING",
+          label: "Discount amount field missing",
+          detail: `Gross ${r.before} − ${r.discountPct}% = ${Math.round(expectedByPct)} matches invoice ${r.invoice}, but discount_amount is 0`,
+        })
+      } else {
+        flags.push({
+          code: "TARIFF_MATH",
+          label: "Tariff math mismatch",
+          detail: `Gross ${r.before} − ${r.discountPct}% = ${Math.round(expectedByPct)} (discount_amount is 0), but invoice is ${r.invoice}`,
+        })
+      }
+    } else {
+      const expected = r.before - r.discountAmt
+      if (Math.abs(expected - r.invoice) > tol) {
+        flags.push({
+          code: "TARIFF_MATH",
+          label: "Tariff math mismatch",
+          detail: `Gross ${r.before} − discount ${r.discountAmt} = ${Math.round(expected)}, but invoice is ${r.invoice}`,
+        })
+      }
     }
   }
   if (r.paymentInvoice > 0 && r.invoice > 0) {
