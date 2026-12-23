@@ -1,8 +1,8 @@
 "use client"
 
-import React, { useState, useMemo, useEffect } from "react"
+import React, { useState, useMemo } from "react"
 import { Button } from "@/components/ui/button"
-import { BarChart3, Table2 } from "lucide-react"
+import { BarChart3, ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, Plus, Table2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { useLeadQualityData, type UIDateGroup } from "@/hooks/useLeadQualityData"
 import {
@@ -47,17 +47,36 @@ export function TrafficSourcePerformance({
       ? { year: "", months: [], dateRange: {}, dateRangeType: "this_month", properties: [], channels: [] }
       : filters
   )
-  const data = isControlled ? externalData ?? [] : hookResult.data
+  const data = useMemo(
+    () => (isControlled ? externalData ?? [] : hookResult.data),
+    [isControlled, externalData, hookResult.data]
+  )
   const loading = isControlled ? Boolean(externalLoading && !externalData) : hookResult.loading
   const error = isControlled ? externalError ?? null : hookResult.error
 
   const [view, setView] = useState<"table" | "graph">("table")
+  const [tableHeightLevel, setTableHeightLevel] = useState<number>(1) // 0: 320px, 1: 440px (default), 2: 640px, 3: full
+  const [isCollapsed, setIsCollapsed] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
   const [gotoPageInput, setGotoPageInput] = useState("")
 
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [data])
+  const tableHeightClass =
+    tableHeightLevel === 0
+      ? "max-h-[320px]"
+      : tableHeightLevel === 1
+      ? "max-h-[440px]"
+      : tableHeightLevel === 2
+      ? "max-h-[640px]"
+      : "max-h-none"
+
+  const tableHeightLabel =
+    tableHeightLevel === 0
+      ? "Short"
+      : tableHeightLevel === 1
+      ? "Compact"
+      : tableHeightLevel === 2
+      ? "Tall"
+      : "Full"
 
   const filteredData = useMemo(() => {
     return data
@@ -89,12 +108,13 @@ export function TrafficSourcePerformance({
 
   const totalItems = filteredData.length
   const totalPages = Math.max(1, Math.ceil(totalItems / ITEMS_PER_PAGE))
+  const safeCurrentPage = Math.min(currentPage, totalPages)
 
   const paginatedData = useMemo(() => {
-    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE
+    const startIndex = (safeCurrentPage - 1) * ITEMS_PER_PAGE
     const endIndex = startIndex + ITEMS_PER_PAGE
     return filteredData.slice(startIndex, endIndex)
-  }, [filteredData, currentPage])
+  }, [filteredData, safeCurrentPage])
 
   // Aggregate by source for readable bar chart
   const sourceGraphData = useMemo(() => {
@@ -210,41 +230,114 @@ export function TrafficSourcePerformance({
               </div>
             </div>
 
-            <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-xl p-1 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              {view === "table" && !isCollapsed && (
+                <div
+                  className="flex items-center gap-1 bg-white border border-slate-300 rounded-xl p-1 shadow-sm"
+                  aria-label="Table height controls"
+                >
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={tableHeightLevel === 0}
+                    onClick={() => setTableHeightLevel((lvl) => Math.max(0, lvl - 1))}
+                    title="Decrease table height (-)"
+                    className="h-8 w-8 p-0 rounded-lg"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </Button>
+                  <span className="text-xs font-medium text-slate-600 px-1.5 min-w-[58px] text-center select-none">
+                    {tableHeightLabel}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={tableHeightLevel === 3}
+                    onClick={() => setTableHeightLevel((lvl) => Math.min(3, lvl + 1))}
+                    title="Increase table height (+)"
+                    className="h-8 w-8 p-0 rounded-lg"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setTableHeightLevel((lvl) => (lvl === 3 ? 1 : 3))}
+                    title={tableHeightLevel === 3 ? "Restore compact height" : "Maximize table height"}
+                    className="h-8 w-8 p-0 rounded-lg border-l border-slate-200 ml-0.5 pl-1"
+                  >
+                    {tableHeightLevel === 3 ? (
+                      <Minimize2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    )}
+                  </Button>
+                </div>
+              )}
+
+              <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-xl p-1 shadow-sm">
+                <Button
+                  variant={view === "table" ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => {
+                    setView("table")
+                    setIsCollapsed(false)
+                  }}
+                  className="gap-2 rounded-lg px-4 transition-all"
+                >
+                  <Table2 className="w-4 h-4" />
+                  <span className="hidden sm:inline">Table</span>
+                </Button>
+                <Button
+                  variant={view === "graph" ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => {
+                    setView("graph")
+                    setIsCollapsed(false)
+                  }}
+                  className="gap-2 rounded-lg px-4 transition-all"
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span className="hidden sm:inline">Graph</span>
+                </Button>
+              </div>
+
               <Button
-                variant={view === "table" ? "default" : "ghost"}
+                variant="outline"
                 size="sm"
-                onClick={() => setView("table")}
-                className="gap-2 rounded-lg px-4 transition-all"
+                onClick={() => setIsCollapsed((prev) => !prev)}
+                title={isCollapsed ? "Expand section" : "Minimize section"}
+                className="h-10 gap-1.5 rounded-xl bg-white border-slate-300 shadow-sm px-3"
               >
-                <Table2 className="w-4 h-4" />
-                <span className="hidden sm:inline">Table</span>
-              </Button>
-              <Button
-                variant={view === "graph" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => setView("graph")}
-                className="gap-2 rounded-lg px-4 transition-all"
-              >
-                <BarChart3 className="w-4 h-4" />
-                <span className="hidden sm:inline">Graph</span>
+                {isCollapsed ? (
+                  <>
+                    <ChevronDown className="w-4 h-4" />
+                    <span className="hidden sm:inline text-xs">Expand</span>
+                  </>
+                ) : (
+                  <>
+                    <ChevronUp className="w-4 h-4" />
+                    <span className="hidden sm:inline text-xs">Minimize</span>
+                  </>
+                )}
               </Button>
             </div>
           </div>
         </div>
 
         {/* Content Section */}
-        <div className="p-6">
+        {!isCollapsed && (
+        <div className="p-4 sm:p-6">
           {filteredData.length === 0 ? (
             <div className="py-10 text-center text-slate-500">
               No traffic source records found for the selected filters.
             </div>
           ) : view === "table" ? (
             <>
-              <div className="border border-slate-200">
-                <div className="overflow-x-auto">
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <div className={`overflow-auto ${tableHeightClass} transition-all duration-200`}>
                   <table className="w-full min-w-[1400px] border-collapse">
-                    <thead>
+                    <thead className="sticky top-0 z-10 shadow-sm">
                       <tr className="bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700">
                         <th className="border-r border-slate-500 px-4 py-3 text-center font-bold text-white text-sm whitespace-nowrap">
                           Date
@@ -489,11 +582,11 @@ export function TrafficSourcePerformance({
                 <p className="text-sm text-slate-600">
                   Showing{" "}
                   <span className="font-semibold text-slate-800">
-                    {(currentPage - 1) * ITEMS_PER_PAGE + 1}
+                    {(safeCurrentPage - 1) * ITEMS_PER_PAGE + 1}
                   </span>
                   –
                   <span className="font-semibold text-slate-800">
-                    {Math.min(currentPage * ITEMS_PER_PAGE, totalItems)}
+                    {Math.min(safeCurrentPage * ITEMS_PER_PAGE, totalItems)}
                   </span>{" "}
                   of <span className="font-semibold text-slate-800">{totalItems}</span> days
                 </p>
@@ -502,20 +595,20 @@ export function TrafficSourcePerformance({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={currentPage === 1}
-                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={safeCurrentPage === 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
                     className="rounded-lg"
                   >
                     Previous
                   </Button>
                   <span className="text-sm text-slate-700 px-3">
-                    Page <strong>{currentPage}</strong> of <strong>{totalPages}</strong>
+                    Page <strong>{safeCurrentPage}</strong> of <strong>{totalPages}</strong>
                   </span>
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={currentPage === totalPages}
-                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safeCurrentPage === totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, Math.min(p, totalPages) + 1))}
                     className="rounded-lg"
                   >
                     Next
@@ -647,6 +740,7 @@ export function TrafficSourcePerformance({
             </div>
           )}
         </div>
+        )}
       </div>
     </section>
   )

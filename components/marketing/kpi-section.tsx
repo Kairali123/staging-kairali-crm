@@ -265,16 +265,16 @@ export function KPISection({
         <div className="border-2 border-slate-300 rounded-2xl overflow-hidden shadow-lg bg-white">
           {/* Header Section */}
           <div className="bg-gradient-to-r from-teal-50 via-cyan-50 to-blue-50 border-b-2 border-slate-200">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 py-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-md bg-indigo-100">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 sm:px-6 py-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="p-2 rounded-md bg-indigo-100 shrink-0">
                   <TrendingUp className="h-4 w-4 text-indigo-600" />
                 </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-semibold text-slate-800 leading-tight">
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-semibold text-slate-800 leading-tight truncate">
                     Key Performance Indicators
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-500 truncate">
                     Live SQL database metrics & period-over-period performance
                   </p>
                 </div>
@@ -282,17 +282,17 @@ export function KPISection({
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {kpiData.adSpendINR !== undefined && (
-                  <span className="px-3 py-1 rounded-full bg-white border border-slate-200 text-slate-700 font-medium">
+                  <span className="px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 font-medium whitespace-nowrap tabular-nums">
                     Ad Spend: <strong className="text-slate-900">{formatCurrency(kpiData.adSpendINR)}</strong>
                   </span>
                 )}
                 {kpiData.roas !== undefined && (
-                  <span className="px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-semibold">
+                  <span className="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-semibold whitespace-nowrap tabular-nums">
                     ROAS: {kpiData.roas.toFixed(2)}x
                   </span>
                 )}
                 {(kpiData.trafficUsers || 0) > 0 && (
-                  <span className="px-3 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-700 font-medium">
+                  <span className="px-2.5 py-1 rounded-full bg-teal-50 border border-teal-200 text-teal-700 font-medium whitespace-nowrap tabular-nums">
                     Traffic: <strong>{formatNumber(kpiData.trafficUsers || 0)}</strong>
                   </span>
                 )}
@@ -301,60 +301,65 @@ export function KPISection({
           </div>
 
           {/* KPI Cards Grid */}
-          <div className="p-4 sm:p-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+          <div className="p-3 sm:p-5 lg:p-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5 gap-3 sm:gap-4">
               {kpiCards.map((card, index) => (
                 <div
                   key={index}
-                  className={`relative bg-white border ${card.border} rounded-xl shadow-md hover:shadow-xl transition-all duration-300 hover:-translate-y-0.5 overflow-hidden min-w-0`}
+                  className={`relative flex flex-col bg-white border ${card.border} rounded-xl shadow-sm hover:shadow-lg transition-all duration-200 overflow-hidden min-w-0`}
                 >
                   <div className={`absolute top-0 left-0 right-0 h-1 bg-gradient-to-r ${card.accent}`} />
                   <div className={`absolute inset-0 bg-gradient-to-br ${card.gradient} opacity-40`} />
 
-                  <div className="relative p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-xs font-semibold text-slate-600 uppercase tracking-wide">
+                  <div className="relative flex flex-col flex-1 p-3.5 sm:p-4 gap-2.5 sm:gap-3 min-w-0">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-[11px] sm:text-xs font-semibold text-slate-600 uppercase tracking-wide leading-tight">
                           {card.title}
                         </h3>
-                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">{card.subtitle}</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2 leading-snug" title={card.subtitle}>
+                          {card.subtitle}
+                        </p>
                       </div>
                       <div
                         title="Change vs previous equivalent period"
-                        className={`flex items-center gap-1 text-xs font-bold flex-shrink-0 ${
-                          card.change >= 0 ? "text-green-600" : "text-red-600"
+                        className={`inline-flex items-center gap-0.5 text-[11px] sm:text-xs font-bold shrink-0 whitespace-nowrap tabular-nums px-1.5 py-0.5 rounded-md ${
+                          card.change >= 0 ? "text-green-700 bg-green-50" : "text-red-700 bg-red-50"
                         }`}
                       >
                         {card.change >= 0 ? (
-                          <TrendingUp className="w-3 h-3" />
+                          <TrendingUp className="w-3 h-3 shrink-0" />
                         ) : (
-                          <TrendingDown className="w-3 h-3" />
+                          <TrendingDown className="w-3 h-3 shrink-0" />
                         )}
                         {formatPercent(Math.abs(card.change))}
                       </div>
                     </div>
 
-                    <div className="text-2xl sm:text-3xl font-bold text-slate-900 break-words">
+                    <div
+                      className="text-xl sm:text-2xl font-bold text-slate-900 tabular-nums leading-tight truncate"
+                      title={card.value}
+                    >
                       {card.value}
                     </div>
 
                     {/* Real Data Sparkline */}
-                    <div className="h-8 flex items-end gap-0.5">
+                    <div className="h-7 sm:h-8 flex items-end gap-0.5 mt-auto">
                       {card.sparkline.map((pct, i) => (
                         <div
                           key={i}
-                          className={`flex-1 bg-gradient-to-t ${card.accent} opacity-40 rounded-t`}
+                          className={`flex-1 bg-gradient-to-t ${card.accent} opacity-45 rounded-t`}
                           style={{ height: `${pct}%` }}
                         />
                       ))}
                     </div>
 
                     {/* Plan vs Actual */}
-                    <div className="pt-2 border-t border-slate-200 space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-slate-500">Plan vs Actual</span>
+                    <div className="pt-2 border-t border-slate-200/80 space-y-1.5 min-w-0">
+                      <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                        <span className="text-slate-500 whitespace-nowrap">Plan vs Actual</span>
                         <span
-                          className={`font-bold ${
+                          className={`font-bold tabular-nums whitespace-nowrap ${
                             card.planVsActual >= 0 ? "text-green-600" : "text-red-600"
                           }`}
                         >
@@ -362,14 +367,18 @@ export function KPISection({
                           {formatPercent(card.planVsActual)}
                         </span>
                       </div>
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px] sm:text-xs min-w-0">
+                        <div className="min-w-0">
                           <div className="text-slate-500">Plan</div>
-                          <div className="font-semibold text-slate-700 break-words">{card.plan}</div>
+                          <div className="font-semibold text-slate-700 tabular-nums truncate" title={card.plan}>
+                            {card.plan}
+                          </div>
                         </div>
-                        <div>
+                        <div className="min-w-0 text-right sm:text-left">
                           <div className="text-slate-500">Actual</div>
-                          <div className="font-semibold text-slate-700 break-words">{card.actual}</div>
+                          <div className="font-semibold text-slate-700 tabular-nums truncate" title={card.actual}>
+                            {card.actual}
+                          </div>
                         </div>
                       </div>
                     </div>

@@ -906,6 +906,8 @@ interface BookingEnrichmentMaps {
       state: string
       city: string
       repeatClient: string
+      recvAmt: number
+      avStatus: string
     }
   >
   vrByResId: Map<
@@ -967,13 +969,35 @@ declare global {
   var _marketingDashboardCache: Map<string, CachedDashboardEntry> | undefined
 }
 
+function isPaymentReceivedStatus(status: string | undefined | null): boolean {
+  return String(status ?? '').trim().toLowerCase() === 'payment received'
+}
+
+function isKtahvBookingVerified(
+  isVerFlag: boolean,
+  statusLower: string,
+  recvAmt: number,
+  avStatus: string | undefined | null
+): boolean {
+  return (
+    statusLower === 'confirmed' &&
+    (isVerFlag || isPaymentReceivedStatus(avStatus) || (Number(recvAmt) || 0) > 0)
+  )
+}
+
 async function loadHistoricalMonthlyTrends(pool: any, force = false): Promise<HistoricalTrendsSnapshot> {
   const now = Date.now()
   if (!force && global._marketingHistoricalTrendsCache && global._marketingHistoricalTrendsCache.expiresAt > now) {
     return global._marketingHistoricalTrendsCache
   }
 
-  const [[planRowsRaw], [monthlyLeadsTrendRaw], [monthlyConvTrendRaw], [monthlySpendTrendRaw]]: any =
+  const [
+    [planRowsRaw],
+    [monthlyLeadsTrendRaw],
+    [monthlyNonKtahvConvRaw],
+    [ktahvHistConvRaw],
+    [monthlySpendTrendRaw],
+  ]: any =
     await Promise.all([
       pool.query(
         `SELECT
@@ -1021,7 +1045,20 @@ async function loadHistoricalMonthlyTrends(pool: any, force = false): Promise<Hi
              THEN CASE WHEN company = 'KAPPL' THEN COALESCE(NULLIF(amount_after_return, 0), conversion_amount, 0) ELSE COALESCE(conversion_amount, 0) END ELSE 0 END) AS verAmt
          FROM conversion_updates_employeewise
          WHERE date_and_time >= '2024-04-01 00:00:00'
+           AND company <> 'KTAHV'
          GROUP BY ym, company, src`
+      ),
+      pool.query(
+        `SELECT
+           DATE_FORMAT(date_and_time, '%Y-%m') AS ym,
+           booking_order_id,
+           is_verified,
+           conversion_amount,
+           COALESCE(NULLIF(TRIM(verified_source), ''), NULLIF(TRIM(data_source), ''), 'Others') AS src
+         FROM conversion_updates_employeewise
+         WHERE date_and_time >= '2024-04-01 00:00:00'
+           AND company = 'KTAHV'
+           AND LOWER(COALESCE(booking_status, '')) = 'confirmed'`
       ),
       pool.query(
         `SELECT
@@ -1035,11 +1072,99 @@ async function loadHistoricalMonthlyTrends(pool: any, force = false): Promise<Hi
       ),
     ])
 
+  // Verify KTAHV historical confirmed bookings where is_verified flag was not synced
+  const unflaggedKtahvIds = [
+    ...new Set(
+      (ktahvHistConvRaw || [])
+        .filter((r: any) => Number(r.is_verified) !== 1)
+        .map((r: any) => String(r.booking_order_id ?? '').trim())
+        .filter(Boolean)
+    ),
+  ] as string[]
+
+  const recvAmtByResId = new Map<string, number>()
+  const avStatusByResId = new Map<string, string>()
+
+  if (unflaggedKtahvIds.length > 0) {
+    const chunkSize = 1500
+    const chunks: string[][] = []
+    for (let i = 0; i < unflaggedKtahvIds.length; i += chunkSize) {
+      chunks.push(unflaggedKtahvIds.slice(i, i + chunkSize))
+    }
+    const [p1Chunks, avChunks] = await Promise.all([
+      Promise.all(
+        chunks.map((ch) =>
+          pool
+            .query(
+              `SELECT reservation_id, nb_pch_total_recv_amount
+               FROM ktahv_bookings_fms_v3_part1
+               WHERE reservation_id IN (?)`,
+              [ch]
+            )
+            .catch(() => [[]])
+        )
+      ),
+      Promise.all(
+        chunks.map((ch) =>
+          pool
+            .query(
+              `SELECT reservation_id, av_apcs_pay_recv_status
+               FROM ktahv_bookings_fms_v3_av_AccountsVerify_frontoffice
+               WHERE reservation_id IN (?)`,
+              [ch]
+            )
+            .catch(() => [[]])
+        )
+      ),
+    ])
+    for (const res of p1Chunks) {
+      for (const r of (res as any)[0] || []) {
+        const id = String(r.reservation_id ?? '').trim()
+        if (!id) continue
+        const amt = parseAmount(r.nb_pch_total_recv_amount)
+        if (amt > (recvAmtByResId.get(id) || 0)) recvAmtByResId.set(id, amt)
+      }
+    }
+    for (const res of avChunks) {
+      for (const r of (res as any)[0] || []) {
+        const id = String(r.reservation_id ?? '').trim()
+        if (!id) continue
+        const st = String(r.av_apcs_pay_recv_status ?? '').trim()
+        if (!st) continue
+        const prev = avStatusByResId.get(id)
+        if (!prev || isPaymentReceivedStatus(st)) {
+          avStatusByResId.set(id, st)
+        }
+      }
+    }
+  }
+
+  const ktahvMonthlyAgg = new Map<string, { ym: string; company: string; src: string; verCnt: number; verAmt: number }>()
+  for (const r of ktahvHistConvRaw || []) {
+    const boid = String(r.booking_order_id ?? '').trim()
+    const isVerFlag = Number(r.is_verified) === 1
+    const recvAmt = boid ? recvAmtByResId.get(boid) || 0 : 0
+    const avStatus = boid ? avStatusByResId.get(boid) || '' : ''
+    if (!isKtahvBookingVerified(isVerFlag, 'confirmed', recvAmt, avStatus)) continue
+    const ym = String(r.ym ?? '').trim()
+    const src = String(r.src ?? 'Others').trim() || 'Others'
+    const key = `${ym}|${src}`
+    const cur = ktahvMonthlyAgg.get(key) || { ym, company: 'KTAHV', src, verCnt: 0, verAmt: 0 }
+    cur.verCnt += 1
+    cur.verAmt += parseAmount(r.conversion_amount)
+    ktahvMonthlyAgg.set(key, cur)
+  }
+
+  const monthlyConvTrendRaw = [
+    ...(monthlyNonKtahvConvRaw || []),
+    ...Array.from(ktahvMonthlyAgg.values()),
+  ]
+
   const snap: HistoricalTrendsSnapshot = {
     expiresAt: Date.now() + 5 * 60_000,
     planRowsRaw: planRowsRaw || [],
     monthlyLeadsTrendRaw: monthlyLeadsTrendRaw || [],
-    monthlyConvTrendRaw: monthlyConvTrendRaw || [],
+    monthlyConvTrendRaw,
     monthlySpendTrendRaw: monthlySpendTrendRaw || [],
   }
   global._marketingHistoricalTrendsCache = snap
@@ -1074,14 +1199,27 @@ async function loadBookingEnrichmentMaps(
     return out
   }
 
-  const [kbChunks, vrRowsWrap, ofmsChunks, mcChunks] = await Promise.all([
+  const [kbChunks, kbAvChunks, vrRowsWrap, ofmsChunks, mcChunks] = await Promise.all([
     Promise.all(
       chunkIds(missingKtahv).map((ch) =>
         pool
           .query(
             `SELECT reservation_id, prog_pkg_name, package_type, gender, room_type, room_category,
-                    number_of_adults, country, state, district, billing_address, pin_code, repeat_client
+                    number_of_adults, country, state, district, billing_address, pin_code, repeat_client,
+                    nb_pch_total_recv_amount
              FROM ktahv_bookings_fms_v3_part1
+             WHERE reservation_id IN (?)`,
+            [ch]
+          )
+          .catch(() => [[]])
+      )
+    ),
+    Promise.all(
+      chunkIds(missingKtahv).map((ch) =>
+        pool
+          .query(
+            `SELECT reservation_id, av_apcs_pay_recv_status
+             FROM ktahv_bookings_fms_v3_av_AccountsVerify_frontoffice
              WHERE reservation_id IN (?)`,
             [ch]
           )
@@ -1125,6 +1263,20 @@ async function loadBookingEnrichmentMaps(
     ),
   ])
 
+  const kbAvStatusByResId = new Map<string, string>()
+  for (const res of kbAvChunks) {
+    for (const r of (res as any)[0] || []) {
+      const id = String(r.reservation_id ?? '').trim()
+      if (!id) continue
+      const st = String(r.av_apcs_pay_recv_status ?? '').trim()
+      if (!st) continue
+      const prev = kbAvStatusByResId.get(id)
+      if (!prev || isPaymentReceivedStatus(st)) {
+        kbAvStatusByResId.set(id, st)
+      }
+    }
+  }
+
   for (const res of kbChunks) {
     for (const r of (res as any)[0] || []) {
       const id = String(r.reservation_id ?? '').trim()
@@ -1140,6 +1292,9 @@ async function loadBookingEnrichmentMaps(
           }
         }
       }
+      const prev = cache.ktahvByResId.get(id)
+      const recvAmt = Math.max(prev?.recvAmt || 0, parseAmount(r.nb_pch_total_recv_amount))
+      const avStatus = kbAvStatusByResId.get(id) || prev?.avStatus || ''
       cache.ktahvByResId.set(id, {
         pkg: String(r.prog_pkg_name || r.package_type || '').trim(),
         gender: String(r.gender ?? '').trim(),
@@ -1149,6 +1304,26 @@ async function loadBookingEnrichmentMaps(
         state: st,
         city,
         repeatClient: String(r.repeat_client ?? '').trim(),
+        recvAmt,
+        avStatus,
+      })
+    }
+  }
+
+  // Ensure reservations present only in AccountsVerify still carry payment verification status
+  for (const [id, avStatus] of kbAvStatusByResId.entries()) {
+    if (!cache.ktahvByResId.has(id)) {
+      cache.ktahvByResId.set(id, {
+        pkg: '',
+        gender: '',
+        roomType: '',
+        adults: 0,
+        country: '',
+        state: '',
+        city: '',
+        repeatClient: '',
+        recvAmt: 0,
+        avStatus,
       })
     }
   }
@@ -1541,6 +1716,7 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
     [trafficRowsRaw],
     [prevLeadAggRaw],
     [prevConvAggRaw],
+    [prevKtahvConvRaw],
     [prevExpAggRaw],
   ]: any = await Promise.all([
     loadHistoricalMonthlyTrends(pool, Boolean(input.force)),
@@ -1663,7 +1839,7 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
         )
       : Promise.resolve([[]]),
 
-    // 7. Previous window aggregate conversions for MoM delta
+    // 7. Previous window aggregate conversions for MoM delta (non-KTAHV in SQL; KTAHV enriched below)
     prevStartDt && prevEndExclusiveDt
       ? pool.query(
           `SELECT
@@ -1673,7 +1849,20 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
                THEN CASE WHEN company = 'KAPPL' THEN COALESCE(NULLIF(amount_after_return, 0), conversion_amount, 0) ELSE COALESCE(conversion_amount, 0) END ELSE 0 END) AS verAmt
            FROM conversion_updates_employeewise
            WHERE date_and_time >= ? AND date_and_time < ?
+             AND company <> 'KTAHV'
            GROUP BY company`,
+          [prevStartDt, prevEndExclusiveDt]
+        )
+      : Promise.resolve([[]]),
+
+    // 7b. Previous window KTAHV confirmed conversions (enriched against booking FMS payment verification)
+    prevStartDt && prevEndExclusiveDt
+      ? pool.query(
+          `SELECT booking_order_id, is_verified, conversion_amount, booking_status
+           FROM conversion_updates_employeewise
+           WHERE date_and_time >= ? AND date_and_time < ?
+             AND company = 'KTAHV'
+             AND LOWER(COALESCE(booking_status, '')) = 'confirmed'`,
           [prevStartDt, prevEndExclusiveDt]
         )
       : Promise.resolve([[]]),
@@ -1701,6 +1890,10 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
     if (co === 'KTAHV') bookingIdsToEnrich.ktahv.push(boid)
     else if (co === 'VILLARAAG') bookingIdsToEnrich.vr.push(boid)
     else bookingIdsToEnrich.kappl.push(boid)
+  }
+  for (const r of prevKtahvConvRaw || []) {
+    const boid = String(r.booking_order_id ?? '').trim()
+    if (boid) bookingIdsToEnrich.ktahv.push(boid)
   }
   const enrichment = await loadBookingEnrichmentMaps(pool, bookingIdsToEnrich, Boolean(input.force))
 
@@ -1732,6 +1925,12 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
     const returnId = String(r.return_id ?? '').trim()
     const isVerFlag = Number(r.is_verified) === 1
 
+    const boid = String(r.booking_order_id ?? '').trim()
+    const kb = co === 'KTAHV' && boid ? enrichment.ktahvByResId.get(boid) : undefined
+    const vr = co === 'VILLARAAG' && boid ? enrichment.vrByResId.get(boid) : undefined
+    const ofms = co === 'KAPPL' && boid ? enrichment.ordersByOrderId.get(boid) : undefined
+    const mc = boid ? enrichment.masterConvByOrderId.get(boid) : undefined
+
     let isVerified = false
     let isUnverified = false
     let isCancelled = false
@@ -1751,6 +1950,17 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
       } else if (returnId !== '') {
         isCancelled = true
       }
+    } else if (co === 'KTAHV') {
+      amount = parseAmount(r.conversion_amount)
+      if (isKtahvBookingVerified(isVerFlag, status, kb?.recvAmt || 0, kb?.avStatus)) {
+        isVerified = true
+      } else if (
+        !['booking cancelled', 'cancelled', 'no show', 'voucher', 'complimentary'].includes(status)
+      ) {
+        isUnverified = true
+      } else if (['cancelled', 'booking cancelled', 'no show'].includes(status)) {
+        isCancelled = true
+      }
     } else {
       amount = parseAmount(r.conversion_amount)
       if (isVerFlag && status === 'confirmed') {
@@ -1764,12 +1974,6 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
         isCancelled = true
       }
     }
-
-    const boid = String(r.booking_order_id ?? '').trim()
-    const kb = co === 'KTAHV' && boid ? enrichment.ktahvByResId.get(boid) : undefined
-    const vr = co === 'VILLARAAG' && boid ? enrichment.vrByResId.get(boid) : undefined
-    const ofms = co === 'KAPPL' && boid ? enrichment.ordersByOrderId.get(boid) : undefined
-    const mc = boid ? enrichment.masterConvByOrderId.get(boid) : undefined
 
     const treatment = cleanTreatmentName(
       kb?.pkg || vr?.pkg || '',
@@ -2790,6 +2994,18 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
     if (co && companySet.has(co)) {
       prevVerConv += Number(r.verCnt) || 0
       prevVerAmt += parseAmount(r.verAmt)
+    }
+  }
+  if (companySet.has('KTAHV')) {
+    for (const r of prevKtahvConvRaw || []) {
+      const boid = String(r.booking_order_id ?? '').trim()
+      const kb = boid ? enrichment.ktahvByResId.get(boid) : undefined
+      const isVerFlag = Number(r.is_verified) === 1
+      const status = String(r.booking_status ?? '').trim().toLowerCase()
+      if (isKtahvBookingVerified(isVerFlag, status, kb?.recvAmt || 0, kb?.avStatus)) {
+        prevVerConv += 1
+        prevVerAmt += parseAmount(r.conversion_amount)
+      }
     }
   }
   let prevSpend = 0
