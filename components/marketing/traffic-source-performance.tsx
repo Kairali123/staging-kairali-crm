@@ -1,12 +1,10 @@
 "use client"
 
-import React from "react"
-import { useState, useMemo } from "react"
+import React, { useState, useMemo, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { BarChart3, Table2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { useLeadQualityData } from "@/hooks/useLeadQualityData"
-
+import { useLeadQualityData, type UIDateGroup } from "@/hooks/useLeadQualityData"
 import {
   Bar,
   BarChart,
@@ -22,23 +20,6 @@ import {
 
 const ITEMS_PER_PAGE = 10
 
-interface TrafficSourceData {
-  date: string
-  sources: {
-    name: string
-    property: string
-    spent: number
-    conversions: number
-    conversionsActual: number
-    leadsReceived: number
-    sale: number
-    roasPerChannel: number
-    totalAdsSpent: number
-    totalRoas: number
-    provisionalSales: string
-  }[]
-}
-
 interface TrafficSourcePerformanceProps {
   filters: {
     year: string
@@ -47,16 +28,36 @@ interface TrafficSourcePerformanceProps {
     dateRangeType: string
     properties: string[]
     channels: string[]
+    searchQuery?: string
   }
+  externalData?: UIDateGroup[]
+  externalLoading?: boolean
+  externalError?: string | null
 }
 
 export function TrafficSourcePerformance({
   filters,
+  externalData,
+  externalLoading,
+  externalError,
 }: TrafficSourcePerformanceProps) {
-  const { data, loading, error } = useLeadQualityData(filters)
+  const isControlled = externalData !== undefined || externalLoading !== undefined
+  const hookResult = useLeadQualityData(
+    isControlled
+      ? { year: "", months: [], dateRange: {}, dateRangeType: "this_month", properties: [], channels: [] }
+      : filters
+  )
+  const data = isControlled ? externalData ?? [] : hookResult.data
+  const loading = isControlled ? Boolean(externalLoading && !externalData) : hookResult.loading
+  const error = isControlled ? externalError ?? null : hookResult.error
+
   const [view, setView] = useState<"table" | "graph">("table")
   const [currentPage, setCurrentPage] = useState(1)
   const [gotoPageInput, setGotoPageInput] = useState("")
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [data])
 
   const filteredData = useMemo(() => {
     return data
@@ -64,25 +65,30 @@ export function TrafficSourcePerformance({
         ...day,
         sources: day.sources.filter((source) => {
           const channelMatch =
-            filters.channels.length === 0 ||
-            filters.channels.includes(source.name)
+            filters.channels.length === 0 || filters.channels.includes(source.name)
 
+          // source.property may be "KTAHV" or "KTAHV, KAPPL"
+          const propTokens = String(source.property || "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
           const propertyMatch =
             filters.properties.length === 0 ||
-            filters.properties.includes(source.property)
+            propTokens.length === 0 ||
+            propTokens.some((p) => filters.properties.includes(p))
 
           return channelMatch && propertyMatch
         }),
       }))
       .filter((day) => day.sources.length > 0)
-  }, [data, filters])
+  }, [data, filters.channels, filters.properties])
 
   const allData = useMemo(() => {
     return filteredData.flatMap((dateGroup) => dateGroup.sources)
   }, [filteredData])
 
   const totalItems = filteredData.length
-  const totalPages = Math.ceil(totalItems / ITEMS_PER_PAGE)
+  const totalPages = Math.max(1, Math.ceil(totalItems / ITEMS_PER_PAGE))
 
   const paginatedData = useMemo(() => {
     const startIndex = (currentPage - 1) * ITEMS_PER_PAGE
@@ -90,78 +96,106 @@ export function TrafficSourcePerformance({
     return filteredData.slice(startIndex, endIndex)
   }, [filteredData, currentPage])
 
-  const dailyStats = useMemo(() => {
-    return filteredData.map((d) => {
-      const totalSpent = d.sources.reduce((a, s) => a + s.spent, 0)
-      const totalSale = d.sources.reduce((a, s) => a + s.sale, 0)
+  // Aggregate by source for readable bar chart
+  const sourceGraphData = useMemo(() => {
+    const bySrc = new Map<string, { name: string; spent: number; conversionsActual: number; sale: number; leads: number }>()
+    for (const row of allData) {
+      const cur = bySrc.get(row.name) || { name: row.name, spent: 0, conversionsActual: 0, sale: 0, leads: 0 }
+      cur.spent += row.spent
+      cur.conversionsActual += row.conversionsActual
+      cur.sale += row.sale
+      cur.leads += row.leadsReceived
+      bySrc.set(row.name, cur)
+    }
+    return Array.from(bySrc.values())
+      .sort((a, b) => b.sale - a.sale || b.leads - a.leads)
+      .slice(0, 15)
+  }, [allData])
 
-      return {
-        date: d.date,
-        conversions: d.sources.reduce((a, s) => a + s.conversionsActual, 0),
-        roas: totalSpent > 0 ? totalSale / totalSpent : 0,
-      }
-    })
+  const dailyStats = useMemo(() => {
+    return [...filteredData]
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((d) => {
+        const totalSpent = d.sources.reduce((a, s) => a + s.spent, 0)
+        const totalSale = d.sources.reduce((a, s) => a + s.sale, 0)
+        return {
+          date: d.date,
+          conversions: d.sources.reduce((a, s) => a + s.conversionsActual, 0),
+          roas: totalSpent > 0 ? totalSale / totalSpent : 0,
+        }
+      })
   }, [filteredData])
 
+  // Fixed: totalAdsSpent is summed ONCE per day (equals total spend), never multiplied by source count!
   const totals = useMemo(() => {
-    return allData.reduce(
-      (acc, row) => {
+    const acc = {
+      spent: 0,
+      conversions: 0,
+      conversionsActual: 0,
+      unverifiedConversions: 0,
+      unverifiedSale: 0,
+      leadsReceived: 0,
+      sale: 0,
+      totalAdsSpent: 0,
+      roasWeightedSale: 0,
+      roasWeightedSpent: 0,
+    }
+    for (const day of filteredData) {
+      let daySpend = 0
+      for (const row of day.sources) {
         acc.spent += row.spent
+        daySpend += row.spent
         acc.conversions += row.conversions
         acc.conversionsActual += row.conversionsActual
+        acc.unverifiedConversions += row.unverifiedConversions || 0
+        acc.unverifiedSale += row.unverifiedSale || 0
         acc.leadsReceived += row.leadsReceived
         acc.sale += row.sale
-        acc.totalAdsSpent += row.totalAdsSpent || 0
-
-        // ✅ weighted ROAS per channel
         if (row.spent > 0) {
           acc.roasWeightedSale += row.sale
           acc.roasWeightedSpent += row.spent
         }
-
-        return acc
-      },
-      {
-        spent: 0,
-        conversions: 0,
-        conversionsActual: 0,
-        leadsReceived: 0,
-        sale: 0,
-        totalAdsSpent: 0,
-
-        // ✅ for ROAS per channel
-        roasWeightedSale: 0,
-        roasWeightedSpent: 0,
       }
-    )
-  }, [allData])
+      acc.totalAdsSpent += daySpend
+    }
+    return acc
+  }, [filteredData])
 
   const formatCurrency = (value: number) => {
-    if (value === 0) return "N/A"
-    return `₹${value.toLocaleString()}`
+    if (!value) return "N/A"
+    return `₹${Math.round(value).toLocaleString("en-IN")}`
   }
 
   const formatNumber = (value: number) => {
-    if (value === 0) return "N/A"
-    return value.toLocaleString()
+    return Math.round(value || 0).toLocaleString("en-IN")
   }
 
   if (loading) {
-    return <div className="p-6 text-center">Loading report...</div>
+    return (
+      <section className="w-full mt-8 mb-8">
+        <div className="bg-white rounded-2xl shadow-lg border-2 border-slate-300 p-10 text-center text-slate-500 font-medium">
+          Loading Source Wise Daily Marketing Lead & Conversion Report…
+        </div>
+      </section>
+    )
   }
 
   if (error) {
-    return <div className="p-6 text-center text-red-600">{error}</div>
+    return (
+      <section className="w-full mt-8 mb-8">
+        <div className="bg-red-50 rounded-2xl shadow-sm border-2 border-red-300 p-8 text-center text-red-600 font-medium">
+          {error}
+        </div>
+      </section>
+    )
   }
 
   return (
     <section className="w-full mt-8 mb-8">
-      {/* Card Container with Border Radius */}
       <div className="bg-white rounded-2xl shadow-lg border-2 border-slate-300 overflow-hidden">
         {/* Header Section */}
         <div className="bg-gradient-to-r from-teal-50 via-cyan-50 to-blue-50 border-b border-slate-200">
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 px-6 py-5">
-            {/* Left - Title */}
             <div className="flex items-center gap-3">
               <div className="p-2.5 rounded-lg bg-gradient-to-br from-indigo-500 to-indigo-600 shadow-md">
                 <BarChart3 className="h-5 w-5 text-white" />
@@ -171,12 +205,11 @@ export function TrafficSourcePerformance({
                   Source Wise Daily Marketing Lead & Conversion with ROAS
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Daily performance tracking by traffic source
+                  Daily SQL database performance tracking by verified traffic source
                 </p>
               </div>
             </div>
 
-            {/* Right - View Toggle */}
             <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-xl p-1 shadow-sm">
               <Button
                 variant={view === "table" ? "default" : "ghost"}
@@ -202,12 +235,15 @@ export function TrafficSourcePerformance({
 
         {/* Content Section */}
         <div className="p-6">
-          {view === "table" ? (
+          {filteredData.length === 0 ? (
+            <div className="py-10 text-center text-slate-500">
+              No traffic source records found for the selected filters.
+            </div>
+          ) : view === "table" ? (
             <>
-              {/* Responsive Table Container */}
               <div className="border border-slate-200">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1600px] border-collapse">
+                  <table className="w-full min-w-[1400px] border-collapse">
                     <thead>
                       <tr className="bg-gradient-to-r from-slate-700 via-slate-600 to-slate-700">
                         <th className="border-r border-slate-500 px-4 py-3 text-center font-bold text-white text-sm whitespace-nowrap">
@@ -231,7 +267,7 @@ export function TrafficSourcePerformance({
                           Leads Received
                         </th>
                         <th className="border-r border-slate-500 px-4 py-3 text-center font-bold text-white text-sm whitespace-nowrap">
-                          Sale
+                          Verified Sale
                         </th>
                         <th className="border-r border-slate-500 px-4 py-3 text-center font-bold text-white text-sm bg-indigo-600 whitespace-nowrap">
                           ROAS
@@ -253,57 +289,48 @@ export function TrafficSourcePerformance({
                     </thead>
 
                     <tbody className="bg-white">
-                      {paginatedData.map((dateGroup, dateIndex) => {
+                      {paginatedData.map((dateGroup) => {
                         const dateTotals = dateGroup.sources.reduce(
                           (acc, s) => {
                             acc.spent += s.spent
                             acc.conversions += s.conversions
                             acc.conversionsActual += s.conversionsActual
+                            acc.unverConv += s.unverifiedConversions || 0
+                            acc.unverSale += s.unverifiedSale || 0
                             acc.leadsReceived += s.leadsReceived
                             acc.sale += s.sale
-
-                            acc.totalAdsSpent += s.totalAdsSpent
-
-                            // for weighted ROAS
                             if (s.spent > 0) {
                               acc.roasWeightedSale += s.sale
                               acc.roasWeightedSpent += s.spent
                             }
-
-                            if (s.provisionalSales) {
-                              acc.provisionalSales.push(s.provisionalSales)
-                            }
-
                             return acc
                           },
                           {
                             spent: 0,
                             conversions: 0,
                             conversionsActual: 0,
+                            unverConv: 0,
+                            unverSale: 0,
                             leadsReceived: 0,
                             sale: 0,
-
-                            totalAdsSpent: 0,
-
                             roasWeightedSale: 0,
                             roasWeightedSpent: 0,
-
-                            provisionalSales: [] as string[],
                           }
                         )
 
-
                         return (
-                          <React.Fragment key={dateIndex}>
+                          <React.Fragment key={dateGroup.date}>
                             {dateGroup.sources.map((source, sourceIndex) => (
                               <tr
-                                key={`${dateIndex}-${sourceIndex}`}
-                                className={`${sourceIndex === 0 ? "border-t-4 border-slate-400" : ""} hover:bg-slate-50 transition-colors`}
+                                key={`${dateGroup.date}-${source.name}`}
+                                className={`${
+                                  sourceIndex === 0 ? "border-t-4 border-slate-400" : ""
+                                } hover:bg-slate-50 transition-colors border-b border-slate-100`}
                               >
                                 {sourceIndex === 0 && (
                                   <td
                                     rowSpan={dateGroup.sources.length}
-                                    className="border-r border-slate-300 px-4 py-3 text-center font-extrabold bg-slate-200 text-slate-900"
+                                    className="border-r border-slate-300 px-4 py-3 text-center font-extrabold bg-slate-200 text-slate-900 whitespace-nowrap"
                                   >
                                     {dateGroup.date}
                                   </td>
@@ -321,7 +348,7 @@ export function TrafficSourcePerformance({
                                   {source.conversions || "N/A"}
                                 </td>
 
-                                <td className="border-r border-slate-200 px-4 py-3 text-center text-slate-700">
+                                <td className="border-r border-slate-200 px-4 py-3 text-center text-slate-700 font-semibold">
                                   {source.conversionsActual || "N/A"}
                                 </td>
 
@@ -334,24 +361,36 @@ export function TrafficSourcePerformance({
                                 </td>
 
                                 <td className="border-r border-slate-300 px-4 py-3 text-center text-slate-900">
-                                  {source.roasPerChannel ? (
+                                  {source.roasPerChannel > 0 ? (
                                     <Badge className="bg-indigo-100 text-indigo-700">
-                                      {source.roasPerChannel.toFixed(2)}
+                                      {source.roasPerChannel.toFixed(2)}x
                                     </Badge>
                                   ) : (
                                     "N/A"
                                   )}
                                 </td>
 
-                                <td className="border-r border-slate-200 px-4 py-3 text-center text-slate-700">
-                                  {source.totalAdsSpent || "N/A"}
-                                </td>
+                                {sourceIndex === 0 && (
+                                  <td
+                                    rowSpan={dateGroup.sources.length}
+                                    className="border-r border-slate-200 px-4 py-3 text-center text-slate-800 font-semibold bg-slate-50/70"
+                                  >
+                                    {dateTotals.spent > 0 ? formatCurrency(dateTotals.spent) : "N/A"}
+                                  </td>
+                                )}
 
-                                <td className="border-r border-slate-200 px-4 py-3 text-center text-slate-700">
-                                  {source.totalRoas || "N/A"}
-                                </td>
+                                {sourceIndex === 0 && (
+                                  <td
+                                    rowSpan={dateGroup.sources.length}
+                                    className="border-r border-slate-200 px-4 py-3 text-center text-slate-800 font-semibold bg-slate-50/70"
+                                  >
+                                    {dateTotals.spent > 0
+                                      ? `${(dateTotals.sale / dateTotals.spent).toFixed(2)}x`
+                                      : "N/A"}
+                                  </td>
+                                )}
 
-                                <td className="px-4 py-3 text-center text-slate-700">
+                                <td className="px-4 py-3 text-center text-slate-700 text-xs">
                                   {source.provisionalSales}
                                 </td>
                               </tr>
@@ -359,61 +398,41 @@ export function TrafficSourcePerformance({
 
                             {/* Date-wise Total Row */}
                             <tr className="bg-slate-100 border-b-4 border-slate-400 font-semibold">
-                              {/* Date column */}
                               <td className="border-r border-slate-300 px-4 py-3 text-center font-bold text-slate-700 uppercase tracking-wide">
-                                Total
+                                Day Total
                               </td>
-
-                              {/* Traffic Source column (empty on purpose) */}
-                              <td className="border-r border-slate-200 px-4 py-3"></td>
-
-
-
+                              <td className="border-r border-slate-200 px-4 py-3 text-xs text-slate-500">
+                                {dateGroup.sources.length} sources
+                              </td>
                               <td className="px-4 py-3 text-center">
                                 {dateTotals.spent ? formatCurrency(dateTotals.spent) : "N/A"}
                               </td>
-
-                              <td className="px-4 py-3 text-center">
-                                {dateTotals.conversions || "N/A"}
-                              </td>
-
+                              <td className="px-4 py-3 text-center">{dateTotals.conversions || "N/A"}</td>
                               <td className="px-4 py-3 text-center">
                                 {dateTotals.conversionsActual || "N/A"}
                               </td>
-
-                              <td className="px-4 py-3 text-center text-teal-700">
+                              <td className="px-4 py-3 text-center text-teal-700 font-bold">
                                 {dateTotals.leadsReceived}
                               </td>
-
                               <td className="px-4 py-3 text-center">
                                 {dateTotals.sale ? formatCurrency(dateTotals.sale) : "N/A"}
                               </td>
-
-                              {/* ROAS As per Channel (weighted) */}
                               <td className="px-4 py-3 text-center text-slate-700 font-semibold">
                                 {dateTotals.roasWeightedSpent > 0
-                                  ? (dateTotals.roasWeightedSale / dateTotals.roasWeightedSpent).toFixed(2)
+                                  ? `${(dateTotals.roasWeightedSale / dateTotals.roasWeightedSpent).toFixed(2)}x`
                                   : "N/A"}
                               </td>
-
-                              {/* Total Ads Spent */}
                               <td className="px-4 py-3 text-center text-slate-700">
-                                {dateTotals.totalAdsSpent
-                                  ? formatCurrency(dateTotals.totalAdsSpent)
-                                  : "N/A"}
+                                {dateTotals.spent ? formatCurrency(dateTotals.spent) : "N/A"}
                               </td>
-
-                              {/* Total ROAS */}
                               <td className="px-4 py-3 text-center text-slate-700 font-semibold">
-                                {dateTotals.totalAdsSpent > 0
-                                  ? (dateTotals.sale / dateTotals.totalAdsSpent).toFixed(2)
+                                {dateTotals.spent > 0
+                                  ? `${(dateTotals.sale / dateTotals.spent).toFixed(2)}x`
                                   : "N/A"}
                               </td>
-
-                              {/* Provisional Sales */}
                               <td className="px-4 py-3 text-center text-slate-700 text-xs">
-                                {dateTotals.provisionalSales.length
-                                  ? dateTotals.provisionalSales.join(", ")
+                                {dateTotals.unverConv > 0 || dateTotals.unverSale > 0
+                                  ? `${dateTotals.unverConv} (${formatCurrency(dateTotals.unverSale)})`
                                   : "N/A"}
                               </td>
                             </tr>
@@ -426,58 +445,44 @@ export function TrafficSourcePerformance({
                         <td colSpan={2} className="px-4 py-4 text-white font-bold text-center">
                           Grand Total
                         </td>
-
                         <td className="px-4 py-4 text-white font-bold text-center">
                           {formatCurrency(totals.spent)}
                         </td>
-
                         <td className="px-4 py-4 text-white font-bold text-center">
-                          {totals.conversions}
+                          {formatNumber(totals.conversions)}
                         </td>
-
                         <td className="px-4 py-4 text-white font-bold text-center">
-                          {totals.conversionsActual}
+                          {formatNumber(totals.conversionsActual)}
                         </td>
-
                         <td className="px-4 py-4 text-teal-300 font-bold text-center">
-                          {totals.leadsReceived}
+                          {formatNumber(totals.leadsReceived)}
                         </td>
-
                         <td className="px-4 py-4 text-white font-bold text-center">
                           {formatCurrency(totals.sale)}
                         </td>
-
-                        {/* ROAS As per Channel */}
                         <td className="px-4 py-3 text-center text-white font-bold">
                           {totals.roasWeightedSpent > 0
-                            ? (totals.roasWeightedSale / totals.roasWeightedSpent).toFixed(2)
+                            ? `${(totals.roasWeightedSale / totals.roasWeightedSpent).toFixed(2)}x`
                             : "N/A"}
                         </td>
-
-                        {/* Total Ads Spent */}
                         <td className="px-4 py-3 text-center text-white font-bold">
-                          {totals.totalAdsSpent
-                            ? formatCurrency(totals.totalAdsSpent)
-                            : "N/A"}
+                          {totals.totalAdsSpent ? formatCurrency(totals.totalAdsSpent) : "N/A"}
                         </td>
-
-                        {/* Total ROAS */}
                         <td className="px-4 py-3 text-center text-white font-bold">
                           {totals.totalAdsSpent > 0
-                            ? (totals.sale / totals.totalAdsSpent).toFixed(2)
+                            ? `${(totals.sale / totals.totalAdsSpent).toFixed(2)}x`
                             : "N/A"}
                         </td>
-
-                        {/* Provisional Sales */}
-                        <td className="px-4 py-3 text-center text-slate-500">
-                          N/A
+                        <td className="px-4 py-3 text-center text-amber-200 font-semibold text-xs">
+                          {totals.unverifiedConversions > 0 || totals.unverifiedSale > 0
+                            ? `${formatNumber(totals.unverifiedConversions)} (${formatCurrency(totals.unverifiedSale)})`
+                            : "N/A"}
                         </td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
               </div>
-
 
               {/* Pagination Controls */}
               <div className="flex flex-col lg:flex-row items-center justify-between gap-4 mt-6 pt-6 border-t border-slate-200">
@@ -490,10 +495,7 @@ export function TrafficSourcePerformance({
                   <span className="font-semibold text-slate-800">
                     {Math.min(currentPage * ITEMS_PER_PAGE, totalItems)}
                   </span>{" "}
-                  of{" "}
-                  <span className="font-semibold text-slate-800">
-                    {totalItems}
-                  </span>
+                  of <span className="font-semibold text-slate-800">{totalItems}</span> days
                 </p>
 
                 <div className="flex items-center gap-2">
@@ -506,19 +508,14 @@ export function TrafficSourcePerformance({
                   >
                     Previous
                   </Button>
-
                   <span className="text-sm text-slate-700 px-3">
-                    Page <strong>{currentPage}</strong> of{" "}
-                    <strong>{totalPages}</strong>
+                    Page <strong>{currentPage}</strong> of <strong>{totalPages}</strong>
                   </span>
-
                   <Button
                     variant="outline"
                     size="sm"
                     disabled={currentPage === totalPages}
-                    onClick={() =>
-                      setCurrentPage((p) => Math.min(totalPages, p + 1))
-                    }
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                     className="rounded-lg"
                   >
                     Next
@@ -533,15 +530,13 @@ export function TrafficSourcePerformance({
                     max={totalPages}
                     value={gotoPageInput}
                     onChange={(e) => setGotoPageInput(e.target.value)}
-                    className="w-20 border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                    className="w-20 border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
                   />
                   <Button
                     size="sm"
                     onClick={() => {
                       const page = Number(gotoPageInput)
-                      if (page >= 1 && page <= totalPages) {
-                        setCurrentPage(page)
-                      }
+                      if (page >= 1 && page <= totalPages) setCurrentPage(page)
                       setGotoPageInput("")
                     }}
                     className="rounded-lg"
@@ -551,25 +546,23 @@ export function TrafficSourcePerformance({
                 </div>
               </div>
 
-              {/* KPI Cards */}
+              {/* Bottom Summary KPI Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
-                <div className="bg-gradient-to-br from-emerald-50 to-emerald-100 border border-emerald-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
+                <div className="bg-gradient-to-br from-emerald-50 to-emerald-100 border border-emerald-200 rounded-xl p-5 shadow-sm">
                   <p className="text-xs font-semibold text-emerald-700 mb-2 uppercase tracking-wide">
-                    Total Spent
+                    Total Ad Spent
                   </p>
-                  <p className="text-2xl font-bold text-emerald-800">
-                    {formatCurrency(totals.spent)}
-                  </p>
+                  <p className="text-2xl font-bold text-emerald-800">{formatCurrency(totals.spent)}</p>
                 </div>
-                <div className="bg-gradient-to-br from-blue-50 to-blue-100 border border-blue-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
+                <div className="bg-gradient-to-br from-blue-50 to-blue-100 border border-blue-200 rounded-xl p-5 shadow-sm">
                   <p className="text-xs font-semibold text-blue-700 mb-2 uppercase tracking-wide">
-                    Total Conversions (Actual)
+                    Total Conversions (Verified)
                   </p>
                   <p className="text-2xl font-bold text-blue-800">
                     {formatNumber(totals.conversionsActual)}
                   </p>
                 </div>
-                <div className="bg-gradient-to-br from-teal-50 to-teal-100 border border-teal-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
+                <div className="bg-gradient-to-br from-teal-50 to-teal-100 border border-teal-200 rounded-xl p-5 shadow-sm">
                   <p className="text-xs font-semibold text-teal-700 mb-2 uppercase tracking-wide">
                     Total Leads Received
                   </p>
@@ -577,201 +570,78 @@ export function TrafficSourcePerformance({
                     {formatNumber(totals.leadsReceived)}
                   </p>
                 </div>
-                <div className="bg-gradient-to-br from-purple-50 to-purple-100 border border-purple-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
+                <div className="bg-gradient-to-br from-purple-50 to-purple-100 border border-purple-200 rounded-xl p-5 shadow-sm">
                   <p className="text-xs font-semibold text-purple-700 mb-2 uppercase tracking-wide">
-                    Total Sale
+                    Total Verified Sale
                   </p>
-                  <p className="text-2xl font-bold text-purple-800">
-                    {formatCurrency(totals.sale)}
-                  </p>
+                  <p className="text-2xl font-bold text-purple-800">{formatCurrency(totals.sale)}</p>
                 </div>
               </div>
             </>
           ) : (
             <div className="space-y-8">
-              {/* Performance by Traffic Source */}
               <div className="bg-gradient-to-br from-slate-50 to-slate-100 rounded-xl p-6 border border-slate-200">
                 <h3 className="text-lg font-semibold text-slate-800 mb-4">
-                  Performance by Traffic Source
+                  Performance by Traffic Source (Top 15)
                 </h3>
                 <ResponsiveContainer width="100%" height={400}>
-                  <BarChart data={allData}>
+                  <BarChart data={sourceGraphData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis
-                      dataKey="name"
-                      angle={-15}
-                      textAnchor="end"
-                      height={80}
-                      tick={{ fontSize: 12 }}
-                    />
+                    <XAxis dataKey="name" angle={-20} textAnchor="end" height={80} tick={{ fontSize: 12 }} />
                     <YAxis yAxisId="left" orientation="left" stroke="#3b82f6" />
-                    <YAxis
-                      yAxisId="right"
-                      orientation="right"
-                      stroke="#10b981"
-                    />
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          return (
-                            <div className="bg-white p-3 border border-slate-200 rounded-lg shadow-lg">
-                              <p className="font-semibold text-slate-900 mb-2">
-                                {payload[0].payload.name}
-                              </p>
-                              <p className="text-sm text-blue-600">
-                                Spent: {formatCurrency(payload[0].value)}
-                              </p>
-                              <p className="text-sm text-emerald-600">
-                                Conversions: {payload[1].value}
-                              </p>
-                              <p className="text-sm text-purple-600">
-                                Sales: {formatCurrency(payload[2].value)}
-                              </p>
-                            </div>
-                          )
-                        }
-                        return null
-                      }}
-                    />
+                    <YAxis yAxisId="right" orientation="right" stroke="#10b981" />
+                    <Tooltip />
                     <Legend />
-                    <Bar
-                      yAxisId="left"
-                      dataKey="spent"
-                      name="Spent"
-                      fill="#3b82f6"
-                    />
-                    <Bar
-                      yAxisId="right"
-                      dataKey="conversionsActual"
-                      name="Conversions"
-                      fill="#10b981"
-                    />
-                    <Bar
-                      yAxisId="left"
-                      dataKey="sale"
-                      name="Sale"
-                      fill="#8b5cf6"
-                    />
+                    <Bar yAxisId="left" dataKey="spent" name="Spent (₹)" fill="#3b82f6" />
+                    <Bar yAxisId="right" dataKey="conversionsActual" name="Verified Conversions" fill="#10b981" />
+                    <Bar yAxisId="left" dataKey="sale" name="Verified Sale (₹)" fill="#8b5cf6" />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
 
-              {/* Daily Trends */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-xl p-6 border border-blue-200">
-                  <h3 className="text-lg font-semibold text-slate-800 mb-4">
-                    Daily Conversion Trend
-                  </h3>
+                  <h3 className="text-lg font-semibold text-slate-800 mb-4">Daily Conversion Trend</h3>
                   <ResponsiveContainer width="100%" height={300}>
                     <LineChart data={dailyStats}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="date" tick={{ fontSize: 12 }} />
+                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
                       <YAxis />
-                      <Tooltip
-                        content={({ active, payload }) => {
-                          if (active && payload && payload.length) {
-                            return (
-                              <div className="bg-white p-3 border border-slate-200 rounded-lg shadow-lg">
-                                <p className="font-semibold text-slate-900 mb-1">
-                                  {payload[0].payload.date}
-                                </p>
-                                <p className="text-sm text-blue-600">
-                                  Conversions: {payload[0].value}
-                                </p>
-                              </div>
-                            )
-                          }
-                          return null
-                        }}
-                      />
+                      <Tooltip />
                       <Legend />
                       <Line
                         type="monotone"
                         dataKey="conversions"
-                        name="Conversions"
+                        name="Verified Conversions"
                         stroke="#3b82f6"
                         strokeWidth={2}
                         dot={false}
-                        activeDot={{ r: 8 }}
+                        activeDot={{ r: 6 }}
                       />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
 
                 <div className="bg-gradient-to-br from-purple-50 to-purple-100 rounded-xl p-6 border border-purple-200">
-                  <h3 className="text-lg font-semibold text-slate-800 mb-4">
-                    Daily ROAS Trend
-                  </h3>
+                  <h3 className="text-lg font-semibold text-slate-800 mb-4">Daily ROAS Trend</h3>
                   <ResponsiveContainer width="100%" height={300}>
                     <LineChart data={dailyStats}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="date" tick={{ fontSize: 12 }} />
+                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
                       <YAxis />
-                      <Tooltip
-                        content={({ active, payload }) => {
-                          if (active && payload && payload.length) {
-                            return (
-                              <div className="bg-white p-3 border border-slate-200 rounded-lg shadow-lg">
-                                <p className="font-semibold text-slate-900 mb-1">
-                                  {payload[0].payload.date}
-                                </p>
-                                <p className="text-sm text-purple-600">
-                                  ROAS: {payload[0].payload.roas.toFixed(2)}x
-                                </p>
-                              </div>
-                            )
-                          }
-                          return null
-                        }}
-                      />
+                      <Tooltip />
                       <Legend />
                       <Line
                         type="monotone"
                         dataKey="roas"
-                        name="ROAS"
+                        name="ROAS (x)"
                         stroke="#8b5cf6"
                         strokeWidth={2}
                         dot={false}
-                        activeDot={{ r: 8 }}
+                        activeDot={{ r: 6 }}
                       />
                     </LineChart>
                   </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* KPI Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-gradient-to-br from-emerald-50 to-emerald-100 border border-emerald-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
-                  <p className="text-xs font-semibold text-emerald-700 mb-2 uppercase tracking-wide">
-                    Total Spent
-                  </p>
-                  <p className="text-2xl font-bold text-emerald-800">
-                    {formatCurrency(totals.spent)}
-                  </p>
-                </div>
-                <div className="bg-gradient-to-br from-blue-50 to-blue-100 border border-blue-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
-                  <p className="text-xs font-semibold text-blue-700 mb-2 uppercase tracking-wide">
-                    Total Conversions (Actual)
-                  </p>
-                  <p className="text-2xl font-bold text-blue-800">
-                    {formatNumber(totals.conversionsActual)}
-                  </p>
-                </div>
-                <div className="bg-gradient-to-br from-teal-50 to-teal-100 border border-teal-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
-                  <p className="text-xs font-semibold text-teal-700 mb-2 uppercase tracking-wide">
-                    Total Leads Received
-                  </p>
-                  <p className="text-2xl font-bold text-teal-800">
-                    {formatNumber(totals.leadsReceived)}
-                  </p>
-                </div>
-                <div className="bg-gradient-to-br from-purple-50 to-purple-100 border border-purple-200 rounded-xl p-5 shadow-sm hover:shadow-md transition-shadow">
-                  <p className="text-xs font-semibold text-purple-700 mb-2 uppercase tracking-wide">
-                    Total Sale
-                  </p>
-                  <p className="text-2xl font-bold text-purple-800">
-                    {formatCurrency(totals.sale)}
-                  </p>
                 </div>
               </div>
             </div>

@@ -817,6 +817,8 @@ interface LeadConversionFunnelProps {
   endDate: string
   companyFilter: string
   datasourceFilter: string
+  searchFilter?: string
+  popupApiEndpoint?: string
   localLeads: FunnelPopupLead[]
   onSelectJourney: (lead: FunnelPopupLead) => void
   onSelectEnquiry: (lead: FunnelPopupLead) => void
@@ -833,6 +835,8 @@ export function LeadConversionFunnel({
   endDate,
   companyFilter,
   datasourceFilter,
+  searchFilter = "",
+  popupApiEndpoint = "/api/lead-journey",
   localLeads,
   onSelectJourney,
   onSelectEnquiry,
@@ -909,17 +913,24 @@ export function LeadConversionFunnel({
       funnelStage: stageKey,
       funnelSource: source,
       preset: datePreset,
+      range: datePreset,
       company: companyFilter,
+      companies: companyFilter,
       datasource: datasourceFilter,
       page: String(popupPage),
       limit: String(pageLimit),
     })
-    if (datePreset === "custom" && startDate && endDate) {
+    if (searchFilter) {
+      params.set("search", searchFilter)
+    }
+    if ((datePreset === "custom" || startDate || endDate) && startDate && endDate) {
       params.set("startDate", startDate)
       params.set("endDate", endDate)
+      params.set("from", startDate)
+      params.set("to", endDate)
     }
 
-    fetch(`/api/lead-journey?${params.toString()}`, { cache: "no-store" })
+    fetch(`${popupApiEndpoint}?${params.toString()}`, { cache: "no-store" })
       .then(r => r.json())
       .then(res => {
         if (!active) return
@@ -939,7 +950,7 @@ export function LeadConversionFunnel({
     return () => {
       active = false
     }
-  }, [popupState, popupPage, isDefaultView, datePreset, startDate, endDate, companyFilter, datasourceFilter])
+  }, [popupState, popupPage, isDefaultView, datePreset, startDate, endDate, companyFilter, datasourceFilter, searchFilter, popupApiEndpoint])
 
   const effectivePopupLeads = useMemo(
     () => (isDefaultView ? popupLeads : (localPopupSlice?.leads || [])),
