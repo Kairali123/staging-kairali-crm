@@ -130,6 +130,9 @@ export interface WeeklyAudit {
   kpis: {
     placed: number
     placedValueInr: number
+    actualPlaced: number
+    actualPlacedValueInr: number
+    actualPlacedPct: number
     cancelled: number
     cancelledValueInr: number
     cancelledRatePct: number
@@ -479,6 +482,8 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
 
   let placed = 0
   let placedValueInr = 0
+  let actualPlaced = 0
+  let actualPlacedValueInr = 0
   let discountedBookings = 0
   let discountPctSum = 0
   let highDiscountCount = 0
@@ -496,6 +501,10 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
     if (placedInRange) {
       placed++
       placedValueInr += toInr(row.invoiceAmount, row.currency)
+      if (!cancelled) {
+        actualPlaced++
+        actualPlacedValueInr += toInr(row.invoiceAmount, row.currency)
+      }
       emp.placedCount++
       emp.placedValueInr += invInr
 
@@ -682,6 +691,9 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
     kpis: {
       placed,
       placedValueInr: Math.round(placedValueInr),
+      actualPlaced,
+      actualPlacedValueInr: Math.round(actualPlacedValueInr),
+      actualPlacedPct: pct(actualPlaced, placed),
       cancelled: cancellations.length,
       cancelledValueInr: Math.round(cancelledValueInr),
       cancelledRatePct: pct(cancellations.length, Math.max(placed, cancellations.length)),

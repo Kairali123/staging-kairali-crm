@@ -40,6 +40,77 @@ type ReviewFilter = "all" | "pending" | "Verified" | "Query"
 type CancelTypeFilter = "all" | "pms_cancelled" | "auto_released"
 type EmpModalFilter = "all" | "cancelled" | "high_discount" | "discrepancy"
 
+const FLAG_STYLE_MAP: Record<string, { box: string; title: string; dot: string; shortLabel: string }> = {
+  // Invoice Discrepancy flags
+  TARIFF_MATH: {
+    box: "border-rose-300 bg-rose-50",
+    title: "text-rose-800",
+    dot: "bg-rose-500",
+    shortLabel: "Tariff math mismatch",
+  },
+  PI_PAYMENT_MISMATCH: {
+    box: "border-orange-300 bg-orange-50",
+    title: "text-orange-800",
+    dot: "bg-orange-500",
+    shortLabel: "PI vs collection differ",
+  },
+  FX_SUSPECT: {
+    box: "border-purple-300 bg-purple-50",
+    title: "text-purple-800",
+    dot: "bg-purple-500",
+    shortLabel: "FX / INR-stored suspect",
+  },
+  DISCOUNT_NO_APPROVAL: {
+    box: "border-amber-300 bg-amber-50",
+    title: "text-amber-900",
+    dot: "bg-amber-500",
+    shortLabel: "Discount ≥ 20% unapproved",
+  },
+  NO_PI: {
+    box: "border-slate-300 bg-slate-100",
+    title: "text-slate-800",
+    dot: "bg-slate-500",
+    shortLabel: "No PI generated",
+  },
+  // Cancellation flags
+  ADVANCE_RECEIVED: {
+    box: "border-fuchsia-300 bg-fuchsia-50",
+    title: "text-fuchsia-800",
+    dot: "bg-fuchsia-500",
+    shortLabel: "Advance received",
+  },
+  NO_REASON: {
+    box: "border-red-300 bg-red-50",
+    title: "text-red-800",
+    dot: "bg-red-500",
+    shortLabel: "Reason missing",
+  },
+  REVIEW_REASON: {
+    box: "border-indigo-300 bg-indigo-50",
+    title: "text-indigo-800",
+    dot: "bg-indigo-500",
+    shortLabel: "Test / duplicate reason",
+  },
+  NO_REMARKS: {
+    box: "border-sky-300 bg-sky-50",
+    title: "text-sky-800",
+    dot: "bg-sky-500",
+    shortLabel: "Remarks missing",
+  },
+}
+
+const DEFAULT_FLAG_STYLE = {
+  box: "border-amber-200 bg-amber-50",
+  title: "text-amber-800",
+  dot: "bg-amber-500",
+  shortLabel: "Flag",
+}
+
+const getFlagStyle = (code: string) => FLAG_STYLE_MAP[code] || DEFAULT_FLAG_STYLE
+
+const DISCREPANCY_FLAG_LEGEND = ["TARIFF_MATH", "PI_PAYMENT_MISMATCH", "FX_SUSPECT", "DISCOUNT_NO_APPROVAL", "NO_PI"]
+const CANCEL_FLAG_LEGEND = ["ADVANCE_RECEIVED", "NO_REASON", "REVIEW_REASON", "NO_REMARKS"]
+
 const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN")
 const money = (c: string, n: number) => `${c} ${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date())
@@ -825,8 +896,8 @@ export default function WeeklyBookingAuditPage() {
 
         {audit && (
           <>
-            {/* ── Responsive Colored KPI Grid with % + Side-by-Side Cancelled Split ── */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+            {/* ── Responsive Colored KPI Grid with % + Actual Active + Side-by-Side Cancelled Split ── */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
               <KpiCard
                 label="Bookings Placed"
                 value={audit.kpis.placed}
@@ -834,6 +905,16 @@ export default function WeeklyBookingAuditPage() {
                 sub={inr(audit.kpis.placedValueInr)}
                 tone="teal"
                 icon={<Users className="h-4 w-4 text-teal-600" />}
+                onClick={() => setTab("employees")}
+              />
+
+              <KpiCard
+                label="Actual Bookings (Net)"
+                value={audit.kpis.actualPlaced}
+                pctText={`${audit.kpis.actualPlacedPct}%`}
+                sub={`${inr(audit.kpis.actualPlacedValueInr)} · after cancel`}
+                tone="emerald"
+                icon={<CheckCircle2 className="h-4 w-4 text-emerald-600" />}
                 onClick={() => setTab("employees")}
               />
 
@@ -1080,6 +1161,26 @@ export default function WeeklyBookingAuditPage() {
                   </div>
                 </div>
               )}
+
+              {(tab === "discrepancies" || tab === "cancellations") && (
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+                    Flag Color Code:
+                  </span>
+                  {(tab === "discrepancies" ? DISCREPANCY_FLAG_LEGEND : CANCEL_FLAG_LEGEND).map((code) => {
+                    const st = getFlagStyle(code)
+                    return (
+                      <span
+                        key={code}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold ${st.box} ${st.title}`}
+                      >
+                        <span className={`h-2 w-2 rounded-full ${st.dot}`} />
+                        {st.shortLabel}
+                      </span>
+                    )
+                  })}
+                </div>
+              )}
             </div>
 
             {/* ── TAB 1: INVOICE DISCREPANCIES (Deduplicated!) ─────────────── */}
@@ -1145,15 +1246,18 @@ export default function WeeklyBookingAuditPage() {
                             )}
                           </td>
                           <td className="px-3 py-2.5 space-y-1 min-w-[220px]">
-                            {d.flags.map((f) => (
-                              <div key={f.code} className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5">
-                                <span className="font-bold text-amber-800">
-                                  <ShieldAlert className="mr-1 inline h-3 w-3" />
-                                  {f.label}
-                                </span>
-                                <div className="text-slate-600 mt-0.5">{f.detail}</div>
-                              </div>
-                            ))}
+                            {d.flags.map((f) => {
+                              const st = getFlagStyle(f.code)
+                              return (
+                                <div key={f.code} className={`rounded-lg border px-2.5 py-1.5 ${st.box}`}>
+                                  <span className={`font-bold flex items-center gap-1.5 ${st.title}`}>
+                                    <span className={`inline-block h-2 w-2 rounded-full shrink-0 ${st.dot}`} />
+                                    {f.label}
+                                  </span>
+                                  <div className="text-slate-600 mt-0.5">{f.detail}</div>
+                                </div>
+                              )
+                            })}
                           </td>
                           <td className="px-3 py-2.5">
                             {renderReviewBlock(d.bookingId, d.guestName, d.bookingTakenBy, "discrepancy", d.review)}
@@ -1279,15 +1383,18 @@ export default function WeeklyBookingAuditPage() {
                                   OK
                                 </span>
                               )}
-                              {c.flags.map((f) => (
-                                <div key={f.code} className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5">
-                                  <span className="font-bold text-red-700">
-                                    <XCircle className="mr-1 inline h-3 w-3" />
-                                    {f.label}
-                                  </span>
-                                  <div className="text-slate-600 mt-0.5">{f.detail}</div>
-                                </div>
-                              ))}
+                              {c.flags.map((f) => {
+                                const st = getFlagStyle(f.code)
+                                return (
+                                  <div key={f.code} className={`rounded-lg border px-2.5 py-1.5 ${st.box}`}>
+                                    <span className={`font-bold flex items-center gap-1.5 ${st.title}`}>
+                                      <span className={`inline-block h-2 w-2 rounded-full shrink-0 ${st.dot}`} />
+                                      {f.label}
+                                    </span>
+                                    <div className="text-slate-600 mt-0.5">{f.detail}</div>
+                                  </div>
+                                )
+                              })}
                             </td>
                             <td className="px-3 py-2.5">
                               {renderReviewBlock(c.bookingId, c.guestName, c.bookingTakenBy, "cancellation", c.review)}
