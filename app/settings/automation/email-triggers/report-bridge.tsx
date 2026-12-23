@@ -155,6 +155,10 @@ export default function EmailConfigBridge({ document: documentHtml }: { document
           const response = await fetch('/api/lead-lost-actual-alert-preview?' + new URLSearchParams({ company: scope, date: message.date, details: message.details || 'Full report' }), { signal: current.signal, cache: 'no-store' })
           html = await response.text()
           if (!response.ok) throw new Error('Lead Lost Actual Alert preview unavailable')
+        } else if (id === 'ktahv-weekly-booking-audit') {
+          const response = await fetch('/api/weekly-booking-audit-preview?' + new URLSearchParams({ date: message.date }), { signal: current.signal, cache: 'no-store' })
+          html = await response.text()
+          if (!response.ok) throw new Error('Weekly Booking Audit preview unavailable')
         } else {
           const response = await fetch('/api/marketing-daily-report?' + new URLSearchParams({ date: message.date }), { signal: current.signal, cache: 'no-store' })
           const data = await response.json()

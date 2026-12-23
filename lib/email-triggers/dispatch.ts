@@ -210,6 +210,19 @@ export async function buildEmail(t:Trigger,at:number){
    })
    html=messages[0]?.html||''
   }
+  else if(t.reportId==='ktahv-weekly-booking-audit'){
+   reportTitle='KTAHV Weekly Booking Audit Report'
+   reportSlug='KTAHV-Weekly-Booking-Audit-Report'
+   const appUrl=process.env.NEXT_PUBLIC_APP_URL||'https://staging-kairali-crm.vercel.app'
+   const {getPool}=await import('@/lib/db')
+   const {computeWeeklyAudit}=await import('@/lib/weekly-booking-audit')
+   const {subtractIstDays}=await import('@/lib/ht-automation')
+   const {buildWeeklyBookingAuditEmail}=await import('./templates/weekly-booking-audit')
+   const fromDate=subtractIstDays(date,6)
+   const audit=await computeWeeklyAudit(await getPool(),fromDate,date)
+   hasData=audit.kpis.placed>0||audit.kpis.cancelled>0||audit.kpis.approvalRequests>0
+   html=buildWeeklyBookingAuditEmail(audit,appUrl)
+  }
   else{
    throw new Error(`Unhandled email trigger report template: "${t.reportId}"`)
   }
@@ -219,7 +232,7 @@ export async function buildEmail(t:Trigger,at:number){
    html=html.includes('<!--email-intro-->')?html.replace('<!--email-intro-->',()=>p(t.intro)).replace('<!--email-closing-->',()=>p(t.closing)):html.replace(/(<body[^>]*>)/,'$1'+p(t.intro)).replace('</body>',p(t.closing)+'</body>')
   }
   // booking-pi-review-alert and kserve-lead-lost-alert and sales-call-audit skip JPEG rendering — they use inline HTML tables
-  if(t.reportId!=='client-assigned-doctor-report'&&t.reportId!=='trigger-health-digest'&&t.reportId!=='sales-call-audit'&&t.reportId!=='kserve-lead-lost-alert'&&t.reportId!=='dialshree-lead-lost-alert'&&t.reportId!=='kserve-daily-call-audit-feedback-alert'&&t.reportId!=='booking-pi-review-alert'&&t.reportId!=='ktahv-daily-sales-report'&&t.reportId!=='riya-sharma-ai-report'&&t.reportId!=='website-enquiry-alert'&&t.reportId!=='ai-chat-weekly-report'&&t.reportId!=='lead-lost-actual-alert'){
+  if(t.reportId!=='client-assigned-doctor-report'&&t.reportId!=='trigger-health-digest'&&t.reportId!=='sales-call-audit'&&t.reportId!=='kserve-lead-lost-alert'&&t.reportId!=='dialshree-lead-lost-alert'&&t.reportId!=='kserve-daily-call-audit-feedback-alert'&&t.reportId!=='booking-pi-review-alert'&&t.reportId!=='ktahv-daily-sales-report'&&t.reportId!=='riya-sharma-ai-report'&&t.reportId!=='website-enquiry-alert'&&t.reportId!=='ai-chat-weekly-report'&&t.reportId!=='lead-lost-actual-alert'&&t.reportId!=='ktahv-weekly-booking-audit'){
    try{
     const {renderJPEG}=await import('@/lib/whatsapp-triggers/render')
     if(typeof renderJPEG==='function'){

@@ -34,6 +34,7 @@ import PaymentRecordsModal from "@/components/Paymentrecordsmodal"
 import TodayStayModal from "@/components/TodayStayModal"
 import InvoiceHistoryPopup from "@/components/InvoiceHistoryPopup"
 import ArrivalTicketsModal from "@/components/arrivalticketmodel"
+import RequestApprovalDialog from "@/components/fms/bookings/request-approval-dialog"
 import DepartureFlightModal from "@/components/departureticketmodel"
 
 function processDateTime(inputValue: string): string {
@@ -899,6 +900,8 @@ export default function SalesAccountsTeamPage() {
   const [paymentScreenshot, setPaymentScreenshot] = useState<File | null>(null);
 
   const [showApprovalModal, setShowApprovalModal] = useState(false)
+  const [approvalRequestBooking, setApprovalRequestBooking] = useState<Booking | null>(null)
+  const [approvalRequestedIds, setApprovalRequestedIds] = useState<Record<string, string>>({})
   const [selectedBookingForApproval, setSelectedBookingForApproval] = useState<Booking | null>(null)
   const [approvalData, setApprovalData] = useState({
     approvedBy: "",
@@ -5904,6 +5907,14 @@ export default function SalesAccountsTeamPage() {
                 <span>Operations &amp; Occupancy Report</span>
               </Button>
               )}
+              <Button
+                type="button"
+                onClick={() => router.push("/fms/bookings/team/weekly-audit")}
+                className="bg-white text-teal-800 hover:bg-teal-50 font-semibold shadow-md border border-white/60 h-auto py-3 px-4 rounded-lg flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <FileCheck className="h-4 w-4 text-teal-700" />
+                <span>Weekly Booking Audit</span>
+              </Button>
               <div
                 className="
             w-full sm:w-auto
@@ -8572,6 +8583,20 @@ export default function SalesAccountsTeamPage() {
                                 </DropdownMenuItem>
 
                                 <DropdownMenuItem
+                                  onClick={() => setApprovalRequestBooking(booking)}
+                                  disabled={!canUserPerformAction(booking, "approval_upload")}
+                                  className={`flex items-center gap-2 px-3 py-2 cursor-pointer ${canUserPerformAction(booking, "approval_upload")
+                                    ? "hover:bg-slate-50"
+                                    : "opacity-50 cursor-not-allowed"
+                                    }`}
+                                >
+                                  <FileCheck className="h-4 w-4 text-purple-600" />
+                                  <span className="text-slate-700">
+                                    {approvalRequestedIds[booking.bookingId] ? `Approval Requested ✓ (${approvalRequestedIds[booking.bookingId]})` : "Request Approval"}
+                                  </span>
+                                </DropdownMenuItem>
+
+                                <DropdownMenuItem
                                   onClick={() => handleAction("cancel", booking.id)}
                                   disabled={!canUserPerformAction(booking, "cancel")}
                                   className={`flex items-center gap-2 px-3 py-2 cursor-pointer ${canUserPerformAction(booking, "cancel")
@@ -11125,6 +11150,14 @@ export default function SalesAccountsTeamPage() {
           </Dialog>
         </div>
 
+
+        <RequestApprovalDialog
+          open={!!approvalRequestBooking}
+          bookingId={approvalRequestBooking?.bookingId ?? null}
+          guestName={approvalRequestBooking?.guestName}
+          onClose={() => setApprovalRequestBooking(null)}
+          onCreated={(id, htId) => setApprovalRequestedIds((prev) => ({ ...prev, [id]: htId }))}
+        />
 
         {/* Payment Upload Modal */}
         <Dialog
