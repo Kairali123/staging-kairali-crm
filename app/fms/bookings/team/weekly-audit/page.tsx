@@ -702,16 +702,21 @@ export default function WeeklyBookingAuditPage() {
           )}
         </div>
       ) : (
-        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-red-300 bg-red-50 px-2.5 py-0.5 text-[10px] font-bold text-red-700">
+          <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
           Pending Review
         </span>
       )}
 
-      <div className="flex flex-wrap gap-1 print:hidden">
+      <div className="flex flex-wrap gap-1.5 print:hidden">
         <Button
           size="sm"
-          variant="outline"
-          className="h-7 px-2 text-[11px] border-emerald-200 hover:bg-emerald-50"
+          variant={review?.status === "Verified" ? "default" : "outline"}
+          className={`h-7 px-2.5 text-[11px] font-semibold ${
+            review?.status === "Verified"
+              ? "bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600"
+              : "border-red-300 bg-white text-red-700 hover:bg-red-50 hover:text-red-800"
+          }`}
           onClick={() =>
             setReviewDialog({
               bookingId,
@@ -723,13 +728,20 @@ export default function WeeklyBookingAuditPage() {
             })
           }
         >
-          <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-600" />
+          <CheckCircle2
+            className={`mr-1 h-3 w-3 ${
+              review?.status === "Verified" ? "text-white" : "text-red-600"
+            }`}
+          />
           {review?.status === "Verified" ? "Edit Verified" : "Verified"}
         </Button>
         <Button
           size="sm"
-          variant="outline"
-          className="h-7 px-2 text-[11px] border-amber-200 hover:bg-amber-50"
+          className={`h-7 px-2.5 text-[11px] font-semibold rounded-full ${
+            review?.status === "Query"
+              ? "bg-amber-600 hover:bg-amber-700 text-white shadow-xs"
+              : "bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
+          }`}
           onClick={() =>
             setReviewDialog({
               bookingId,
@@ -741,8 +753,8 @@ export default function WeeklyBookingAuditPage() {
             })
           }
         >
-          <Flag className="mr-1 h-3 w-3 text-amber-600" />
-          Query
+          <Flag className={`mr-1 h-3 w-3 ${review?.status === "Query" ? "text-white" : "text-amber-700"}`} />
+          {review?.status === "Query" ? "Edit Query" : "Query"}
         </Button>
       </div>
     </div>
