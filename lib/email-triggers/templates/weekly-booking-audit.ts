@@ -70,9 +70,9 @@ export function buildWeeklyBookingAuditEmail(audit: WeeklyAudit, appUrl: string)
 <div style="background:#fff;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 14px 14px;padding:16px 18px 22px">
   <table width="100%" cellspacing="0" cellpadding="0"><tr>
     ${kpi('Bookings placed', k.placed, inr(k.placedValueInr))}
-    ${kpi('Cancelled', k.cancelled, inr(k.cancelledValueInr), '#b91c1c')}
-    ${kpi('Invoice flags', k.discrepancyBookings, 'bookings to check', k.discrepancyBookings ? '#b45309' : '#15803d')}
-    ${kpi('Approval HTs', k.approvalRequests, 'raised this period', '#6d28d9')}
+    ${kpi('Cancelled (' + k.cancelledRatePct + '%)', k.cancelled, `PMS: ${k.pmsCancelled} · Auto: ${k.autoReleased} · ${inr(k.cancelledValueInr)}`, '#b91c1c')}
+    ${kpi('Invoice flags', k.discrepancyBookings, `${k.discrepancyRatePct}% of placed`, k.discrepancyBookings ? '#b45309' : '#15803d')}
+    ${kpi('Approval HTs', k.approvalRequests, `${k.highDiscountCount} high disc`, '#6d28d9')}
   </tr></table>
 
   ${section('1. Invoice discrepancies', table(['Booking', 'Guest / Sales', 'Invoice', 'Flags'], discRows, 'No invoice discrepancies found 🎉') +

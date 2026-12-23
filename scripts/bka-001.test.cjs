@@ -78,7 +78,20 @@ const htMock = {
 }
 
 const approvalHt = loadTs("lib/booking-approval-ht.ts", { "@/lib/ht-automation": htMock })
-const weeklyAudit = loadTs("lib/weekly-booking-audit.ts", { "@/lib/ht-automation": htMock })
+const weeklyAudit = loadTs("lib/weekly-booking-audit.ts", {
+  "@/lib/ht-automation": htMock,
+  "@/lib/utils": {
+    normalizeUserName(name) {
+      return String(name || "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .split(" ")
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(" ")
+    },
+  },
+})
 const emailTpl = loadTs("lib/email-triggers/templates/weekly-booking-audit.ts", {})
 const seedMod = loadTs("lib/email-triggers/weekly-booking-audit-default.ts", {})
 const { triggerSchema } = loadTs("lib/email-triggers/schema.ts", {})
@@ -228,14 +241,29 @@ describe("BKA-001 Weekly Booking Audit & Email Template", () => {
           placedValueInr: 1450000,
           cancelled: 2,
           cancelledValueInr: 220000,
+          cancelledRatePct: 16.7,
+          pmsCancelled: 1,
+          pmsCancelledValueInr: 120000,
+          pmsCancelledPct: 50,
           autoReleased: 1,
+          autoReleasedValueInr: 100000,
+          autoReleasedPct: 50,
           discrepancyBookings: 1,
+          discrepancyRatePct: 8.3,
+          discrepancyVerifiedCount: 0,
+          discrepancyQueryCount: 0,
           cancellationsNeedingReview: 1,
+          cancellationsVerifiedCount: 0,
+          discountedBookings: 2,
+          avgDiscountPct: 15,
+          highDiscountCount: 1,
           approvalRequests: 1,
+          approvalRatePct: 8.3,
         },
         discrepancies: [],
         cancellations: [],
         reasonBreakdown: [{ reason: "Budget Is High", count: 1, valueInr: 120000 }],
+        employeeSummary: [],
         approvals: [{ htId: "HT-BKA-20261223-00001", bookingId: "KTAHV-PMS-1", requestedBy: "Sadik", delegatedTo: "Anoop Vijayaraj", level: "HIGH", status: "created", createdAt: "2026-12-23T04:30:00Z" }],
       },
       "https://staging-kairali-crm.vercel.app",
@@ -256,5 +284,133 @@ describe("BKA-001 Weekly Booking Audit & Email Template", () => {
     assert.equal(trig.to, "")
     const parsed = triggerSchema.safeParse(trig)
     assert.equal(parsed.success, true, parsed.success ? "" : JSON.stringify(parsed.error.issues))
+  })
+
+  it("deduplicates bookings, splits PMS Cancelled vs Auto Released, and computes employeeSummary", async () => {
+    const mockPool = {
+      async query(sql) {
+        if (sql.includes("CREATE TABLE IF NOT EXISTS booking_weekly_audit_reviews")) return [[]]
+        if (sql.includes("FROM ktahv_pms_auto_release")) {
+          return [[
+            {
+              reservation_id: "KTAHV-PMS-AUTO1",
+              auto_cancelled_date: "2026-12-20",
+              created_at: "2026-12-21",
+              booking_date_time: "2026-12-14",
+              auto_cancelled_reason: "Auto Release Due to non payment",
+            },
+          ]]
+        }
+        if (sql.includes("FROM ktahv_bookings_fms_v3_part1")) {
+          return [[
+            {
+              reservation_id: "KTAHV-PMS-DISC1",
+              client_name: "Guest One",
+              booking_datetime: "2026-12-20",
+              arrival_date: "2026-12-25",
+              departure_date: "2026-12-28",
+              currency: "INR",
+              invoice_amount: 80000,
+              total_amt_before_disc: 100000,
+              discount_amount: 20000,
+              discount_percent: 25,
+              nb_pch_total_recv_amount: 20000,
+              nb_pch_recv_amount_pct: 25,
+              booking_taken_by: "Levil kumar",
+              nb_bvs_doer: "Levil Kumar",
+              nb_aphs_approved_by: "",
+              booking_status: "Confirmed",
+              nb_bvs_action_status: "Edit Required",
+              nb_bvs_pi_number: "PI-1",
+              nb_bvs_pi_link: "",
+            },
+            // Simulated duplicate row
+            {
+              reservation_id: "KTAHV-PMS-DISC1",
+              client_name: "Guest One",
+              booking_datetime: "2026-12-20",
+              arrival_date: "2026-12-25",
+              departure_date: "2026-12-28",
+              currency: "INR",
+              invoice_amount: 80000,
+              total_amt_before_disc: 100000,
+              discount_amount: 20000,
+              discount_percent: 25,
+              nb_pch_total_recv_amount: 20000,
+              nb_pch_recv_amount_pct: 25,
+              booking_taken_by: "Levil Kumar",
+              nb_bvs_doer: "Levil Kumar",
+              nb_aphs_approved_by: "",
+              booking_status: "Confirmed",
+              nb_bvs_action_status: "Edit Required",
+              nb_bvs_pi_number: "PI-1",
+              nb_bvs_pi_link: "",
+            },
+            {
+              reservation_id: "KTAHV-PMS-AUTO1",
+              client_name: "Guest Two",
+              booking_datetime: "2026-12-14",
+              arrival_date: "2026-12-24",
+              departure_date: "2026-12-27",
+              currency: "INR",
+              invoice_amount: 50000,
+              total_amt_before_disc: 50000,
+              discount_amount: 0,
+              discount_percent: 0,
+              nb_pch_total_recv_amount: 0,
+              nb_pch_recv_amount_pct: 0,
+              booking_taken_by: "Levil Kumar",
+              nb_bvs_doer: "Levil Kumar",
+              booking_status: "Cancelled",
+              nb_bvs_action_status: "Edit Required",
+              nb_bvs_actual: "2026-12-20",
+              nb_bvs_reason_of_cancellation: "Payment Not Received on Time – Auto Release",
+            },
+            {
+              reservation_id: "KTAHV-PMS-PMS1",
+              client_name: "Guest Three",
+              booking_datetime: "2026-12-19",
+              arrival_date: "2026-12-26",
+              departure_date: "2026-12-29",
+              currency: "INR",
+              invoice_amount: 60000,
+              total_amt_before_disc: 60000,
+              discount_amount: 0,
+              discount_percent: 0,
+              booking_taken_by: "Sadik Rehman",
+              booking_status: "Cancelled",
+              nb_bvs_action_status: "Booking Cancelled",
+              nb_bvs_actual: "2026-12-21",
+              nb_bvs_reason_of_cancellation: "Budget Is High",
+              nb_bvs_doer_remarks: "Guest postponed",
+            },
+          ]]
+        }
+        if (sql.includes("FROM ktahv_invoicing_format")) return [[{ booking_id: "KTAHV-PMS-DISC1", invoice_url_new: "https://pi/1" }, { booking_id: "KTAHV-PMS-DISC1", invoice_url_new: "https://pi/2" }]]
+        if (sql.includes("FROM payment_collection")) return [[]]
+        if (sql.includes("FROM booking_weekly_audit_reviews")) {
+          return [[{ booking_id: "KTAHV-PMS-DISC1", kind: "discrepancy", status: "Verified", note: "Checked with GM", reviewed_by: "Sunaj", reviewed_at: "2026-12-23T10:00:00Z" }]]
+        }
+        if (sql.includes("FROM userlogin")) return [[{ user_name: "Levil Kumar", user_mobile_no: "9876543210" }]]
+        if (sql.includes("FROM ht_booking_approval_requests")) return [[]]
+        return [[]]
+      },
+    }
+
+    const audit = await weeklyAudit.computeWeeklyAudit(mockPool, "2026-12-17", "2026-12-23")
+    assert.equal(audit.discrepancies.length, 1)
+    assert.equal(audit.discrepancies[0].review.note, "Checked with GM")
+    assert.equal(audit.kpis.cancelled, 2)
+    assert.equal(audit.kpis.autoReleased, 1)
+    assert.equal(audit.kpis.pmsCancelled, 1)
+    assert.equal(audit.kpis.autoReleasedPct, 50)
+    assert.equal(audit.kpis.pmsCancelledPct, 50)
+    assert.equal(audit.employeeSummary.length, 2)
+    const levil = audit.employeeSummary.find((e) => e.employeeName === "Levil Kumar")
+    assert.ok(levil)
+    assert.equal(levil.placedCount, 1)
+    assert.equal(levil.autoReleasedCount, 1)
+    assert.equal(levil.highDiscountCount, 1)
+    assert.equal(levil.salesPhone, "919876543210")
   })
 })

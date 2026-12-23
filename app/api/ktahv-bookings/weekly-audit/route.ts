@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { getPool } from "@/lib/db"
 import { getSessionUser, hasAdminRole, hasPermission, hasServerActionPermission } from "@/lib/authz"
+import { istTimestampSql } from "@/lib/ht-automation"
 import { computeWeeklyAudit, ensureAuditTables } from "@/lib/weekly-booking-audit"
 
 export const runtime = "nodejs"
@@ -60,13 +61,15 @@ export async function POST(req: NextRequest) {
     const pool = await getPool()
     await ensureAuditTables(pool)
     const reviewer = String(user.name || user.email || "Unknown").trim()
+    const now = new Date()
+    const reviewedAtSql = istTimestampSql(now)
     await pool.query(
       `INSERT INTO booking_weekly_audit_reviews (booking_id, kind, status, note, reviewed_by, reviewed_at)
-       VALUES (?, ?, ?, ?, ?, NOW())
-       ON DUPLICATE KEY UPDATE status = VALUES(status), note = VALUES(note), reviewed_by = VALUES(reviewed_by), reviewed_at = NOW()`,
-      [bookingId, kind, status, note, reviewer],
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE status = VALUES(status), note = VALUES(note), reviewed_by = VALUES(reviewed_by), reviewed_at = VALUES(reviewed_at)`,
+      [bookingId, kind, status, note, reviewer, reviewedAtSql],
     )
-    return NextResponse.json({ success: true, review: { status, note, reviewedBy: reviewer, reviewedAt: new Date().toISOString() } }, { headers: noStore })
+    return NextResponse.json({ success: true, review: { status, note, reviewedBy: reviewer, reviewedAt: now.toISOString() } }, { headers: noStore })
   } catch (err) {
     console.error("[weekly-audit] review save failed", err)
     return NextResponse.json({ success: false, error: "Unable to save review" }, { status: 500, headers: noStore })

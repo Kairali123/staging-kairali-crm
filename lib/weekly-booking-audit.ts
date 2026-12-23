@@ -4,6 +4,7 @@
  */
 import type { Pool } from "mysql2/promise"
 import { istDateString, subtractIstDays } from "@/lib/ht-automation"
+import { normalizeUserName } from "@/lib/utils"
 
 /** Discount (%) at or above which a booking without a recorded approver is flagged. Owner can tune. */
 export const HIGH_DISCOUNT_PCT = 20
@@ -26,9 +27,14 @@ export interface AuditBookingRow {
   departureDate: string
   currency: string
   invoiceAmount: number
+  beforeDiscountAmount: number
+  discountAmount: number
   discountPercent: number
+  receivedAmount: number
   receivedPercent: number
   bookingTakenBy: string
+  salesPhone: string
+  approvedBy: string
   status: string
 }
 
@@ -37,12 +43,14 @@ export interface DiscrepancyRow extends AuditBookingRow {
   review?: ReviewMark
 }
 
+export type CancellationType = "auto_released" | "pms_cancelled"
+
 export interface CancellationRow extends AuditBookingRow {
   cancelledOn: string
   reason: string
   remarks: string
   autoReleased: boolean
-  receivedAmount: number
+  cancellationType: CancellationType
   flags: AuditFlag<CancelFlagCode>[]
   review?: ReviewMark
 }
@@ -64,6 +72,52 @@ export interface ApprovalRequestRow {
   createdAt: string
 }
 
+export interface EmployeeBookingSnapshot {
+  bookingId: string
+  guestName: string
+  bookingDate: string
+  arrivalDate: string
+  departureDate: string
+  currency: string
+  invoiceAmount: number
+  invoiceInr: number
+  discountPercent: number
+  discountAmount: number
+  receivedPercent: number
+  approvedBy: string
+  cancelled: boolean
+  cancellationType?: CancellationType
+  cancelledOn?: string
+  cancelReason?: string
+  hasDiscrepancy: boolean
+  flagLabels: string[]
+  review?: ReviewMark
+}
+
+export interface EmployeeAuditSummary {
+  employeeName: string
+  salesPhone: string
+  placedCount: number
+  placedValueInr: number
+  placedSharePct: number
+  cancelledCount: number
+  pmsCancelledCount: number
+  autoReleasedCount: number
+  cancelledValueInr: number
+  cancelRatePct: number
+  discountedCount: number
+  avgDiscountPct: number
+  maxDiscountPct: number
+  totalDiscountInr: number
+  highDiscountCount: number
+  unapprovedHighDiscountCount: number
+  discrepancyCount: number
+  discrepancyRatePct: number
+  verifiedCount: number
+  queryCount: number
+  bookings: EmployeeBookingSnapshot[]
+}
+
 export interface WeeklyAudit {
   from: string
   to: string
@@ -73,14 +127,29 @@ export interface WeeklyAudit {
     placedValueInr: number
     cancelled: number
     cancelledValueInr: number
+    cancelledRatePct: number
+    pmsCancelled: number
+    pmsCancelledValueInr: number
+    pmsCancelledPct: number
     autoReleased: number
+    autoReleasedValueInr: number
+    autoReleasedPct: number
     discrepancyBookings: number
+    discrepancyRatePct: number
+    discrepancyVerifiedCount: number
+    discrepancyQueryCount: number
     cancellationsNeedingReview: number
+    cancellationsVerifiedCount: number
+    discountedBookings: number
+    avgDiscountPct: number
+    highDiscountCount: number
     approvalRequests: number
+    approvalRatePct: number
   }
   discrepancies: DiscrepancyRow[]
   cancellations: CancellationRow[]
   reasonBreakdown: Array<{ reason: string; count: number; valueInr: number }>
+  employeeSummary: EmployeeAuditSummary[]
   approvals: ApprovalRequestRow[]
 }
 
@@ -111,6 +180,15 @@ const day = (v: unknown): string => {
 }
 const num = (v: unknown) => Number(v) || 0
 const str = (v: unknown) => String(v ?? "").trim()
+const pct = (part: number, whole: number) => (whole > 0 ? Number(((part / whole) * 100).toFixed(1)) : 0)
+
+function normalizePhoneForWa(raw: unknown): string {
+  const digits = String(raw ?? "").replace(/\D/g, "")
+  if (!digits) return ""
+  if (digits.length === 10) return `91${digits}`
+  if (digits.length >= 11 && digits.length <= 15) return digits
+  return ""
+}
 
 export function evaluateDiscrepancies(
   r: { invoice: number; currency: string; before: number; discountAmt: number; discountPct: number; approvedBy: string; piNumber: string; piLink: string; paymentInvoice: number },
@@ -192,7 +270,9 @@ export async function ensureAuditTables(pool: Pool) {
   `)
 }
 
-function baseRow(r: any): AuditBookingRow {
+function baseRow(r: any, phoneMap: Map<string, string>): AuditBookingRow {
+  const rawSales = str(r.booking_taken_by) || str(r.nb_bvs_doer) || str(r.booker_name)
+  const bookingTakenBy = normalizeUserName(rawSales) || "Unassigned"
   return {
     bookingId: str(r.reservation_id),
     guestName: str(r.client_name),
@@ -201,9 +281,14 @@ function baseRow(r: any): AuditBookingRow {
     departureDate: day(r.departure_date),
     currency: str(r.currency || "INR").toUpperCase() || "INR",
     invoiceAmount: num(r.invoice_amount),
+    beforeDiscountAmount: num(r.total_amt_before_disc),
+    discountAmount: num(r.discount_amount),
     discountPercent: num(r.discount_percent),
+    receivedAmount: num(r.nb_pch_total_recv_amount),
     receivedPercent: num(r.nb_pch_recv_amount_pct),
-    bookingTakenBy: str(r.nb_bvs_doer) || str(r.booking_taken_by),
+    bookingTakenBy,
+    salesPhone: phoneMap.get(bookingTakenBy.toLowerCase()) || "",
+    approvedBy: str(r.nb_aphs_approved_by),
     status: str(r.booking_status),
   }
 }
@@ -212,52 +297,108 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
   const { from, to } = resolveRange(fromIn, toIn)
   await ensureAuditTables(pool)
 
-  // Auto-released reservations whose booking date falls in the range.
+  // Auto-released reservations: match by auto_cancelled_date, created_at, OR booking_date_time
+  // (since a booking placed last week may be auto-released inside the selected audit window).
   const [autoRows]: any[] = await pool.query(
-    `SELECT DISTINCT reservation_id FROM ktahv_pms_auto_release
+    `SELECT reservation_id, auto_cancelled_date, created_at, booking_date_time, auto_cancelled_reason
+       FROM ktahv_pms_auto_release
       WHERE response_from_touchq_api = 'Reservations Cancelled'
         AND (position = 'archive' OR auto_release_status_in_pms = 'Updated')
-        AND booking_date_time IS NOT NULL AND DATE(booking_date_time) BETWEEN ? AND ?`,
-    [from, to],
+        AND (
+          (auto_cancelled_date IS NOT NULL AND DATE(auto_cancelled_date) BETWEEN ? AND ?)
+          OR (created_at IS NOT NULL AND DATE(created_at) BETWEEN ? AND ?)
+          OR (booking_date_time IS NOT NULL AND DATE(booking_date_time) BETWEEN ? AND ?)
+        )`,
+    [from, to, from, to, from, to],
   )
-  const autoIds: string[] = (Array.isArray(autoRows) ? autoRows : []).map((x: any) => str(x.reservation_id)).filter(Boolean)
+  const autoReleaseDateMap = new Map<string, string>()
+  const autoReleaseReasonMap = new Map<string, string>()
+  for (const x of Array.isArray(autoRows) ? autoRows : []) {
+    const id = str(x.reservation_id)
+    if (!id) continue
+    const acd = day(x.auto_cancelled_date)
+    const crd = day(x.created_at)
+    const bdt = day(x.booking_date_time)
+    const bestDate =
+      (acd >= from && acd <= to ? acd : "") ||
+      (crd >= from && crd <= to ? crd : "") ||
+      acd ||
+      crd ||
+      bdt
+    if (!autoReleaseDateMap.has(id)) {
+      autoReleaseDateMap.set(id, bestDate)
+    }
+    const rsn = str(x.auto_cancelled_reason)
+    if (rsn && !autoReleaseReasonMap.has(id)) {
+      autoReleaseReasonMap.set(id, rsn)
+    }
+  }
+  const autoIds = [...autoReleaseDateMap.keys()]
   const autoSet = new Set(autoIds)
 
   const inClause = autoIds.length ? ` OR nb.reservation_id IN (${autoIds.map(() => "?").join(",")})` : ""
+  // Note: DO NOT LEFT JOIN ktahv_invoicing_format directly here because ktahv_invoicing_format can have
+  // multiple rows per booking_id (edited PIs), which duplicates booking rows in Invoice Discrepancies.
   const [rows]: any[] = await pool.query(
     `SELECT nb.*, nbs.nb_bvs_action_status, nbs.nb_bvs_doer_remarks, nbs.nb_bvs_actual,
-            nbs.nb_bvs_reason_of_cancellation, nbs.nb_bvs_doer, nbs.nb_bvs_pi_number, nbs.nb_bvs_pi_link,
-            inv.invoice_url_new
+            nbs.nb_bvs_reason_of_cancellation, nbs.nb_bvs_doer, nbs.nb_bvs_pi_number, nbs.nb_bvs_pi_link
        FROM ktahv_bookings_fms_v3_part1 nb
        LEFT JOIN ktahv_bookings_fms_v3_nb_booking_verification_stage nbs ON nb.reservation_id = nbs.reservation_id
-       LEFT JOIN ktahv_invoicing_format inv
-              ON nb.reservation_id COLLATE utf8mb4_unicode_ci = inv.booking_id COLLATE utf8mb4_unicode_ci
       WHERE (DATE(nb.booking_datetime) BETWEEN ? AND ?
-         OR (LOWER(IFNULL(nbs.nb_bvs_action_status,'')) LIKE '%cancel%' AND DATE(nbs.nb_bvs_actual) BETWEEN ? AND ?)${inClause})
+         OR (LOWER(IFNULL(nbs.nb_bvs_action_status,'')) LIKE '%cancel%' AND DATE(nbs.nb_bvs_actual) BETWEEN ? AND ?)
+         OR (LOWER(IFNULL(nb.booking_status,'')) LIKE '%cancel%' AND DATE(COALESCE(nbs.nb_bvs_actual, nb.booking_datetime)) BETWEEN ? AND ?)${inClause})
       ORDER BY nb.booking_datetime DESC`,
-    [from, to, from, to, ...autoIds],
+    [from, to, from, to, from, to, ...autoIds],
   )
-  const all: any[] = Array.isArray(rows) ? rows : []
 
-  // Collection-record invoice amounts for the PI comparison.
-  const ids = all.map((r) => str(r.reservation_id)).filter(Boolean)
-  const payInvoice = new Map<string, number>()
-  if (ids.length) {
-    const [pay]: any[] = await pool.query(
-      `SELECT booking_id, invoice_amount FROM payment_collection
-        WHERE UPPER(company) = 'KTAHV' AND invoice_amount IS NOT NULL AND booking_id IN (${ids.map(() => "?").join(",")})
-        ORDER BY timestamp ASC`,
-      ids,
-    )
-    for (const p of Array.isArray(pay) ? pay : []) {
-      const v = num(p.invoice_amount)
-      if (v > 0) payInvoice.set(str(p.booking_id), v) // last one wins
-    }
+  // Deduplicate rows defensively by reservation_id
+  const all: any[] = []
+  const seenIds = new Set<string>()
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const id = str(r.reservation_id)
+    if (!id || seenIds.has(id)) continue
+    seenIds.add(id)
+    all.push(r)
   }
 
-  const [revRows]: any[] = await pool.query(`SELECT booking_id, kind, status, note, reviewed_by, reviewed_at FROM booking_weekly_audit_reviews`)
+  // Fetch PI URLs, collection invoice amounts, reviews, and employee phones in parallel
+  const ids = all.map((r) => str(r.reservation_id)).filter(Boolean)
+  const [invRows, payRows, revRows, userRows]: any[] = await Promise.all([
+    ids.length
+      ? pool.query(
+          `SELECT booking_id, invoice_url_new FROM ktahv_invoicing_format
+            WHERE invoice_url_new IS NOT NULL AND TRIM(invoice_url_new) <> ''
+              AND booking_id IN (${ids.map(() => "?").join(",")})`,
+          ids,
+        )
+      : Promise.resolve([[]]),
+    ids.length
+      ? pool.query(
+          `SELECT booking_id, invoice_amount FROM payment_collection
+            WHERE UPPER(company) = 'KTAHV' AND invoice_amount IS NOT NULL AND booking_id IN (${ids.map(() => "?").join(",")})
+            ORDER BY timestamp ASC`,
+          ids,
+        )
+      : Promise.resolve([[]]),
+    pool.query(`SELECT booking_id, kind, status, note, reviewed_by, reviewed_at FROM booking_weekly_audit_reviews`),
+    pool.query(`SELECT user_name, user_mobile_no FROM userlogin WHERE user_mobile_no IS NOT NULL AND TRIM(user_mobile_no) <> ''`).catch(() => [[]]),
+  ])
+
+  const invUrlMap = new Map<string, string>()
+  for (const ir of Array.isArray(invRows?.[0]) ? invRows[0] : []) {
+    const bid = str(ir.booking_id)
+    const url = str(ir.invoice_url_new)
+    if (bid && url) invUrlMap.set(bid, url)
+  }
+
+  const payInvoice = new Map<string, number>()
+  for (const p of Array.isArray(payRows?.[0]) ? payRows[0] : []) {
+    const v = num(p.invoice_amount)
+    if (v > 0) payInvoice.set(str(p.booking_id), v)
+  }
+
   const reviews = new Map<string, ReviewMark>()
-  for (const v of Array.isArray(revRows) ? revRows : []) {
+  for (const v of Array.isArray(revRows?.[0]) ? revRows[0] : []) {
     reviews.set(`${v.booking_id}|${v.kind}`, {
       status: v.status,
       note: str(v.note),
@@ -266,39 +407,145 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
     })
   }
 
+  const phoneMap = new Map<string, string>()
+  for (const u of Array.isArray(userRows?.[0]) ? userRows[0] : []) {
+    const canonical = normalizeUserName(str(u.user_name)).toLowerCase()
+    const wa = normalizePhoneForWa(u.user_mobile_no)
+    if (canonical && wa && !phoneMap.has(canonical)) {
+      phoneMap.set(canonical, wa)
+    }
+  }
+
   const discrepancies: DiscrepancyRow[] = []
   const cancellations: CancellationRow[] = []
+  const empMap = new Map<string, EmployeeAuditSummary>()
+
+  const getEmp = (name: string, phone: string): EmployeeAuditSummary => {
+    const key = name || "Unassigned"
+    let cur = empMap.get(key)
+    if (!cur) {
+      cur = {
+        employeeName: key,
+        salesPhone: phone,
+        placedCount: 0,
+        placedValueInr: 0,
+        placedSharePct: 0,
+        cancelledCount: 0,
+        pmsCancelledCount: 0,
+        autoReleasedCount: 0,
+        cancelledValueInr: 0,
+        cancelRatePct: 0,
+        discountedCount: 0,
+        avgDiscountPct: 0,
+        maxDiscountPct: 0,
+        totalDiscountInr: 0,
+        highDiscountCount: 0,
+        unapprovedHighDiscountCount: 0,
+        discrepancyCount: 0,
+        discrepancyRatePct: 0,
+        verifiedCount: 0,
+        queryCount: 0,
+        bookings: [],
+      }
+      empMap.set(key, cur)
+    }
+    if (!cur.salesPhone && phone) cur.salesPhone = phone
+    return cur
+  }
+
   let placed = 0
   let placedValueInr = 0
+  let discountedBookings = 0
+  let discountPctSum = 0
+  let highDiscountCount = 0
 
   for (const r of all) {
-    const row = baseRow(r)
+    const row = baseRow(r, phoneMap)
     const id = row.bookingId
     if (!id) continue
+    const emp = getEmp(row.bookingTakenBy, row.salesPhone)
+    const invInr = Math.round(toInr(row.invoiceAmount, row.currency))
+
     const cancelled =
       /cancel/i.test(str(r.nb_bvs_action_status)) || /cancel/i.test(row.status) || autoSet.has(id)
     const placedInRange = row.bookingDate >= from && row.bookingDate <= to
     if (placedInRange) {
       placed++
       placedValueInr += toInr(row.invoiceAmount, row.currency)
+      emp.placedCount++
+      emp.placedValueInr += invInr
+
+      if (row.discountPercent > 0) {
+        discountedBookings++
+        discountPctSum += row.discountPercent
+        emp.discountedCount++
+        emp.maxDiscountPct = Math.max(emp.maxDiscountPct, row.discountPercent)
+        emp.totalDiscountInr += Math.round(toInr(row.discountAmount, row.currency))
+      }
+      if (row.discountPercent >= HIGH_DISCOUNT_PCT) {
+        highDiscountCount++
+        emp.highDiscountCount++
+        if (!row.approvedBy) emp.unapprovedHighDiscountCount++
+      }
     }
 
     if (cancelled) {
-      const cancelledOn = day(r.nb_bvs_actual) || row.bookingDate
+      const autoDate = autoReleaseDateMap.get(id) || ""
+      const nbsAct = day(r.nb_bvs_actual)
+      const cancelledOn =
+        (nbsAct >= from && nbsAct <= to ? nbsAct : "") ||
+        (autoDate >= from && autoDate <= to ? autoDate : "") ||
+        nbsAct ||
+        autoDate ||
+        row.bookingDate
       if ((cancelledOn >= from && cancelledOn <= to) || (autoSet.has(id) && placedInRange)) {
-        const autoReleased = autoSet.has(id)
-        const reason = str(r.nb_bvs_reason_of_cancellation) || (autoReleased ? "Auto Release (PMS)" : "")
+        const reasonRaw = str(r.nb_bvs_reason_of_cancellation) || autoReleaseReasonMap.get(id) || ""
         const remarks = str(r.nb_bvs_doer_remarks)
-        const receivedAmount = num(r.nb_pch_total_recv_amount)
+        const autoReleased =
+          autoSet.has(id) || /auto[\s_-]*release/i.test(reasonRaw) || /auto[\s_-]*release/i.test(remarks)
+        const cancellationType: CancellationType = autoReleased ? "auto_released" : "pms_cancelled"
+        const reason = reasonRaw || (autoReleased ? "Auto Release (PMS)" : "")
+        const flags = evaluateCancellation({ reason, remarks, receivedAmount: row.receivedAmount, autoReleased })
+        const review = reviews.get(`${id}|cancellation`)
+
         cancellations.push({
           ...row,
           cancelledOn,
           reason,
           remarks,
           autoReleased,
-          receivedAmount,
-          flags: evaluateCancellation({ reason, remarks, receivedAmount, autoReleased }),
-          review: reviews.get(`${id}|cancellation`),
+          cancellationType,
+          flags,
+          review,
+        })
+
+        emp.cancelledCount++
+        if (autoReleased) emp.autoReleasedCount++
+        else emp.pmsCancelledCount++
+        emp.cancelledValueInr += invInr
+        if (review?.status === "Verified") emp.verifiedCount++
+        else if (review?.status === "Query") emp.queryCount++
+
+        emp.bookings.push({
+          bookingId: id,
+          guestName: row.guestName,
+          bookingDate: row.bookingDate,
+          arrivalDate: row.arrivalDate,
+          departureDate: row.departureDate,
+          currency: row.currency,
+          invoiceAmount: row.invoiceAmount,
+          invoiceInr: invInr,
+          discountPercent: row.discountPercent,
+          discountAmount: row.discountAmount,
+          receivedPercent: row.receivedPercent,
+          approvedBy: row.approvedBy,
+          cancelled: true,
+          cancellationType,
+          cancelledOn,
+          cancelReason: reason,
+          hasDiscrepancy: false,
+          flagLabels: flags.map((f) => f.label),
+          review,
         })
       }
       continue
@@ -308,16 +555,58 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
     const flags = evaluateDiscrepancies({
       invoice: row.invoiceAmount,
       currency: row.currency,
-      before: num(r.total_amt_before_disc),
-      discountAmt: num(r.discount_amount),
+      before: row.beforeDiscountAmount,
+      discountAmt: row.discountAmount,
       discountPct: row.discountPercent,
-      approvedBy: str(r.nb_aphs_approved_by),
+      approvedBy: row.approvedBy,
       piNumber: str(r.nb_bvs_pi_number),
-      piLink: str(r.invoice_url_new || r.nb_bvs_pi_link),
+      piLink: str(invUrlMap.get(id) || r.nb_bvs_pi_link),
       paymentInvoice: payInvoice.get(id) || 0,
     })
-    if (flags.length) discrepancies.push({ ...row, flags, review: reviews.get(`${id}|discrepancy`) })
+    const review = flags.length ? reviews.get(`${id}|discrepancy`) : undefined
+    if (flags.length) {
+      discrepancies.push({ ...row, flags, review })
+      emp.discrepancyCount++
+      if (review?.status === "Verified") emp.verifiedCount++
+      else if (review?.status === "Query") emp.queryCount++
+    }
+
+    emp.bookings.push({
+      bookingId: id,
+      guestName: row.guestName,
+      bookingDate: row.bookingDate,
+      arrivalDate: row.arrivalDate,
+      departureDate: row.departureDate,
+      currency: row.currency,
+      invoiceAmount: row.invoiceAmount,
+      invoiceInr: invInr,
+      discountPercent: row.discountPercent,
+      discountAmount: row.discountAmount,
+      receivedPercent: row.receivedPercent,
+      approvedBy: row.approvedBy,
+      cancelled: false,
+      hasDiscrepancy: flags.length > 0,
+      flagLabels: flags.map((f) => f.label),
+      review,
+    })
   }
+
+  // Finalize employee percentages & sort by cancellations + discounts
+  const employeeSummary: EmployeeAuditSummary[] = [...empMap.values()]
+    .map((e) => {
+      const denom = Math.max(e.placedCount, e.cancelledCount)
+      const discVals = e.bookings.filter((b) => !b.cancelled && b.discountPercent > 0).map((b) => b.discountPercent)
+      const avgDisc = discVals.length ? Number((discVals.reduce((a, b) => a + b, 0) / discVals.length).toFixed(1)) : 0
+      return {
+        ...e,
+        placedSharePct: pct(e.placedCount, placed),
+        cancelRatePct: pct(e.cancelledCount, denom),
+        avgDiscountPct: avgDisc,
+        discrepancyRatePct: pct(e.discrepancyCount, e.placedCount),
+        bookings: e.bookings.sort((a, b) => b.bookingDate.localeCompare(a.bookingDate)),
+      }
+    })
+    .sort((a, b) => b.cancelledCount - a.cancelledCount || b.highDiscountCount - a.highDiscountCount || b.placedCount - a.placedCount)
 
   const reasonMap = new Map<string, { count: number; valueInr: number }>()
   for (const c of cancellations) {
@@ -351,7 +640,17 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
     approvals = [] // table is created on first Request Approval
   }
 
+  const pmsCancelledList = cancellations.filter((c) => !c.autoReleased)
+  const autoReleasedList = cancellations.filter((c) => c.autoReleased)
   const cancelledValueInr = cancellations.reduce((s, c) => s + toInr(c.invoiceAmount, c.currency), 0)
+  const pmsCancelledValueInr = pmsCancelledList.reduce((s, c) => s + toInr(c.invoiceAmount, c.currency), 0)
+  const autoReleasedValueInr = autoReleasedList.reduce((s, c) => s + toInr(c.invoiceAmount, c.currency), 0)
+
+  const discrepancyVerifiedCount = discrepancies.filter((d) => d.review?.status === "Verified").length
+  const discrepancyQueryCount = discrepancies.filter((d) => d.review?.status === "Query").length
+  const cancellationsNeedingReview = cancellations.filter((c) => c.flags.length > 0 && !c.review).length
+  const cancellationsVerifiedCount = cancellations.filter((c) => c.review?.status === "Verified").length
+
   return {
     from,
     to,
@@ -361,14 +660,29 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
       placedValueInr: Math.round(placedValueInr),
       cancelled: cancellations.length,
       cancelledValueInr: Math.round(cancelledValueInr),
-      autoReleased: cancellations.filter((c) => c.autoReleased).length,
+      cancelledRatePct: pct(cancellations.length, Math.max(placed, cancellations.length)),
+      pmsCancelled: pmsCancelledList.length,
+      pmsCancelledValueInr: Math.round(pmsCancelledValueInr),
+      pmsCancelledPct: pct(pmsCancelledList.length, cancellations.length),
+      autoReleased: autoReleasedList.length,
+      autoReleasedValueInr: Math.round(autoReleasedValueInr),
+      autoReleasedPct: pct(autoReleasedList.length, cancellations.length),
       discrepancyBookings: discrepancies.length,
-      cancellationsNeedingReview: cancellations.filter((c) => c.flags.length > 0 && !c.review).length,
+      discrepancyRatePct: pct(discrepancies.length, placed),
+      discrepancyVerifiedCount,
+      discrepancyQueryCount,
+      cancellationsNeedingReview,
+      cancellationsVerifiedCount,
+      discountedBookings,
+      avgDiscountPct: discountedBookings > 0 ? Number((discountPctSum / discountedBookings).toFixed(1)) : 0,
+      highDiscountCount,
       approvalRequests: approvals.length,
+      approvalRatePct: pct(approvals.length, Math.max(placed, 1)),
     },
     discrepancies,
     cancellations,
     reasonBreakdown,
+    employeeSummary,
     approvals,
   }
 }
