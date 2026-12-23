@@ -1,4 +1,5 @@
 "use client"
+
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -20,18 +21,24 @@ interface ChannelDrawerProps {
   channelData: {
     id: string
     label: string
+    spendINR?: number
+    roas?: number
     metrics: ChannelMetrics
     trend12mo: number[]
+    trendMonths?: string[]
   } | null
 }
 
 export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerProps) {
   if (!channelData) return null
 
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  const defaultMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  const labels = channelData.trendMonths && channelData.trendMonths.length === channelData.trend12mo.length
+    ? channelData.trendMonths
+    : defaultMonths
 
   const chartData = channelData.trend12mo.map((value, index) => ({
-    month: months[index],
+    month: labels[index] || `M${index + 1}`,
     conversionRate: value,
   }))
 
@@ -58,7 +65,7 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
         channelData.metrics.converted.deltaPct,
       ],
       [
-        "Conversion Rate",
+        "Conversion Rate %",
         channelData.metrics.conversionRate.plan,
         channelData.metrics.conversionRate.actual,
         channelData.metrics.conversionRate.deltaPct,
@@ -68,6 +75,12 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
         channelData.metrics.revenueINR.plan,
         channelData.metrics.revenueINR.actual,
         channelData.metrics.revenueINR.deltaPct,
+      ],
+      [
+        "Ad Spend (INR)",
+        "",
+        channelData.spendINR ?? 0,
+        "",
       ],
       [
         "ROI %",
@@ -91,7 +104,7 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
     <Sheet open={isOpen} onOpenChange={onClose}>
       <SheetContent className="w-[600px] sm:w-[700px] overflow-y-auto">
         <SheetHeader className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between pr-6">
             <SheetTitle className="text-xl font-bold text-[#1f2a2e]">{channelData.label}</SheetTitle>
             <Button onClick={exportToCSV} size="sm" className="bg-[#2f6b4f] hover:bg-[#2f6b4f]/90 text-white">
               <Download className="mr-2 h-4 w-4" />
@@ -99,22 +112,22 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
             </Button>
           </div>
           <SheetDescription className="text-[#475569]">
-            12-month performance trend and detailed metrics
+            Live 12-month database conversion rate trend and detailed channel metrics
+            {channelData.spendINR ? ` · Ad Spend: ${formatCurrency(channelData.spendINR)} · ROAS: ${(channelData.roas || 0).toFixed(2)}x` : ""}
           </SheetDescription>
         </SheetHeader>
 
         <div className="space-y-6 mt-6">
-          {/* 12-Month Trend Chart */}
           <Card className="rounded-2xl border-[#dfe7e2]">
             <CardHeader>
-              <CardTitle className="text-lg text-[#1f2a2e]">Conversion Rate Trend (12 Months)</CardTitle>
+              <CardTitle className="text-lg text-[#1f2a2e]">Conversion Rate Trend (Last 12 Months)</CardTitle>
             </CardHeader>
             <CardContent>
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={chartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#dfe7e2" />
-                    <XAxis dataKey="month" stroke="#475569" fontSize={12} />
+                    <XAxis dataKey="month" stroke="#475569" fontSize={11} />
                     <YAxis stroke="#475569" fontSize={12} tickFormatter={(value) => `${value}%`} />
                     <Tooltip
                       contentStyle={{
@@ -123,7 +136,7 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
                         borderRadius: "8px",
                         fontSize: "12px",
                       }}
-                      formatter={(value: number) => [`${value.toFixed(1)}%`, "Conversion Rate"]}
+                      formatter={(value: number) => [`${Number(value).toFixed(1)}%`, "Conversion Rate"]}
                     />
                     <Line
                       type="monotone"
@@ -139,7 +152,6 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
             </CardContent>
           </Card>
 
-          {/* Mini KPIs */}
           <div className="grid grid-cols-2 gap-4">
             <Card className="rounded-2xl border-[#dfe7e2]">
               <CardContent className="p-4">
@@ -166,7 +178,7 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
               <CardContent className="p-4">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium text-[#475569]">Converted</span>
+                    <span className="text-sm font-medium text-[#475569]">Verified Converted</span>
                     {getTrendIcon(channelData.metrics.converted.deltaPct)}
                   </div>
                   <div className="text-2xl font-bold text-[#1f2a2e]">
@@ -187,7 +199,7 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
               <CardContent className="p-4">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium text-[#475569]">Revenue</span>
+                    <span className="text-sm font-medium text-[#475569]">Verified Revenue</span>
                     {getTrendIcon(channelData.metrics.revenueINR.deltaPct)}
                   </div>
                   <div className="text-2xl font-bold text-[#1f2a2e]">
@@ -210,7 +222,7 @@ export function ChannelDrawer({ isOpen, onClose, channelData }: ChannelDrawerPro
               <CardContent className="p-4">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-medium text-[#475569]">ROI</span>
+                    <span className="text-sm font-medium text-[#475569]">ROI %</span>
                     {getTrendIcon(channelData.metrics.roiPct.deltaPct)}
                   </div>
                   <div className="text-2xl font-bold text-[#1f2a2e]">

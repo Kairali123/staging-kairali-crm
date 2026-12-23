@@ -1,116 +1,83 @@
 import { useEffect, useState } from "react"
+import { format } from "date-fns"
 
 export interface LeadQualityData {
-    date: string
-    source: string
-    totalTraffic: number
-    totalLead: number
-    conversionCountActual: number
-    convertPercent: number
-    conversionAmount: number
-    highQuality: number
-    highQualityPercent: number
-    mediumQuality: number
-    mediumQualityPercent: number
-    lowQuality: number
-    lowQualityPercent: number
-    spend: number
-    cac: number
+  date: string
+  company?: string
+  source: string
+  totalTraffic: number
+  totalLead: number
+  conversionCountActual: number
+  unverifiedConversionCount?: number
+  convertPercent: number
+  conversionAmount: number
+  unverifiedConversionAmount?: number
+  highQuality: number
+  highQualityPercent: number
+  mediumQuality: number
+  mediumQualityPercent: number
+  lowQuality: number
+  lowQualityPercent: number
+  unclassifiedQuality?: number
+  unclassifiedQualityPercent?: number
+  spend: number
+  cac: number
 }
 
-export function useLeadQualityReport() {
-    const [data, setData] = useState<LeadQualityData[]>([])
-    const [loading, setLoading] = useState(true)
-    const [error, setError] = useState<string | null>(null)
+export function useLeadQualityReport(filters?: {
+  properties?: string[]
+  dateRange?: { from?: Date; to?: Date }
+  dateRangeType?: string
+  searchQuery?: string
+}) {
+  const [data, setData] = useState<LeadQualityData[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
-    useEffect(() => {
-        fetchLeadQuality()
-    }, [])
+  const propsKey = (filters?.properties || []).join(",")
+  const fromStr = filters?.dateRange?.from ? format(filters.dateRange.from, "yyyy-MM-dd") : ""
+  const toStr = filters?.dateRange?.to ? format(filters.dateRange.to, "yyyy-MM-dd") : ""
+  const rangeStr = filters?.dateRangeType || "this_month"
+  const searchStr = filters?.searchQuery || ""
 
+  useEffect(() => {
+    let active = true
     const fetchLeadQuality = async () => {
-        try {
-            setLoading(true)
-            setError(null)
+      try {
+        setLoading(true)
+        setError(null)
 
-            const res = await fetch(
-                "https://script.google.com/macros/s/AKfycbzEAt6d7Cv5bNhr4bJyJ-fd71zf48d8yvb1NQYQPuljcZio4qOHwhgGumV_LAEOy1qO5g/exec",
-                {
-                    method: "GET",
-                }
-            )
+        const params = new URLSearchParams()
+        if (propsKey) params.set("companies", propsKey)
+        if (rangeStr) params.set("range", rangeStr)
+        if (fromStr) params.set("from", fromStr)
+        if (toStr) params.set("to", toStr)
+        if (searchStr) params.set("search", searchStr)
 
-            if (!res.ok) {
-                throw new Error("API request failed")
-            }
+        const res = await fetch(`/api/marketing/funnel-dashboard?${params.toString()}`, {
+          cache: "no-store",
+        })
 
-            const json = await res.json()
-
-            const formattedData: LeadQualityData[] = []
-
-            // 🔥 FIX: Handle nested company structure
-            // Loop through companies (KTAHV, etc.)
-            Object.entries(json || {}).forEach(([companyName, companyData]: any) => {
-                if (!companyData || typeof companyData !== "object") return
-
-                // Loop through dates within each company
-                Object.entries(companyData).forEach(([date, sources]: any) => {
-                    if (!sources || typeof sources !== "object") return
-
-                    // Loop through sources within each date
-                    Object.entries(sources).forEach(([sourceName, s]: any) => {
-                        const totalLead = Number(s.totalLeads) || 0
-
-                        const conversionCountActual = Number(s.conversionCountActual) || 0
-                        const conversionAmount = Number(s.conversionAmount) || 0
-
-                        const highQuality = Number(s.highQualityLeads) || 0
-                        const mediumQuality = Number(s.mediumQualityLeads) || 0
-                        const lowQuality = Number(s.lowQualityLeads) || 0
-                        const spend = Number(s.spendAmount) || 0
-
-                        formattedData.push({
-                            date,
-                            source: sourceName,
-
-                            totalTraffic: 0, // not provided by API
-                            totalLead,
-
-                            // ✅ CONVERSION
-                            conversionCountActual,
-                            convertPercent:
-                                totalLead > 0
-                                    ? (conversionCountActual / totalLead) * 100
-                                    : 0,
-                            conversionAmount,
-
-                            // ✅ LEAD QUALITY
-                            highQuality,
-                            highQualityPercent:
-                                totalLead > 0 ? (highQuality / totalLead) * 100 : 0,
-
-                            mediumQuality,
-                            mediumQualityPercent:
-                                totalLead > 0 ? (mediumQuality / totalLead) * 100 : 0,
-
-                            lowQuality,
-                            lowQualityPercent:
-                                totalLead > 0 ? (lowQuality / totalLead) * 100 : 0,
-
-                            spend,
-                            cac: totalLead > 0 ? spend / totalLead : 0,
-                        })
-                    })
-                })
-            })
-
-            setData(formattedData)
-        } catch (err) {
-            console.error(err)
-            setError("Failed to load lead quality data")
-        } finally {
-            setLoading(false)
+        if (!res.ok) {
+          throw new Error(`API request failed (${res.status})`)
         }
+
+        const json = await res.json()
+        if (!active) return
+        setData(Array.isArray(json.leadQuality) ? json.leadQuality : [])
+      } catch (err) {
+        console.error(err)
+        if (active) setError("Failed to load lead quality data from database")
+      } finally {
+        if (active) setLoading(false)
+      }
     }
 
-    return { data, loading, error }
+    fetchLeadQuality()
+    return () => {
+      active = false
+    }
+  }, [propsKey, fromStr, toStr, rangeStr, searchStr])
+
+  return { data, loading, error }
 }
