@@ -228,45 +228,45 @@ export default function GoodLeadLeakagePage() {
 
   const metrics = [
     {
+      id: 'totalReverifyRecords',
+      label: 'Total Reverify Records',
+      value: totals.cold,
+      note: 'Cold Reverify Done + Pending to Reverify (current & archived)',
+      tooltip:
+        'Total number of cases in the cold-lead reverification workflow (Cold Reverify Done + Pending to Reverify across current and archived tables).',
+      icon: Layers3,
+      tone: 'teal',
+    },
+    {
+      id: 'totalReverified',
+      label: 'Cold Reverify Done',
+      value: reviewedTotal,
+      note: `${percent(reviewedTotal, totals.cold)}% reverification completed`,
+      tooltip:
+        'Records where required reverification steps (executive and senior verifier for current records, or archived workflow) are completed.',
+      icon: CheckCircle2,
+      tone: 'blue',
+    },
+    {
+      id: 'pendingReverify',
+      label: 'Pending to Reverify',
+      value: totals.pending,
+      note: `${percent(totals.pending, totals.cold)}% awaiting completion · not zero leakage`,
+      tooltip:
+        'Records where one or both reverification steps are still pending. Pending records must not be treated as zero leakage.',
+      icon: Clock3,
+      tone: 'amber',
+    },
+    {
       id: 'manualReopened',
       label: 'Confirmed Manual Reopens',
       value: totals.manualReopened,
-      note: `${percent(totals.manualReopened, totals.cold)}% of total · ${percent(totals.manualReopened, reviewedTotal)}% of reviewed`,
+      note: `${percent(totals.manualReopened, totals.cold)}% of total · ${percent(totals.manualReopened, reviewedTotal)}% of reverified`,
       tooltip:
         'Good leads that were marked Cold by sales and later confirmed for Reopen by a senior verifier. A reopened lead is not a recovered sale.',
       icon: CheckCheck,
       primary: true,
       tone: 'primary',
-    },
-    {
-      id: 'totalReviewRecords',
-      label: 'Total Review Records',
-      value: totals.cold,
-      note: 'Current and archived review cases',
-      tooltip:
-        'Total number of cases in the cold-lead reverification workflow (includes reviewed, pending, and reopened records; not all are confirmed cold).',
-      icon: Layers3,
-      tone: 'teal',
-    },
-    {
-      id: 'totalReviewed',
-      label: 'Total Reviewed Records',
-      value: reviewedTotal,
-      note: `${percent(reviewedTotal, totals.cold)}% review completion rate`,
-      tooltip:
-        'Records where required verification steps (executive and senior review for current records, or archived workflow) are completed.',
-      icon: CheckCircle2,
-      tone: 'blue',
-    },
-    {
-      id: 'pendingReviews',
-      label: 'Pending Reviews',
-      value: totals.pending,
-      note: `${percent(totals.pending, totals.cold)}% awaiting completion · not zero leakage`,
-      tooltip:
-        'Records where one or both verification steps are still pending. Pending records must not be treated as zero leakage.',
-      icon: Clock3,
-      tone: 'amber',
     },
     {
       id: 'aiReopened',
@@ -332,7 +332,7 @@ export default function GoodLeadLeakagePage() {
                 <HelpCircle size={14} /> {showIntro ? 'Hide guide' : 'What is this?'}
               </button>
               <Link className={styles.link} href="/fms/enquiry-reverification">
-                Open review workflow <ArrowUpRight size={14} />
+                Open reverify workflow <ArrowUpRight size={14} />
               </Link>
             </div>
           </section>
@@ -364,7 +364,7 @@ export default function GoodLeadLeakagePage() {
                 <div className={styles.introBlock}>
                   <span className={styles.introBadge}>3. Three questions it answers</span>
                   <ul className={styles.introList}>
-                    <li>How many cold review records have been reviewed vs. pending?</li>
+                    <li>How many cold leads have Cold Reverify Done vs. Pending to Reverify?</li>
                     <li>How many leads showed confirmed leakage (manual reopens)?</li>
                     <li>Which company, owner, or source needs management attention first?</li>
                   </ul>
@@ -389,7 +389,7 @@ export default function GoodLeadLeakagePage() {
                 </select>
               </label>
               <label className={styles.field}>
-                Review workflow
+                Reverify workflow
                 <select
                   value={draft.review}
                   onChange={(e) => setDraft({ ...draft, review: e.target.value })}
@@ -400,7 +400,7 @@ export default function GoodLeadLeakagePage() {
                 </select>
               </label>
               <label className={styles.field}>
-                Review generated from
+                Reverify generated from
                 <input
                   required
                   type="date"
@@ -540,17 +540,17 @@ export default function GoodLeadLeakagePage() {
             >
               <div className={styles.panelHead}>
                 <div>
-                  <p className={styles.eyebrow}>Review status</p>
-                  <h2>Reviewed vs. Pending Progress</h2>
+                  <p className={styles.eyebrow}>Reverify status</p>
+                  <h2>Cold Reverify Done vs. Pending to Reverify</h2>
                 </div>
-                <span className={styles.smallBadge}>{data ? `${reviewedPct.toFixed(1)}% reviewed` : '—'}</span>
+                <span className={styles.smallBadge}>{data ? `${reviewedPct.toFixed(1)}% reverified` : '—'}</span>
               </div>
               <div className={styles.progressBody}>
                 <div className={styles.progressStats}>
                   <div className={styles.progressStatItem}>
                     <span className={styles.dotBadge} style={{ background: '#10b981' }} />
                     <div>
-                      <span className={styles.progressLabel}>Reviewed Records</span>
+                      <span className={styles.progressLabel}>Cold Reverify Done</span>
                       <strong>
                         {data ? number(reviewedTotal) : '—'}{' '}
                         <small>({data ? `${reviewedPct.toFixed(1)}%` : '—'})</small>
@@ -560,7 +560,7 @@ export default function GoodLeadLeakagePage() {
                   <div className={styles.progressStatItem}>
                     <span className={styles.dotBadge} style={{ background: '#f59e0b' }} />
                     <div>
-                      <span className={styles.progressLabel}>Pending Reviews</span>
+                      <span className={styles.progressLabel}>Pending to Reverify</span>
                       <strong>
                         {data ? number(totals.pending) : '—'}{' '}
                         <small>({data ? `${pendingPct.toFixed(1)}%` : '—'})</small>
@@ -598,30 +598,30 @@ export default function GoodLeadLeakagePage() {
               <div className={styles.panelHead}>
                 <div>
                   <p className={styles.eyebrow}>Reopen rate clarity</p>
-                  <h2>Total vs. Reviewed Reopen Rate</h2>
+                  <h2>Total vs. Reverified Reopen Rate</h2>
                 </div>
                 <span className={styles.smallBadge}>Why two rates?</span>
               </div>
               <div className={styles.dualRateBody}>
                 <div className={styles.dualRateCards}>
                   <div className={styles.rateCard}>
-                    <span className={styles.rateCardLabel}>Based on Total Review Records</span>
+                    <span className={styles.rateCardLabel}>Based on Total Reverify Records</span>
                     <strong>{data ? `${percent(totals.manualReopened, totals.cold)}%` : '—'}</strong>
                     <span className={styles.rateCardSub}>
-                      {data ? `${number(totals.manualReopened)} / ${number(totals.cold)} total records` : '—'}
+                      {data ? `${number(totals.manualReopened)} / ${number(totals.cold)} total reverify records` : '—'}
                     </span>
                   </div>
                   <div className={`${styles.rateCard} ${styles.rateCardAccent}`}>
-                    <span className={styles.rateCardLabel}>Based on Reviewed Records Only</span>
+                    <span className={styles.rateCardLabel}>Based on Cold Reverify Done Only</span>
                     <strong>{data ? `${percent(totals.manualReopened, reviewedTotal)}%` : '—'}</strong>
                     <span className={styles.rateCardSub}>
-                      {data ? `${number(totals.manualReopened)} / ${number(reviewedTotal)} completed reviews` : '—'}
+                      {data ? `${number(totals.manualReopened)} / ${number(reviewedTotal)} completed reverifications` : '—'}
                     </span>
                   </div>
                 </div>
                 <p className={styles.progressFootnote}>
                   <Info size={12} /> Total-record rate includes pending cases (which can dilute the percentage).
-                  Reviewed-record rate shows the actual reopen rate among completed reviews.
+                  Reverified-only rate shows the actual reopen rate among completed reverifications.
                 </p>
               </div>
             </motion.section>
@@ -648,7 +648,7 @@ export default function GoodLeadLeakagePage() {
                   <Building2 size={15} />
                 </div>
                 <div>
-                  <span className={styles.insightLabel}>Most Pending by Company</span>
+                  <span className={styles.insightLabel}>Most Pending to Reverify (Company)</span>
                   <strong>
                     {data && insights.topPendingCompany
                       ? `${insights.topPendingCompany.name} (${number(insights.topPendingCompany.pending)})`
@@ -669,7 +669,7 @@ export default function GoodLeadLeakagePage() {
                   <UserCheck size={15} />
                 </div>
                 <div>
-                  <span className={styles.insightLabel}>Most Pending by Owner</span>
+                  <span className={styles.insightLabel}>Most Pending to Reverify (Owner)</span>
                   <strong>
                     {data && insights.topPendingOwner
                       ? `${insights.topPendingOwner.name} (${number(insights.topPendingOwner.pending)})`
@@ -787,7 +787,7 @@ export default function GoodLeadLeakagePage() {
             <div className={styles.panelHead}>
               <div>
                 <p className={styles.eyebrow}>Performance detail</p>
-                <h2>Explore the review records</h2>
+                <h2>Explore the reverify records</h2>
               </div>
               <span className={styles.smallBadge}>
                 {data ? number(activeCount) : '—'} {isGroupedSourceView ? 'categories' : 'groups'}
@@ -870,12 +870,12 @@ export default function GoodLeadLeakagePage() {
                     </th>
                     <th scope="col">
                       <button type="button" className={styles.sortBtnRight} onClick={() => toggleSort('cold')}>
-                        Reviews <ArrowUpDown size={11} />
+                        Total Reverify <ArrowUpDown size={11} />
                       </button>
                     </th>
                     <th scope="col">
                       <button type="button" className={styles.sortBtnRight} onClick={() => toggleSort('reviewed')}>
-                        Reviewed <ArrowUpDown size={11} />
+                        Reverify Done <ArrowUpDown size={11} />
                       </button>
                     </th>
                     <th scope="col">
@@ -894,7 +894,7 @@ export default function GoodLeadLeakagePage() {
                     </th>
                     <th scope="col">
                       <button type="button" className={styles.sortBtnRight} onClick={() => toggleSort('pending')}>
-                        Pending <ArrowUpDown size={11} />
+                        Pending to Reverify <ArrowUpDown size={11} />
                       </button>
                     </th>
                     <th scope="col">
@@ -1003,11 +1003,11 @@ export default function GoodLeadLeakagePage() {
                       </div>
                       <div className={styles.mobileStats}>
                         <div>
-                          <span>REVIEWS</span>
+                          <span>TOTAL REVERIFY</span>
                           <strong>{number(cat.cold)}</strong>
                         </div>
                         <div>
-                          <span>REVIEWED</span>
+                          <span>REVERIFY DONE</span>
                           <strong>{number(cat.reviewed)}</strong>
                         </div>
                         <div>
@@ -1015,7 +1015,7 @@ export default function GoodLeadLeakagePage() {
                           <strong>{number(cat.manualReopened)}</strong>
                         </div>
                         <div>
-                          <span>PENDING</span>
+                          <span>PENDING TO REVERIFY</span>
                           <strong>{number(cat.pending)}</strong>
                         </div>
                       </div>
@@ -1032,11 +1032,11 @@ export default function GoodLeadLeakagePage() {
                       </div>
                       <div className={styles.mobileStats}>
                         <div>
-                          <span>REVIEWS</span>
+                          <span>TOTAL REVERIFY</span>
                           <strong>{number(row.cold)}</strong>
                         </div>
                         <div>
-                          <span>REVIEWED</span>
+                          <span>REVERIFY DONE</span>
                           <strong>{number(row.reviewed)}</strong>
                         </div>
                         <div>
@@ -1044,7 +1044,7 @@ export default function GoodLeadLeakagePage() {
                           <strong>{number(row.manualReopened)}</strong>
                         </div>
                         <div>
-                          <span>PENDING</span>
+                          <span>PENDING TO REVERIFY</span>
                           <strong>{number(row.pending)}</strong>
                         </div>
                       </div>

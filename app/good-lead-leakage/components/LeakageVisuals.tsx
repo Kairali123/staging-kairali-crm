@@ -41,18 +41,18 @@ export function OutcomePieChart({
         desc: 'Manual reassignment or escalation decisions',
       },
       {
-        name: 'Reviewed & Confirmed Cold',
+        name: 'Reverified & Confirmed Cold',
         value: confirmedCold,
         color: '#3b82f6',
         bg: '#eff6ff',
-        desc: 'Completed reviews that stayed cold',
+        desc: 'Completed reverifications that stayed cold',
       },
       {
-        name: 'Pending Review',
+        name: 'Pending to Reverify',
         value: totals.pending,
         color: '#f59e0b',
         bg: '#fffbeb',
-        desc: 'Awaiting executive or senior review (not zero leakage)',
+        desc: 'Awaiting executive or senior reverification (not zero leakage)',
       },
     ]
   }, [totals])
@@ -69,7 +69,7 @@ export function OutcomePieChart({
       <div className={styles.panelHead}>
         <div>
           <p className={styles.eyebrow}>Outcome distribution</p>
-          <h2>Review Outcome Pie Chart</h2>
+          <h2>Reverify Outcome Pie Chart</h2>
         </div>
         <span className={styles.smallBadge}>
           <PieIcon size={12} /> Interactive breakdown
@@ -181,8 +181,8 @@ export function LeakageFunnelChart({
 
   const stages = [
     {
-      label: 'Total Review Records',
-      sub: 'Cold leads entering reverification workflow',
+      label: 'Total Reverify Records',
+      sub: 'Cold Reverify Done + Pending to Reverify',
       count: totals.cold,
       pctOfTotal: '100.0',
       extra: 'Base volume',
@@ -193,11 +193,11 @@ export function LeakageFunnelChart({
       pendingConversion: false,
     },
     {
-      label: 'Reviewed Records',
-      sub: 'Executive & senior verification completed',
+      label: 'Cold Reverify Done',
+      sub: 'Executive & senior reverification completed',
       count: reviewed,
       pctOfTotal: percent(reviewed, totals.cold),
-      extra: `${percent(totals.pending, totals.cold)}% still pending`,
+      extra: `${percent(totals.pending, totals.cold)}% pending to reverify`,
       widthPct: totals.cold > 0 ? Math.max(18, (reviewed / totals.cold) * 100) : 18,
       gradient: 'linear-gradient(90deg, #2563eb 0%, #3b82f6 100%)',
       badgeBg: '#eff6ff',
@@ -209,7 +209,7 @@ export function LeakageFunnelChart({
       sub: 'Any potential leakage signal (overlap counted once)',
       count: totals.reopened,
       pctOfTotal: percent(totals.reopened, totals.cold),
-      extra: `${percent(totals.reopened, reviewed)}% of reviewed`,
+      extra: `${percent(totals.reopened, reviewed)}% of reverified`,
       widthPct: totals.cold > 0 ? Math.max(16, (totals.reopened / totals.cold) * 100) : 16,
       gradient: 'linear-gradient(90deg, #6366f1 0%, #818cf8 100%)',
       badgeBg: '#eef2ff',
@@ -221,7 +221,7 @@ export function LeakageFunnelChart({
       sub: 'Senior-approved reopen decisions',
       count: totals.manualReopened,
       pctOfTotal: percent(totals.manualReopened, totals.cold),
-      extra: `${percent(totals.manualReopened, reviewed)}% of reviewed`,
+      extra: `${percent(totals.manualReopened, reviewed)}% of reverified`,
       widthPct: totals.cold > 0 ? Math.max(14, (totals.manualReopened / totals.cold) * 100) : 14,
       gradient: 'linear-gradient(90deg, #059669 0%, #10b981 100%)',
       badgeBg: '#ecfdf5',
@@ -362,7 +362,7 @@ export function OwnerConcentrationPanel({
 
       <div className={styles.ownerLegendBar}>
         <span className={styles.legendChip}>
-          <i style={{ background: '#3b82f6' }} /> Cold Marked (Review Records)
+          <i style={{ background: '#3b82f6' }} /> Cold Marked (Reverify Records)
         </span>
         <span className={styles.legendChip}>
           <i style={{ background: '#10b981' }} /> Confirmed Reopen (% of Cold)
@@ -393,7 +393,7 @@ export function OwnerConcentrationPanel({
                   <div>
                     <div className={styles.ownerName}>{owner.name}</div>
                     <div className={styles.sub}>
-                      {owner.company} · Reviewed {fmt(owner.reviewed)} · Pending {fmt(owner.pending)} · AI signals{' '}
+                      {owner.company} · Reverify Done {fmt(owner.reviewed)} · Pending to Reverify {fmt(owner.pending)} · AI signals{' '}
                       {fmt(owner.aiReopened)}
                     </div>
                   </div>
@@ -437,7 +437,7 @@ export function OwnerConcentrationPanel({
                 <div className={styles.ownerBarCaption}>
                   <span>
                     Reopen rate: <strong>{reopenPctOfCold.toFixed(1)}%</strong> of cold ·{' '}
-                    <strong>{reopenPctOfReviewed}%</strong> of reviewed
+                    <strong>{reopenPctOfReviewed}%</strong> of reverified
                   </span>
                   <span>Converted from reopen: Pending booking link</span>
                 </div>
