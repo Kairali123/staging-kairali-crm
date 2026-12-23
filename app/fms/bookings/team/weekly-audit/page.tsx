@@ -959,39 +959,36 @@ export default function WeeklyBookingAuditPage() {
                             {money(d.currency, d.invoiceAmount)}
                           </td>
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                            <span
-                              className={`inline-block rounded px-1.5 py-0.5 font-bold ${
-                                d.discountPercent >= 20
-                                  ? "bg-rose-100 text-rose-800"
-                                  : d.discountPercent > 0
-                                  ? "bg-sky-100 text-sky-800"
-                                  : "text-slate-600"
-                              }`}
-                            >
-                              {d.discountPercent}%
-                            </span>{" "}
-                            / <span className="font-semibold text-slate-700">{Math.round(d.receivedPercent)}%</span>
+                            <div>
+                              <span
+                                className={`inline-block rounded px-1.5 py-0.5 font-bold ${
+                                  d.discountPercent >= 20
+                                    ? "bg-rose-100 text-rose-800"
+                                    : d.discountPercent > 0
+                                    ? "bg-sky-100 text-sky-800"
+                                    : "text-slate-600"
+                                }`}
+                              >
+                                {d.discountPercent}%
+                              </span>{" "}
+                              / <span className="font-semibold text-slate-700">{Math.round(d.receivedPercent)}%</span>
+                            </div>
+                            {d.discountAmount > 0 && (
+                              <div className="mt-0.5 text-[10px] font-medium text-slate-500">
+                                Disc: {money(d.currency, d.discountAmount)}
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-2.5 space-y-1 min-w-[220px]">
-                            {d.flags.map((f) => {
-                              const isInfoFlag = f.code === "DISCOUNT_AMT_MISSING"
-                              return (
-                                <div
-                                  key={f.code}
-                                  className={`rounded-lg border px-2.5 py-1.5 ${
-                                    isInfoFlag
-                                      ? "border-sky-200 bg-sky-50"
-                                      : "border-amber-200 bg-amber-50"
-                                  }`}
-                                >
-                                  <span className={`font-bold ${isInfoFlag ? "text-sky-800" : "text-amber-800"}`}>
-                                    <ShieldAlert className="mr-1 inline h-3 w-3" />
-                                    {f.label}
-                                  </span>
-                                  <div className="text-slate-600 mt-0.5">{f.detail}</div>
-                                </div>
-                              )
-                            })}
+                            {d.flags.map((f) => (
+                              <div key={f.code} className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5">
+                                <span className="font-bold text-amber-800">
+                                  <ShieldAlert className="mr-1 inline h-3 w-3" />
+                                  {f.label}
+                                </span>
+                                <div className="text-slate-600 mt-0.5">{f.detail}</div>
+                              </div>
+                            ))}
                           </td>
                           <td className="px-3 py-2.5">
                             {renderReviewBlock(d.bookingId, d.guestName, d.bookingTakenBy, "discrepancy", d.review)}

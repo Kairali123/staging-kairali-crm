@@ -220,7 +220,7 @@ describe("BKA-001 Weekly Booking Audit & Email Template", () => {
     assert.deepEqual(codes, ["TARIFF_MATH", "FX_SUSPECT", "DISCOUNT_NO_APPROVAL", "NO_PI"])
   })
 
-  it("cross-checks discount_percent when discount_amount is 0 to avoid false TARIFF_MATH", () => {
+  it("calculates discount from discount_percent when discount_amount is 0 and only flags genuine mismatch", () => {
     const matchedByPct = weeklyAudit.evaluateDiscrepancies({
       invoice: 241948.4,
       currency: "INR",
@@ -232,7 +232,7 @@ describe("BKA-001 Weekly Booking Audit & Email Template", () => {
       piLink: "https://pi/10326",
       paymentInvoice: 241948.4,
     })
-    assert.deepEqual(matchedByPct.map((f) => f.code), ["DISCOUNT_AMT_MISSING"])
+    assert.deepEqual(matchedByPct.map((f) => f.code), [])
 
     const genuineMismatch = weeklyAudit.evaluateDiscrepancies({
       invoice: 200000,
@@ -246,6 +246,7 @@ describe("BKA-001 Weekly Booking Audit & Email Template", () => {
       paymentInvoice: 200000,
     })
     assert.deepEqual(genuineMismatch.map((f) => f.code), ["TARIFF_MATH"])
+    assert.ok(genuineMismatch[0].detail.includes("14.65% (41528)"))
   })
 
   it("flags test/duplicate cancellation reasons and advance-received cancellations", () => {

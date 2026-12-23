@@ -12,7 +12,6 @@ const REL_TOLERANCE = 0.01
 
 export type DiscrepancyCode =
   | "TARIFF_MATH"
-  | "DISCOUNT_AMT_MISSING"
   | "PI_PAYMENT_MISMATCH"
   | "FX_SUSPECT"
   | "DISCOUNT_NO_APPROVAL"
@@ -204,30 +203,22 @@ export function evaluateDiscrepancies(
 
   if (r.before > 0 && r.invoice > 0) {
     const tol = Math.max(1, r.invoice * REL_TOLERANCE)
-    if (r.discountAmt === 0 && r.discountPct > 0) {
-      const expectedByPct = r.before * (1 - r.discountPct / 100)
-      if (Math.abs(expectedByPct - r.invoice) <= tol) {
-        flags.push({
-          code: "DISCOUNT_AMT_MISSING",
-          label: "Discount amount field missing",
-          detail: `Gross ${r.before} − ${r.discountPct}% = ${Math.round(expectedByPct)} matches invoice ${r.invoice}, but discount_amount is 0`,
-        })
-      } else {
-        flags.push({
-          code: "TARIFF_MATH",
-          label: "Tariff math mismatch",
-          detail: `Gross ${r.before} − ${r.discountPct}% = ${Math.round(expectedByPct)} (discount_amount is 0), but invoice is ${r.invoice}`,
-        })
-      }
-    } else {
-      const expected = r.before - r.discountAmt
-      if (Math.abs(expected - r.invoice) > tol) {
-        flags.push({
-          code: "TARIFF_MATH",
-          label: "Tariff math mismatch",
-          detail: `Gross ${r.before} − discount ${r.discountAmt} = ${Math.round(expected)}, but invoice is ${r.invoice}`,
-        })
-      }
+    const effectiveDiscountAmt =
+      r.discountAmt > 0
+        ? r.discountAmt
+        : r.discountPct > 0
+          ? Number(((r.before * r.discountPct) / 100).toFixed(2))
+          : 0
+    const expected = r.before - effectiveDiscountAmt
+    if (Math.abs(expected - r.invoice) > tol) {
+      flags.push({
+        code: "TARIFF_MATH",
+        label: "Tariff math mismatch",
+        detail:
+          r.discountAmt === 0 && r.discountPct > 0
+            ? `Gross ${r.before} − ${r.discountPct}% (${Math.round(effectiveDiscountAmt)}) = ${Math.round(expected)}, but invoice is ${r.invoice}`
+            : `Gross ${r.before} − discount ${Math.round(effectiveDiscountAmt)} = ${Math.round(expected)}, but invoice is ${r.invoice}`,
+      })
     }
   }
   if (r.paymentInvoice > 0 && r.invoice > 0) {
@@ -297,6 +288,15 @@ export async function ensureAuditTables(pool: Pool) {
 function baseRow(r: any, phoneMap: Map<string, string>): AuditBookingRow {
   const rawSales = str(r.booking_taken_by) || str(r.nb_bvs_doer) || str(r.booker_name)
   const bookingTakenBy = normalizeUserName(rawSales) || "Unassigned"
+  const beforeDiscountAmount = num(r.total_amt_before_disc)
+  const rawDiscountAmount = num(r.discount_amount)
+  const discountPercent = num(r.discount_percent)
+  const discountAmount =
+    rawDiscountAmount > 0
+      ? rawDiscountAmount
+      : beforeDiscountAmount > 0 && discountPercent > 0
+        ? Number(((beforeDiscountAmount * discountPercent) / 100).toFixed(2))
+        : 0
   return {
     bookingId: str(r.reservation_id),
     guestName: str(r.client_name),
@@ -305,9 +305,9 @@ function baseRow(r: any, phoneMap: Map<string, string>): AuditBookingRow {
     departureDate: day(r.departure_date),
     currency: str(r.currency || "INR").toUpperCase() || "INR",
     invoiceAmount: num(r.invoice_amount),
-    beforeDiscountAmount: num(r.total_amt_before_disc),
-    discountAmount: num(r.discount_amount),
-    discountPercent: num(r.discount_percent),
+    beforeDiscountAmount,
+    discountAmount,
+    discountPercent,
     receivedAmount: num(r.nb_pch_total_recv_amount),
     receivedPercent: num(r.nb_pch_recv_amount_pct),
     bookingTakenBy,
