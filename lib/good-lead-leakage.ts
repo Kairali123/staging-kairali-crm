@@ -71,3 +71,52 @@ SELECT COUNT(*) records,
  SUM(COALESCE(TRIM(lead_id),'') = '') missingLeadIds,
  MIN(review_date) firstReview, MAX(review_date) lastReview
 FROM filtered`
+
+export interface LeakageReasonRow {
+  reason: string
+  total: number
+  reviewed: number
+  pending: number
+  manualReopened: number
+  aiReopened: number
+  reopened: number
+}
+
+export const leakageReasonsQuery = `WITH reviews AS (
+ SELECT company_belongs_to company, generate_date_time review_date, 'Current' origin,
+ LOWER(TRIM(COALESCE(AI_Verification_Category,''))) ai,
+ LOWER(TRIM(COALESCE(verify_action_status_senior_verifier,''))) senior,
+ (COALESCE(TRIM(verify_action_status_executive_verifier),'') <> '' AND COALESCE(TRIM(verify_action_status_senior_verifier),'') <> '') completed,
+ COALESCE(NULLIF(TRIM(valid_reason_senior_verifier),''), NULLIF(TRIM(valid_reason_executive_verifier),''), 'Unspecified') reason
+ FROM fms_enquiry_cold_reverification_v2
+ UNION ALL
+ SELECT company, generate_datetime, 'Archive',
+ '', LOWER(TRIM(COALESCE(verify_action_status_senior_verifier,''))), 1,
+ COALESCE(NULLIF(TRIM(valid_reason_senior_verifier),''), NULLIF(TRIM(valid_reason_executive_verifier),''), 'Unspecified') reason
+ FROM archieve_fms_enquiry_cold_reverification_v2
+), classified AS (
+ SELECT *, CASE
+ WHEN ai LIKE '%escalate%' OR ai LIKE '%abhilash%' THEN 'Escalation'
+ WHEN ai LIKE '%other%' THEN 'Reassign'
+ WHEN ai LIKE '%reopen%' THEN 'Reopen'
+ WHEN ai LIKE '%cold%' THEN 'Cold'
+ ELSE 'Manual review' END ai_bucket
+ FROM reviews
+), signals AS (
+ SELECT *, (ai_bucket = 'Reopen') ai_reopened,
+ (completed = 1 AND senior = 'reopen') manual_reopened,
+ CASE WHEN origin = 'Current' AND ai_bucket <> 'Manual review' THEN 'AI' ELSE 'Manual' END review
+ FROM classified
+), filtered AS (
+ SELECT * FROM signals WHERE review_date >= ? AND review_date < ? AND (? = 'ALL' OR company = ?) AND (? = 'ALL' OR review = ?)
+)
+SELECT reason,
+ COUNT(*) total,
+ SUM(completed = 1) reviewed,
+ SUM(completed = 0) pending,
+ SUM(manual_reopened) manualReopened,
+ SUM(ai_reopened) aiReopened,
+ SUM(ai_reopened OR manual_reopened) reopened
+FROM filtered
+GROUP BY reason
+ORDER BY total DESC, manualReopened DESC`
