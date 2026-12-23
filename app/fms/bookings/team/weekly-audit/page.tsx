@@ -27,6 +27,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import WeeklyAuditCharts from "@/components/fms/bookings/weekly-audit-charts"
 import type {
   CancellationRow,
   DiscrepancyRow,
@@ -1093,6 +1094,9 @@ export default function WeeklyBookingAuditPage() {
                 )}
               </div>
             )}
+
+            {/* ── Combined Graph & Trend View (Cancellations, Discounts & Invoice Flags) ── */}
+            <WeeklyAuditCharts audit={audit} />
 
             {/* ── Tabs + Unified Search & Filters ────────────────────────────── */}
             <div className="rounded-2xl border border-slate-200/80 bg-white p-3 space-y-3 shadow-xs">

@@ -123,6 +123,20 @@ export interface EmployeeAuditSummary {
   bookings: EmployeeBookingSnapshot[]
 }
 
+export interface DailyAuditTrendPoint {
+  date: string
+  label: string
+  placed: number
+  actualPlaced: number
+  pmsCancelled: number
+  autoReleased: number
+  cancelled: number
+  invoiceFlags: number
+  discountedCount: number
+  avgDiscountPct: number
+  highDiscountCount: number
+}
+
 export interface WeeklyAudit {
   from: string
   to: string
@@ -158,6 +172,7 @@ export interface WeeklyAudit {
   cancellations: CancellationRow[]
   reasonBreakdown: Array<{ reason: string; count: number; valueInr: number }>
   employeeSummary: EmployeeAuditSummary[]
+  dailyTrend: DailyAuditTrendPoint[]
   approvals: ApprovalRequestRow[]
 }
 
@@ -684,6 +699,83 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
   const cancellationsNeedingReview = cancellations.filter((c) => c.flags.length > 0 && !c.review).length
   const cancellationsVerifiedCount = cancellations.filter((c) => c.review?.status === "Verified").length
 
+  // Build day-by-day trend across every calendar day in [from..to]
+  const dayBuckets = new Map<
+    string,
+    {
+      placed: number
+      actualPlaced: number
+      pmsCancelled: number
+      autoReleased: number
+      invoiceFlags: number
+      discountedCount: number
+      discountPctSum: number
+      highDiscountCount: number
+    }
+  >()
+  {
+    const cursor = new Date(`${from}T00:00:00Z`)
+    const endDt = new Date(`${to}T00:00:00Z`)
+    let guard = 0
+    while (cursor <= endDt && guard < 100) {
+      const k = cursor.toISOString().slice(0, 10)
+      dayBuckets.set(k, {
+        placed: 0,
+        actualPlaced: 0,
+        pmsCancelled: 0,
+        autoReleased: 0,
+        invoiceFlags: 0,
+        discountedCount: 0,
+        discountPctSum: 0,
+        highDiscountCount: 0,
+      })
+      cursor.setUTCDate(cursor.getUTCDate() + 1)
+      guard++
+    }
+  }
+
+  for (const emp of employeeSummary) {
+    for (const b of emp.bookings) {
+      if (b.bookingDate && dayBuckets.has(b.bookingDate)) {
+        const bk = dayBuckets.get(b.bookingDate)!
+        bk.placed++
+        if (!b.cancelled) bk.actualPlaced++
+        if (b.discountPercent > 0) {
+          bk.discountedCount++
+          bk.discountPctSum += b.discountPercent
+        }
+        if (b.discountPercent >= HIGH_DISCOUNT_PCT) bk.highDiscountCount++
+        if (b.hasDiscrepancy) bk.invoiceFlags++
+      }
+    }
+  }
+  for (const c of cancellations) {
+    const dtKey = c.cancelledOn || c.bookingDate
+    if (dtKey && dayBuckets.has(dtKey)) {
+      const bk = dayBuckets.get(dtKey)!
+      if (c.autoReleased) bk.autoReleased++
+      else bk.pmsCancelled++
+    }
+  }
+
+  const dailyTrend: DailyAuditTrendPoint[] = [...dayBuckets.entries()].map(([date, v]) => {
+    const dObj = new Date(`${date}T00:00:00Z`)
+    const label = dObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "UTC" })
+    return {
+      date,
+      label,
+      placed: v.placed,
+      actualPlaced: v.actualPlaced,
+      pmsCancelled: v.pmsCancelled,
+      autoReleased: v.autoReleased,
+      cancelled: v.pmsCancelled + v.autoReleased,
+      invoiceFlags: v.invoiceFlags,
+      discountedCount: v.discountedCount,
+      avgDiscountPct: v.discountedCount > 0 ? Number((v.discountPctSum / v.discountedCount).toFixed(1)) : 0,
+      highDiscountCount: v.highDiscountCount,
+    }
+  })
+
   return {
     from,
     to,
@@ -719,6 +811,7 @@ export async function computeWeeklyAudit(pool: Pool, fromIn?: string | null, toI
     cancellations,
     reasonBreakdown,
     employeeSummary,
+    dailyTrend,
     approvals,
   }
 }
