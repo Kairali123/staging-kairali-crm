@@ -49,6 +49,78 @@ const minusDays = (d: string, n: number) => {
   return x.toISOString().slice(0, 10)
 }
 
+function getIsoWeekNumber(ymd: string): number {
+  const d = new Date(`${ymd}T00:00:00Z`)
+  if (isNaN(d.getTime())) return 1
+  const dayNum = d.getUTCDay() || 7
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum)
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1))
+  return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7)
+}
+
+function formatMonthLabel(ym: string): string {
+  const [y, m] = ym.split("-").map(Number)
+  if (!y || !m) return ym
+  const d = new Date(Date.UTC(y, m - 1, 1))
+  return d.toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" })
+}
+
+function getRecentMonths(count: number, todayYmd: string): Array<{ value: string; label: string }> {
+  const [y, m] = todayYmd.split("-").map(Number)
+  const out: Array<{ value: string; label: string }> = []
+  for (let i = 0; i < count; i++) {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1))
+    const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`
+    out.push({ value: ym, label: formatMonthLabel(ym) })
+  }
+  return out
+}
+
+function getMonthWeeks(monthYm: string, todayYmd: string) {
+  const [y, m] = monthYm.split("-").map(Number)
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  const monthShort = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-IN", {
+    month: "short",
+    timeZone: "UTC",
+  })
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const monthStart = `${y}-${pad(m)}-01`
+  const rawMonthEnd = `${y}-${pad(m)}-${pad(lastDay)}`
+  const monthEnd = rawMonthEnd > todayYmd ? todayYmd : rawMonthEnd
+
+  const slices: Array<{ key: "w1" | "w2" | "w3" | "w4"; num: number; d1: number; d2: number }> = [
+    { key: "w1", num: 1, d1: 1, d2: 7 },
+    { key: "w2", num: 2, d1: 8, d2: 14 },
+    { key: "w3", num: 3, d1: 15, d2: 21 },
+    { key: "w4", num: 4, d1: 22, d2: lastDay },
+  ]
+
+  const weeks = slices.map((s) => {
+    const start = `${y}-${pad(m)}-${pad(s.d1)}`
+    const rawEnd = `${y}-${pad(m)}-${pad(s.d2)}`
+    const end = rawEnd > todayYmd ? todayYmd : rawEnd
+    const wkNo = getIsoWeekNumber(start)
+    return {
+      key: s.key,
+      label: `Week ${s.num} (${pad(s.d1)}–${pad(s.d2)} ${monthShort} · W${wkNo})`,
+      from: start,
+      to: end,
+      disabled: start > todayYmd,
+    }
+  })
+
+  return {
+    fullMonth: {
+      key: "full_month" as const,
+      label: `Full Month (${formatMonthLabel(monthYm)})`,
+      from: monthStart,
+      to: monthEnd,
+      disabled: monthStart > todayYmd,
+    },
+    weeks,
+  }
+}
+
 function formatIstDateTime(iso?: string | null): string {
   if (!iso) return ""
   const dt = new Date(iso)
@@ -231,8 +303,15 @@ function KpiCard({
 }
 
 export default function WeeklyBookingAuditPage() {
-  const [to, setTo] = useState(today())
-  const [from, setFrom] = useState(minusDays(today(), 6))
+  const todayStr = useMemo(() => today(), [])
+  const currentWeekNo = useMemo(() => getIsoWeekNumber(todayStr), [todayStr])
+  const lastWeekNo = useMemo(() => getIsoWeekNumber(minusDays(todayStr, 7)), [todayStr])
+  const [to, setTo] = useState(todayStr)
+  const [from, setFrom] = useState(minusDays(todayStr, 6))
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => todayStr.slice(0, 7))
+  const [selectedPeriod, setSelectedPeriod] = useState<string>("this_week")
+  const monthOptions = useMemo(() => getRecentMonths(12, todayStr), [todayStr])
+  const monthWeeks = useMemo(() => getMonthWeeks(selectedMonth, todayStr), [selectedMonth, todayStr])
   const [audit, setAudit] = useState<WeeklyAudit | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -281,11 +360,38 @@ export default function WeeklyBookingAuditPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const setPreset = (days: number, end = today()) => {
+  const setPreset = (days: number, end = todayStr, periodKey = "this_week") => {
     const start = minusDays(end, days - 1)
     setFrom(start)
     setTo(end)
+    setSelectedPeriod(periodKey)
+    setSelectedMonth(end.slice(0, 7))
     load(start, end)
+  }
+
+  const handleMonthSelect = (ym: string) => {
+    setSelectedMonth(ym)
+    const mw = getMonthWeeks(ym, todayStr)
+    setSelectedPeriod("full_month")
+    setFrom(mw.fullMonth.from)
+    setTo(mw.fullMonth.to)
+    load(mw.fullMonth.from, mw.fullMonth.to)
+  }
+
+  const handleWeekSelect = (val: string) => {
+    setSelectedPeriod(val)
+    if (val === "full_month") {
+      setFrom(monthWeeks.fullMonth.from)
+      setTo(monthWeeks.fullMonth.to)
+      load(monthWeeks.fullMonth.from, monthWeeks.fullMonth.to)
+      return
+    }
+    const found = monthWeeks.weeks.find((w) => w.key === val)
+    if (found && !found.disabled) {
+      setFrom(found.from)
+      setTo(found.to)
+      load(found.from, found.to)
+    }
   }
 
   const onSaved = (bookingId: string, kind: "discrepancy" | "cancellation", r: ReviewMark) => {
@@ -594,12 +700,55 @@ export default function WeeklyBookingAuditPage() {
 
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 print:hidden">
               <label className="text-[10px] font-bold uppercase text-slate-500 flex flex-col gap-1">
+                Month
+                <select
+                  value={selectedMonth}
+                  onChange={(e) => handleMonthSelect(e.target.value)}
+                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-800"
+                >
+                  {monthOptions.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-[10px] font-bold uppercase text-slate-500 flex flex-col gap-1 col-span-2 sm:col-span-1">
+                Week / Month
+                <select
+                  value={selectedPeriod === "full_month" || selectedPeriod.startsWith("w") ? selectedPeriod : "custom"}
+                  onChange={(e) => {
+                    if (e.target.value !== "custom") handleWeekSelect(e.target.value)
+                  }}
+                  className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-800"
+                >
+                  <option value="full_month">{monthWeeks.fullMonth.label}</option>
+                  {monthWeeks.weeks.map((w) => (
+                    <option key={w.key} value={w.key} disabled={w.disabled}>
+                      {w.label}
+                    </option>
+                  ))}
+                  {!(selectedPeriod === "full_month" || selectedPeriod.startsWith("w")) && (
+                    <option value="custom">
+                      {selectedPeriod === "this_week"
+                        ? `This week (W${currentWeekNo})`
+                        : selectedPeriod === "last_week"
+                        ? `Last week (W${lastWeekNo})`
+                        : "Custom range"}
+                    </option>
+                  )}
+                </select>
+              </label>
+              <label className="text-[10px] font-bold uppercase text-slate-500 flex flex-col gap-1">
                 From
                 <Input
                   type="date"
                   value={from}
                   max={to}
-                  onChange={(e) => setFrom(e.target.value)}
+                  onChange={(e) => {
+                    setFrom(e.target.value)
+                    setSelectedPeriod("custom")
+                  }}
                   className="h-8 w-full sm:w-36 bg-white text-xs"
                 />
               </label>
@@ -609,8 +758,11 @@ export default function WeeklyBookingAuditPage() {
                   type="date"
                   value={to}
                   min={from}
-                  max={today()}
-                  onChange={(e) => setTo(e.target.value)}
+                  max={todayStr}
+                  onChange={(e) => {
+                    setTo(e.target.value)
+                    setSelectedPeriod("custom")
+                  }}
                   className="h-8 w-full sm:w-36 bg-white text-xs"
                 />
               </label>
@@ -623,16 +775,29 @@ export default function WeeklyBookingAuditPage() {
                 {loading ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
                 Load
               </Button>
-              <Button size="sm" variant="outline" className="h-8 bg-white text-xs" onClick={() => setPreset(7)}>
-                This week (7d)
+              <Button
+                size="sm"
+                variant="outline"
+                className={`h-8 text-xs ${
+                  selectedPeriod === "this_week"
+                    ? "border-teal-600 bg-teal-50 text-teal-800 font-bold"
+                    : "bg-white"
+                }`}
+                onClick={() => setPreset(7, todayStr, "this_week")}
+              >
+                This week (W{currentWeekNo})
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                className="h-8 bg-white text-xs"
-                onClick={() => setPreset(7, minusDays(today(), 7))}
+                className={`h-8 text-xs ${
+                  selectedPeriod === "last_week"
+                    ? "border-teal-600 bg-teal-50 text-teal-800 font-bold"
+                    : "bg-white"
+                }`}
+                onClick={() => setPreset(7, minusDays(todayStr, 7), "last_week")}
               >
-                Last week
+                Last week (W{lastWeekNo})
               </Button>
               <Button
                 size="sm"
