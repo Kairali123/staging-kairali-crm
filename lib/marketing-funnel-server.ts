@@ -961,12 +961,66 @@ interface HistoricalTrendsSnapshot {
 }
 
 const CACHE_TTL_MS = 60_000
+const HISTORICAL_TRENDS_TTL_MS = 30 * 60_000
 const MAX_DASHBOARD_CACHE = 20
 
 declare global {
   var _marketingEnrichmentCache: BookingEnrichmentMaps | undefined
   var _marketingHistoricalTrendsCache: HistoricalTrendsSnapshot | undefined
+  var _marketingMonthlyLeadsTrendCache: { expiresAt: number; rows: any[] } | undefined
+  var _marketingMonthlyLeadsTrendPromise: Promise<any[]> | undefined
   var _marketingDashboardCache: Map<string, CachedDashboardEntry> | undefined
+}
+
+function loadMonthlyLeadsTrend(pool: any, force = false): Promise<any[]> {
+  const now = Date.now()
+  if (!force && global._marketingMonthlyLeadsTrendCache && global._marketingMonthlyLeadsTrendCache.expiresAt > now) {
+    return Promise.resolve(global._marketingMonthlyLeadsTrendCache.rows)
+  }
+  if (!force && global._marketingMonthlyLeadsTrendPromise) {
+    return global._marketingMonthlyLeadsTrendPromise
+  }
+
+  const p = pool
+    .query(
+      `SELECT
+         DATE_FORMAT(eff_dt, '%Y-%m') AS ym,
+         company,
+         COALESCE(NULLIF(TRIM(Verified_Source), ''), NULLIF(TRIM(Data_Source), ''), 'Others') AS src,
+         COUNT(*) AS cnt
+       FROM (
+         SELECT
+           (${LEAD_EFFECTIVE_DT_SQL}) AS eff_dt,
+           (${LEAD_COMPANY_SQL}) AS company,
+           m.Verified_Source,
+           m.Data_Source,
+           ROW_NUMBER() OVER (PARTITION BY m.lead_id ORDER BY s.Timestamp_2 DESC, s.sl_no DESC, m.sl_no DESC) AS rn
+         FROM master_buffer m
+         STRAIGHT_JOIN staging_buffer_new s ON s.Lead_id = m.lead_id
+         WHERE m.Timestamp >= '2024-04-01 00:00:00'
+           AND m.lead_id IS NOT NULL AND m.lead_id != '' AND m.lead_id != '-'
+           AND LOWER(COALESCE(m.WebSite_Name, '')) NOT LIKE '%kserve api outcome%'
+       ) t
+       WHERE rn = 1 AND eff_dt >= '2024-04-01 00:00:00'
+       GROUP BY ym, company, src`
+    )
+    .then(([rows]: any) => {
+      const safeRows = rows || []
+      global._marketingMonthlyLeadsTrendCache = {
+        expiresAt: Date.now() + HISTORICAL_TRENDS_TTL_MS,
+        rows: safeRows,
+      }
+      if (global._marketingHistoricalTrendsCache) {
+        global._marketingHistoricalTrendsCache.monthlyLeadsTrendRaw = safeRows
+      }
+      return safeRows
+    })
+    .finally(() => {
+      global._marketingMonthlyLeadsTrendPromise = undefined
+    })
+
+  global._marketingMonthlyLeadsTrendPromise = p
+  return p
 }
 
 function isPaymentReceivedStatus(status: string | undefined | null): boolean {
@@ -985,18 +1039,39 @@ function isKtahvBookingVerified(
   )
 }
 
-async function loadHistoricalMonthlyTrends(pool: any, force = false): Promise<HistoricalTrendsSnapshot> {
+async function loadHistoricalMonthlyTrends(
+  pool: any,
+  force = false
+): Promise<HistoricalTrendsSnapshot & { leadsTrendReady: boolean }> {
   const now = Date.now()
   if (!force && global._marketingHistoricalTrendsCache && global._marketingHistoricalTrendsCache.expiresAt > now) {
-    return global._marketingHistoricalTrendsCache
+    const cachedLeads = global._marketingMonthlyLeadsTrendCache
+    if (cachedLeads && cachedLeads.expiresAt > now) {
+      return {
+        ...global._marketingHistoricalTrendsCache,
+        monthlyLeadsTrendRaw: cachedLeads.rows,
+        leadsTrendReady: true,
+      }
+    }
+    // Kick off heavy historical leads query in the background so cold loads stay sub-second
+    void loadMonthlyLeadsTrend(pool, false).catch(() => {})
+    return {
+      ...global._marketingHistoricalTrendsCache,
+      leadsTrendReady: false,
+    }
+  }
+
+  const leadsPromise = force ? loadMonthlyLeadsTrend(pool, true) : null
+  if (!force) {
+    void loadMonthlyLeadsTrend(pool, false).catch(() => {})
   }
 
   const [
     [planRowsRaw],
-    [monthlyLeadsTrendRaw],
     [monthlyNonKtahvConvRaw],
     [ktahvHistConvRaw],
     [monthlySpendTrendRaw],
+    awaitedMonthlyLeadsRaw,
   ]: any =
     await Promise.all([
       pool.query(
@@ -1012,28 +1087,6 @@ async function loadHistoricalMonthlyTrends(pool: any, force = false): Promise<Hi
          FROM marketing_campaign_expense
          WHERE year >= 2024
          GROUP BY company, medium, year, month`
-      ),
-      pool.query(
-        `SELECT
-           DATE_FORMAT(eff_dt, '%Y-%m') AS ym,
-           company,
-           COALESCE(NULLIF(TRIM(Verified_Source), ''), NULLIF(TRIM(Data_Source), ''), 'Others') AS src,
-           COUNT(*) AS cnt
-         FROM (
-           SELECT
-             (${LEAD_EFFECTIVE_DT_SQL}) AS eff_dt,
-             (${LEAD_COMPANY_SQL}) AS company,
-             m.Verified_Source,
-             m.Data_Source,
-             ROW_NUMBER() OVER (PARTITION BY m.lead_id ORDER BY s.Timestamp_2 DESC, s.sl_no DESC, m.sl_no DESC) AS rn
-           FROM master_buffer m
-           STRAIGHT_JOIN staging_buffer_new s ON s.Lead_id = m.lead_id
-           WHERE m.Timestamp >= '2024-04-01 00:00:00'
-             AND m.lead_id IS NOT NULL AND m.lead_id != '' AND m.lead_id != '-'
-             AND LOWER(COALESCE(m.WebSite_Name, '')) NOT LIKE '%kserve api outcome%'
-         ) t
-         WHERE rn = 1 AND eff_dt >= '2024-04-01 00:00:00'
-         GROUP BY ym, company, src`
       ),
       pool.query(
         `SELECT
@@ -1070,7 +1123,13 @@ async function loadHistoricalMonthlyTrends(pool: any, force = false): Promise<Hi
          WHERE date >= '2024-04-01'
          GROUP BY ym, company, src`
       ),
+      leadsPromise ?? Promise.resolve(global._marketingMonthlyLeadsTrendCache?.rows || []),
     ])
+
+  const leadsTrendReady =
+    Boolean(leadsPromise) ||
+    Boolean(global._marketingMonthlyLeadsTrendCache && global._marketingMonthlyLeadsTrendCache.expiresAt > Date.now())
+  const monthlyLeadsTrendRaw = awaitedMonthlyLeadsRaw || []
 
   // Verify KTAHV historical confirmed bookings where is_verified flag was not synced
   const unflaggedKtahvIds = [
@@ -1161,14 +1220,14 @@ async function loadHistoricalMonthlyTrends(pool: any, force = false): Promise<Hi
   ]
 
   const snap: HistoricalTrendsSnapshot = {
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + HISTORICAL_TRENDS_TTL_MS,
     planRowsRaw: planRowsRaw || [],
     monthlyLeadsTrendRaw: monthlyLeadsTrendRaw || [],
     monthlyConvTrendRaw,
     monthlySpendTrendRaw: monthlySpendTrendRaw || [],
   }
   global._marketingHistoricalTrendsCache = snap
-  return snap
+  return { ...snap, leadsTrendReady }
 }
 
 async function loadBookingEnrichmentMaps(
@@ -1879,7 +1938,13 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
       : Promise.resolve([[]]),
   ])
 
-  const { planRowsRaw, monthlyLeadsTrendRaw, monthlyConvTrendRaw, monthlySpendTrendRaw } = histTrends
+  const {
+    planRowsRaw,
+    monthlyLeadsTrendRaw,
+    monthlyConvTrendRaw,
+    monthlySpendTrendRaw,
+    leadsTrendReady,
+  } = histTrends
 
   const bookingIdsToEnrich = { ktahv: [] as string[], vr: [] as string[], kappl: [] as string[], all: [] as string[] }
   for (const r of convRowsRaw || []) {
@@ -3499,7 +3564,7 @@ async function loadCachedDashboardEntry(input: MarketingFunnelQueryInput): Promi
     if (firstKey) global._marketingDashboardCache.delete(firstKey)
   }
   const cacheEntry: CachedDashboardEntry = {
-    expiresAt: Date.now() + CACHE_TTL_MS,
+    expiresAt: Date.now() + (leadsTrendReady ? CACHE_TTL_MS : 5_000),
     payload,
     classifiedStageLeads,
   }

@@ -151,9 +151,9 @@ export default function MarketingFunnelPage() {
 
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearch, setDebouncedSearch] = useState("")
-  const [dateRangeType, setDateRangeType] = useState<DatePresetOption>("this_month")
+  const [dateRangeType, setDateRangeType] = useState<DatePresetOption>("yesterday")
   const [dateRange, setDateRange] = useState<{ from?: Date; to?: Date }>(() =>
-    computePresetDates("this_month")
+    computePresetDates("yesterday")
   )
   const [selectedProperties, setSelectedProperties] = useState<string[]>([
     "KTAHV",
@@ -217,8 +217,8 @@ export default function MarketingFunnelPage() {
   const resetFilters = () => {
     setSearchQuery("")
     setDebouncedSearch("")
-    setDateRangeType("this_month")
-    setDateRange(computePresetDates("this_month"))
+    setDateRangeType("yesterday")
+    setDateRange(computePresetDates("yesterday"))
     setSelectedProperties(["KTAHV", "KAPPL", "VILLA RAAG"])
   }
 

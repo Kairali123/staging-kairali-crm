@@ -2,7 +2,17 @@
 
 import React, { useState, useMemo } from "react"
 import { Button } from "@/components/ui/button"
-import { BarChart3, ChevronDown, ChevronUp, Maximize2, Minimize2, Minus, Plus, Table2 } from "lucide-react"
+import {
+  BarChart3,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Plus,
+  Table2,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { useLeadQualityData, type UIDateGroup } from "@/hooks/useLeadQualityData"
 import {
@@ -57,8 +67,16 @@ export function TrafficSourcePerformance({
   const [view, setView] = useState<"table" | "graph">("table")
   const [tableHeightLevel, setTableHeightLevel] = useState<number>(1) // 0: 320px, 1: 440px (default), 2: 640px, 3: full
   const [isCollapsed, setIsCollapsed] = useState(false)
+  const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({})
   const [currentPage, setCurrentPage] = useState(1)
   const [gotoPageInput, setGotoPageInput] = useState("")
+
+  const toggleDateRow = (date: string) => {
+    setExpandedDates((prev) => ({
+      ...prev,
+      [date]: !prev[date],
+    }))
+  }
 
   const tableHeightClass =
     tableHeightLevel === 0
@@ -232,47 +250,71 @@ export function TrafficSourcePerformance({
 
             <div className="flex flex-wrap items-center gap-2">
               {view === "table" && !isCollapsed && (
-                <div
-                  className="flex items-center gap-1 bg-white border border-slate-300 rounded-xl p-1 shadow-sm"
-                  aria-label="Table height controls"
-                >
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={tableHeightLevel === 0}
-                    onClick={() => setTableHeightLevel((lvl) => Math.max(0, lvl - 1))}
-                    title="Decrease table height (-)"
-                    className="h-8 w-8 p-0 rounded-lg"
+                <>
+                  {paginatedData.length > 0 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const allExpanded = paginatedData.every((d) => Boolean(expandedDates[d.date]))
+                        if (allExpanded) {
+                          setExpandedDates({})
+                        } else {
+                          const next: Record<string, boolean> = {}
+                          for (const d of paginatedData) next[d.date] = true
+                          setExpandedDates(next)
+                        }
+                      }}
+                      className="h-10 rounded-xl bg-white border-slate-300 shadow-sm px-3 text-xs font-medium"
+                    >
+                      {paginatedData.every((d) => Boolean(expandedDates[d.date]))
+                        ? "Collapse All"
+                        : "Expand All"}
+                    </Button>
+                  )}
+
+                  <div
+                    className="flex items-center gap-1 bg-white border border-slate-300 rounded-xl p-1 shadow-sm"
+                    aria-label="Table height controls"
                   >
-                    <Minus className="w-4 h-4" />
-                  </Button>
-                  <span className="text-xs font-medium text-slate-600 px-1.5 min-w-[58px] text-center select-none">
-                    {tableHeightLabel}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={tableHeightLevel === 3}
-                    onClick={() => setTableHeightLevel((lvl) => Math.min(3, lvl + 1))}
-                    title="Increase table height (+)"
-                    className="h-8 w-8 p-0 rounded-lg"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setTableHeightLevel((lvl) => (lvl === 3 ? 1 : 3))}
-                    title={tableHeightLevel === 3 ? "Restore compact height" : "Maximize table height"}
-                    className="h-8 w-8 p-0 rounded-lg border-l border-slate-200 ml-0.5 pl-1"
-                  >
-                    {tableHeightLevel === 3 ? (
-                      <Minimize2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    )}
-                  </Button>
-                </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={tableHeightLevel === 0}
+                      onClick={() => setTableHeightLevel((lvl) => Math.max(0, lvl - 1))}
+                      title="Decrease table height (-)"
+                      className="h-8 w-8 p-0 rounded-lg"
+                    >
+                      <Minus className="w-4 h-4" />
+                    </Button>
+                    <span className="text-xs font-medium text-slate-600 px-1.5 min-w-[58px] text-center select-none">
+                      {tableHeightLabel}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={tableHeightLevel === 3}
+                      onClick={() => setTableHeightLevel((lvl) => Math.min(3, lvl + 1))}
+                      title="Increase table height (+)"
+                      className="h-8 w-8 p-0 rounded-lg"
+                    >
+                      <Plus className="w-4 h-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setTableHeightLevel((lvl) => (lvl === 3 ? 1 : 3))}
+                      title={tableHeightLevel === 3 ? "Restore compact height" : "Maximize table height"}
+                      className="h-8 w-8 p-0 rounded-lg border-l border-slate-200 ml-0.5 pl-1"
+                    >
+                      {tableHeightLevel === 3 ? (
+                        <Minimize2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      )}
+                    </Button>
+                  </div>
+                </>
               )}
 
               <div className="flex items-center gap-1 bg-white border border-slate-300 rounded-xl p-1 shadow-sm">
@@ -411,124 +453,145 @@ export function TrafficSourcePerformance({
                           }
                         )
 
+                        const isExpanded = Boolean(expandedDates[dateGroup.date])
+
                         return (
                           <React.Fragment key={dateGroup.date}>
-                            {dateGroup.sources.map((source, sourceIndex) => (
-                              <tr
-                                key={`${dateGroup.date}-${source.name}`}
-                                className={`${
-                                  sourceIndex === 0 ? "border-t-4 border-slate-400" : ""
-                                } hover:bg-slate-50 transition-colors border-b border-slate-100`}
-                              >
-                                {sourceIndex === 0 && (
-                                  <td
-                                    rowSpan={dateGroup.sources.length}
-                                    className="border-r border-slate-300 px-4 py-3 text-center font-extrabold bg-slate-200 text-slate-900 whitespace-nowrap"
-                                  >
-                                    {dateGroup.date}
-                                  </td>
-                                )}
-
-                                <td className="border-r border-slate-200 px-4 py-3 text-slate-700 font-medium">
-                                  {source.name}
-                                </td>
-
-                                <td className="border-r border-slate-200 px-4 py-3 text-center text-slate-700">
-                                  {source.spent === 0 ? "N/A" : formatCurrency(source.spent)}
-                                </td>
-
-                                <td className="border-r border-slate-200 px-4 py-3 text-center text-slate-700">
-                                  {source.conversions || "N/A"}
-                                </td>
-
-                                <td className="border-r border-slate-200 px-4 py-3 text-center text-slate-700 font-semibold">
-                                  {source.conversionsActual || "N/A"}
-                                </td>
-
-                                <td className="border-r border-slate-200 px-4 py-3 text-center bg-teal-50 font-semibold text-teal-700">
-                                  {source.leadsReceived}
-                                </td>
-
-                                <td className="border-r border-slate-200 px-4 py-3 text-center text-slate-700">
-                                  {source.sale === 0 ? "N/A" : formatCurrency(source.sale)}
-                                </td>
-
-                                <td className="border-r border-slate-300 px-4 py-3 text-center text-slate-900">
-                                  {source.roasPerChannel > 0 ? (
-                                    <Badge className="bg-indigo-100 text-indigo-700">
-                                      {source.roasPerChannel.toFixed(2)}x
-                                    </Badge>
+                            {/* Collapsible Date Summary Row (minimized by default; click to expand sources) */}
+                            <tr
+                              onClick={() => toggleDateRow(dateGroup.date)}
+                              className={`cursor-pointer select-none border-t-2 border-slate-300 transition-colors ${
+                                isExpanded
+                                  ? "bg-slate-200/80 hover:bg-slate-200"
+                                  : "bg-slate-50 hover:bg-indigo-50/60"
+                              }`}
+                              aria-expanded={isExpanded}
+                              title={
+                                isExpanded
+                                  ? "Click to minimize date details"
+                                  : "Click to expand traffic source breakdown"
+                              }
+                            >
+                              <td className="border-r border-slate-300 px-3 py-2.5 text-left font-bold text-slate-900 whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-4 h-4 text-indigo-600 shrink-0" />
                                   ) : (
-                                    "N/A"
+                                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
                                   )}
-                                </td>
-
-                                {sourceIndex === 0 && (
-                                  <td
-                                    rowSpan={dateGroup.sources.length}
-                                    className="border-r border-slate-200 px-4 py-3 text-center text-slate-800 font-semibold bg-slate-50/70"
-                                  >
-                                    {dateTotals.spent > 0 ? formatCurrency(dateTotals.spent) : "N/A"}
-                                  </td>
-                                )}
-
-                                {sourceIndex === 0 && (
-                                  <td
-                                    rowSpan={dateGroup.sources.length}
-                                    className="border-r border-slate-200 px-4 py-3 text-center text-slate-800 font-semibold bg-slate-50/70"
-                                  >
-                                    {dateTotals.spent > 0
-                                      ? `${(dateTotals.sale / dateTotals.spent).toFixed(2)}x`
-                                      : "N/A"}
-                                  </td>
-                                )}
-
-                                <td className="px-4 py-3 text-center text-slate-700 text-xs">
-                                  {source.provisionalSales}
-                                </td>
-                              </tr>
-                            ))}
-
-                            {/* Date-wise Total Row */}
-                            <tr className="bg-slate-100 border-b-4 border-slate-400 font-semibold">
-                              <td className="border-r border-slate-300 px-4 py-3 text-center font-bold text-slate-700 uppercase tracking-wide">
-                                Day Total
+                                  <span>{dateGroup.date}</span>
+                                </div>
                               </td>
-                              <td className="border-r border-slate-200 px-4 py-3 text-xs text-slate-500">
-                                {dateGroup.sources.length} sources
+                              <td className="border-r border-slate-200 px-4 py-2.5 text-xs font-medium text-slate-600 whitespace-nowrap">
+                                <Badge
+                                  variant="secondary"
+                                  className={
+                                    isExpanded
+                                      ? "bg-indigo-100 text-indigo-700 font-semibold"
+                                      : "bg-slate-200/80 text-slate-700"
+                                  }
+                                >
+                                  {dateGroup.sources.length}{" "}
+                                  {dateGroup.sources.length === 1 ? "source" : "sources"}
+                                </Badge>
                               </td>
-                              <td className="px-4 py-3 text-center">
+                              <td className="border-r border-slate-200 px-4 py-2.5 text-center font-semibold text-slate-800 whitespace-nowrap">
                                 {dateTotals.spent ? formatCurrency(dateTotals.spent) : "N/A"}
                               </td>
-                              <td className="px-4 py-3 text-center">{dateTotals.conversions || "N/A"}</td>
-                              <td className="px-4 py-3 text-center">
+                              <td className="border-r border-slate-200 px-4 py-2.5 text-center font-semibold text-slate-800">
+                                {dateTotals.conversions || "N/A"}
+                              </td>
+                              <td className="border-r border-slate-200 px-4 py-2.5 text-center font-bold text-slate-900">
                                 {dateTotals.conversionsActual || "N/A"}
                               </td>
-                              <td className="px-4 py-3 text-center text-teal-700 font-bold">
+                              <td className="border-r border-slate-200 px-4 py-2.5 text-center bg-teal-50/80 text-teal-800 font-bold">
                                 {dateTotals.leadsReceived}
                               </td>
-                              <td className="px-4 py-3 text-center">
+                              <td className="border-r border-slate-200 px-4 py-2.5 text-center font-semibold text-slate-800 whitespace-nowrap">
                                 {dateTotals.sale ? formatCurrency(dateTotals.sale) : "N/A"}
                               </td>
-                              <td className="px-4 py-3 text-center text-slate-700 font-semibold">
-                                {dateTotals.roasWeightedSpent > 0
-                                  ? `${(dateTotals.roasWeightedSale / dateTotals.roasWeightedSpent).toFixed(2)}x`
-                                  : "N/A"}
+                              <td className="border-r border-slate-300 px-4 py-2.5 text-center text-slate-800 font-semibold">
+                                {dateTotals.roasWeightedSpent > 0 ? (
+                                  <Badge className="bg-indigo-100 text-indigo-700">
+                                    {(dateTotals.roasWeightedSale / dateTotals.roasWeightedSpent).toFixed(2)}x
+                                  </Badge>
+                                ) : (
+                                  "N/A"
+                                )}
                               </td>
-                              <td className="px-4 py-3 text-center text-slate-700">
+                              <td className="border-r border-slate-200 px-4 py-2.5 text-center font-semibold text-slate-800 whitespace-nowrap">
                                 {dateTotals.spent ? formatCurrency(dateTotals.spent) : "N/A"}
                               </td>
-                              <td className="px-4 py-3 text-center text-slate-700 font-semibold">
+                              <td className="border-r border-slate-200 px-4 py-2.5 text-center font-semibold text-slate-800">
                                 {dateTotals.spent > 0
                                   ? `${(dateTotals.sale / dateTotals.spent).toFixed(2)}x`
                                   : "N/A"}
                               </td>
-                              <td className="px-4 py-3 text-center text-slate-700 text-xs">
+                              <td className="px-4 py-2.5 text-center text-slate-700 text-xs font-medium whitespace-nowrap">
                                 {dateTotals.unverConv > 0 || dateTotals.unverSale > 0
                                   ? `${dateTotals.unverConv} (${formatCurrency(dateTotals.unverSale)})`
                                   : "N/A"}
                               </td>
                             </tr>
+
+                            {/* Expanded Source Rows */}
+                            {isExpanded &&
+                              dateGroup.sources.map((source) => (
+                                <tr
+                                  key={`${dateGroup.date}-${source.name}`}
+                                  className="hover:bg-slate-50 transition-colors border-b border-slate-100 bg-white"
+                                >
+                                  <td className="border-r border-slate-200 px-4 py-2 text-center text-xs text-slate-400 whitespace-nowrap">
+                                    ↳
+                                  </td>
+
+                                  <td className="border-r border-slate-200 px-4 py-2 text-slate-700 font-medium pl-6">
+                                    {source.name}
+                                  </td>
+
+                                  <td className="border-r border-slate-200 px-4 py-2 text-center text-slate-700">
+                                    {source.spent === 0 ? "N/A" : formatCurrency(source.spent)}
+                                  </td>
+
+                                  <td className="border-r border-slate-200 px-4 py-2 text-center text-slate-700">
+                                    {source.conversions || "N/A"}
+                                  </td>
+
+                                  <td className="border-r border-slate-200 px-4 py-2 text-center text-slate-700 font-semibold">
+                                    {source.conversionsActual || "N/A"}
+                                  </td>
+
+                                  <td className="border-r border-slate-200 px-4 py-2 text-center bg-teal-50/50 font-semibold text-teal-700">
+                                    {source.leadsReceived}
+                                  </td>
+
+                                  <td className="border-r border-slate-200 px-4 py-2 text-center text-slate-700">
+                                    {source.sale === 0 ? "N/A" : formatCurrency(source.sale)}
+                                  </td>
+
+                                  <td className="border-r border-slate-300 px-4 py-2 text-center text-slate-900">
+                                    {source.roasPerChannel > 0 ? (
+                                      <Badge className="bg-indigo-100 text-indigo-700">
+                                        {source.roasPerChannel.toFixed(2)}x
+                                      </Badge>
+                                    ) : (
+                                      "N/A"
+                                    )}
+                                  </td>
+
+                                  <td className="border-r border-slate-200 px-4 py-2 text-center text-slate-400 text-xs">
+                                    —
+                                  </td>
+
+                                  <td className="border-r border-slate-200 px-4 py-2 text-center text-slate-400 text-xs">
+                                    —
+                                  </td>
+
+                                  <td className="px-4 py-2 text-center text-slate-700 text-xs">
+                                    {source.provisionalSales}
+                                  </td>
+                                </tr>
+                              ))}
                           </React.Fragment>
                         )
                       })}
