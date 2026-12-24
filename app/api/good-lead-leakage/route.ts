@@ -29,11 +29,11 @@ export async function GET(req:NextRequest) {
   await connection.query('START TRANSACTION READ ONLY')
   const [databaseRows]=await connection.query('SELECT DATABASE() AS name')
   const database=(databaseRows as {name:string}[])[0].name
-  const [rows]=await connection.query({sql:leakageQuery,timeout:20000},params)
-  const [diagnosticRows]=await connection.query({sql:leakageDiagnosticsQuery,timeout:20000},params)
-  const [reasonRows]=leakageReasonsQuery ? await connection.query({sql:leakageReasonsQuery,timeout:20000},params) : [[]]
-  const [pendingDoerRows]=leakagePendingDoersQuery ? await connection.query({sql:leakagePendingDoersQuery,timeout:20000},params) : [[]]
-  const [conversionRows]=leakageConversionsQuery ? await connection.query({sql:leakageConversionsQuery,timeout:20000},[...params, params[0]]) : [[]]
+  const [rows]=await connection.query({sql:leakageQuery,timeout:35000},params)
+  const [diagnosticRows]=await connection.query({sql:leakageDiagnosticsQuery,timeout:35000},params)
+  const [reasonRows]=leakageReasonsQuery ? await connection.query({sql:leakageReasonsQuery,timeout:35000},params) : [[]]
+  const [pendingDoerRows]=leakagePendingDoersQuery ? await connection.query({sql:leakagePendingDoersQuery,timeout:35000},params) : [[]]
+  const [conversionRows]=leakageConversionsQuery ? await connection.query({sql:leakageConversionsQuery,timeout:35000},[...params, params[0]]) : [[]]
   const diagnostics=(diagnosticRows as Record<string,unknown>[])[0]
   await connection.rollback()
   return NextResponse.json({rows,diagnostics,reasons:reasonRows,pendingDoers:pendingDoerRows,conversions:conversionRows,generatedAt:new Date().toISOString(),provenance:{database,tables:['fms_enquiry_cold_reverification_v2','archieve_fms_enquiry_cold_reverification_v2','conversion_updates_employeewise'],dateBasis:'Review generated date (IST)',countBasis:'Review records; not unique leads'}},{headers})

@@ -53,7 +53,8 @@ import {
 } from './components/LeakageVisuals'
 import styles from './dashboard.module.css'
 
-type Filters = { from: string; to: string; company: string; review: string }
+type DatePreset = 'all' | 'today' | 'week' | 'last30' | 'month' | 'previous' | 'last90' | 'custom'
+type Filters = { from: string; to: string; company: string; review: string; datePreset: DatePreset }
 type Report = {
   rows: LeakageRow[]
   reasons?: LeakageReasonRow[]
@@ -83,12 +84,24 @@ const number = (n: number) => Number(n || 0).toLocaleString('en-IN')
 const currency = (n: number) =>
   '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN')
 const dateLabel = (date: string) =>
-  new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
+  date === 'ALL'
+    ? 'All Dates'
+    : new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      })
+
+function resolvePresetRange(preset: Exclude<DatePreset, 'custom'>): { from: string; to: string } {
+  const to = reportDate()
+  if (preset === 'all') return { from: 'ALL', to: 'ALL' }
+  if (preset === 'today') return { from: to, to }
+  if (preset === 'week' || preset === 'month' || preset === 'previous') return quickRange(preset)
+  const daysBack = preset === 'last30' ? 29 : 89
+  const from = new Date(Date.parse(to + 'T00:00:00Z') - daysBack * 86400000).toISOString().slice(0, 10)
+  return { from, to }
+}
 const pageSize = 10
 
 export default function GoodLeadLeakagePage() {
@@ -96,6 +109,7 @@ export default function GoodLeadLeakagePage() {
     ...quickRange('month'),
     company: 'ALL',
     review: 'ALL',
+    datePreset: 'month',
   }))
   const [draft, setDraft] = useState(filters)
   const [refresh, setRefresh] = useState(0)
@@ -124,7 +138,12 @@ export default function GoodLeadLeakagePage() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [showIntro])
 
-  const query = new URLSearchParams(filters).toString()
+  const query = new URLSearchParams({
+    from: filters.from,
+    to: filters.to,
+    company: filters.company,
+    review: filters.review,
+  }).toString()
   const requestKey = query + '&refresh=' + refresh
 
   useEffect(() => {
@@ -259,12 +278,22 @@ export default function GoodLeadLeakagePage() {
     setRefresh((n) => n + 1)
   }
 
-  function preset(period: 'month' | 'previous' | 'week') {
-    const next = { ...draft, ...quickRange(period) }
+  function preset(period: Exclude<DatePreset, 'custom'>) {
+    const next: Filters = { ...draft, ...resolvePresetRange(period), datePreset: period }
     setDraft(next)
     setFilters(next)
     setPage(1)
     setSearch('')
+  }
+
+  function handleDatePresetChange(nextPreset: DatePreset) {
+    if (nextPreset === 'custom') {
+      const fallback = draft.from === 'ALL' ? quickRange('month') : { from: draft.from, to: draft.to }
+      setDraft({ ...draft, ...fallback, datePreset: 'custom' })
+      return
+    }
+    const range = resolvePresetRange(nextPreset)
+    setDraft({ ...draft, ...range, datePreset: nextPreset })
   }
 
   function toggleSort(key: SortKey) {
@@ -506,32 +535,55 @@ export default function GoodLeadLeakagePage() {
                 </select>
               </label>
               <label className={styles.field}>
-                Reverify generated from
-                <input
-                  required
-                  type="date"
-                  value={draft.from}
-                  max={draft.to || reportDate()}
-                  onChange={(e) => setDraft({ ...draft, from: e.target.value })}
-                />
+                Date range
+                <select
+                  value={draft.datePreset}
+                  onChange={(e) => handleDatePresetChange(e.target.value as DatePreset)}
+                >
+                  <option value="all">All Dates (Full History)</option>
+                  <option value="today">Today</option>
+                  <option value="week">Last 7 Days</option>
+                  <option value="last30">Last 30 Days</option>
+                  <option value="month">This Month</option>
+                  <option value="previous">Last Month</option>
+                  <option value="last90">Last 90 Days</option>
+                  <option value="custom">Custom Range</option>
+                </select>
               </label>
-              <label className={styles.field}>
-                Through
-                <input
-                  required
-                  type="date"
-                  value={draft.to}
-                  min={draft.from}
-                  max={reportDate()}
-                  onChange={(e) => setDraft({ ...draft, to: e.target.value })}
-                />
-              </label>
+              {draft.datePreset !== 'all' && (
+                <>
+                  <label className={styles.field}>
+                    Reverify generated from
+                    <input
+                      required
+                      type="date"
+                      value={draft.from === 'ALL' ? reportDate() : draft.from}
+                      max={draft.to === 'ALL' ? reportDate() : draft.to || reportDate()}
+                      onChange={(e) => setDraft({ ...draft, from: e.target.value, datePreset: 'custom' })}
+                    />
+                  </label>
+                  <label className={styles.field}>
+                    Through
+                    <input
+                      required
+                      type="date"
+                      value={draft.to === 'ALL' ? reportDate() : draft.to}
+                      min={draft.from === 'ALL' ? undefined : draft.from}
+                      max={reportDate()}
+                      onChange={(e) => setDraft({ ...draft, to: e.target.value, datePreset: 'custom' })}
+                    />
+                  </label>
+                </>
+              )}
               <button className={styles.apply} type="submit">
                 Apply filters
               </button>
             </div>
             <div className={styles.quickRow}>
               <div className={styles.quick}>
+                <button type="button" onClick={() => preset('all')}>
+                  All Dates
+                </button>
                 <button type="button" onClick={() => preset('week')}>
                   Last 7 days
                 </button>
@@ -543,7 +595,11 @@ export default function GoodLeadLeakagePage() {
                 </button>
               </div>
               <span className={styles.period}>
-                {pendingChanges ? 'Filter changes not applied' : 'Up to 93 days · Review generated date · IST'}
+                {pendingChanges
+                  ? 'Filter changes not applied'
+                  : draft.datePreset === 'all'
+                    ? 'All historical records · IST'
+                    : 'Custom up to 93 days · or select All Dates · IST'}
               </span>
             </div>
           </form>
@@ -551,8 +607,9 @@ export default function GoodLeadLeakagePage() {
           {/* Status Bar */}
           <div className={styles.status}>
             <span>
-              {scope} · {dateLabel(filters.from)} – {dateLabel(filters.to)} ·{' '}
-              {filters.review === 'ALL' ? 'All workflows' : filters.review + ' workflow'}
+              {scope} ·{' '}
+              {filters.from === 'ALL' ? 'All Dates (Full History)' : `${dateLabel(filters.from)} – ${dateLabel(filters.to)}`}{' '}
+              · {filters.review === 'ALL' ? 'All workflows' : filters.review + ' workflow'}
             </span>
             <button
               className={styles.refresh}

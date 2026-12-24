@@ -5,10 +5,11 @@ function reportWindow(date:string) {
  return [date,new Date(start.getTime()+86400000).toISOString().slice(0,10)]
 }
 export function leakageParams(from: string, to: string, company: string, review: string) {
+  if (!['ALL','KTAHV','KAPPL','VILLARAAG'].includes(company) || !['ALL','AI','Manual'].includes(review)) throw new Error('Invalid filter')
+  if (from === 'ALL' && to === 'ALL') return ['1900-01-01','2100-01-01',company,company,review,review]
   reportWindow(from)
   const end = reportWindow(to)[1]
   if (from > to || (Date.parse(end)-Date.parse(from))/86400000 > 93) throw new Error('Choose a date range of up to 93 days')
-  if (!['ALL','KTAHV','KAPPL','VILLARAAG'].includes(company) || !['ALL','AI','Manual'].includes(review)) throw new Error('Invalid filter')
   return [from,end,company,company,review,review]
 }
 // Classification mirrors the existing enquiry-reverification workflow.
