@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "build": "next build",
+    "build": "next build --webpack",
     "dev": "next dev",
     "lint": "eslint app/api lib middleware.ts scripts eslint.config.mjs next.config.mjs",
     "lint:full": "eslint .",

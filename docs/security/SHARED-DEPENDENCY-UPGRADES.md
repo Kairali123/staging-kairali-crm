@@ -8,6 +8,7 @@ Scope: a separate review branch based on staging main after PR #40. No database 
 - SheetJS 0.20.3 from its official distribution: https://docs.sheetjs.com/docs/getting-started/installation/nodejs/ . The npm registry's old release is not the current patched distribution; the lockfile pins the official archive and integrity.
 - Updated vulnerable transitive packages without downgrading ExcelJS, mailparser or HTML-to-text. Preserve ExcelJS workbook behavior and the existing NextAuth provider API; its optional mail peer resolves to the reviewed Nodemailer version.
 - Bundle mailparser so its updated ESM DOM dependencies do not depend on native CommonJS `require(ESM)` support in the deployment runtime. Browser rendering packages remain external.
+- Use the supported Webpack build path for the existing FFmpeg worker loader; the patched default compiler rejected its dynamic worker URL. Keep unzipper external on the server so its unused optional AWS S3 peer does not prevent workbook compilation; workbook ZIP read/write remains covered by the compatibility test.
 - Preserve optional report-preview date behavior under Zod 4. Await promised route parameters before binding help-ticket rule identifiers under the patched Next.js API.
 
 ## Evidence
