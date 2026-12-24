@@ -11,6 +11,12 @@ import { useEffect } from 'react'
 // slash. Three keys did not satisfy that and so enforced nothing (matrix M6/M7);
 // they are corrected below and each carries a note.
 const pagePermissions: Record<string, string> = {
+  '/email-marketing/overview': 'email_marketing.view',
+  '/email-marketing/intake': 'email_marketing.view',
+  '/email-marketing/review': 'email_marketing.view',
+  '/email-marketing/automation': 'email_marketing.view',
+  '/email-marketing/connections': 'email_marketing.view',
+  '/email-marketing/reports': 'email_marketing.view',
   '/dashboard': 'dashboard.view',
   '/leads': 'leads.view',
   '/leads/assign': 'leads.assign',

@@ -185,6 +185,7 @@ const publicRoutes = ['/', '/access-denied']
 
 // Routes that require authentication
 const protectedRoutes = [
+  '/email-marketing',
   '/dashboard',
   '/leads',
   '/morning-lead-allocation',
@@ -272,6 +273,12 @@ function withSecurityHeaders(response: NextResponse, pathname = ''): NextRespons
 // as /api/leads-search, /api/conversion-extra or /api/leads/search stay behind
 // the session boundary.
 const exemptApiPaths = new Set([
+  '/api/cron/email-workbench', // Dedicated CRON_SECRET verified in handler.
+  '/api/email/workbench/webhook', // Dedicated webhook credential verified in handler.
+  '/api/email/workbench/public/open', // Signed recipient/job links only.
+  '/api/email/workbench/public/click',
+  '/api/email/workbench/public/unsubscribe',
+  '/api/email/workbench/public/preferences',
   '/api/trigger-monitor/ingest', // Project-scoped connector token; no CRM session required.
   '/api/cron/trigger-monitor', // CRON_SECRET verified in handler.
   // Sign-in / sign-out must be reachable without an existing session.

@@ -17,3 +17,11 @@
 
 | 2026-10-23 | User requested replacement of Client Assigned to Doctor Reports in staging Email Triggers and explicitly requested deployment to staging-kairali-crm.vercel.app. Legacy Apps Script will be disabled by user later; prepare the new daily setting paused for cutover. | Direct chat instruction | User | Staging deployment authorised; legacy disable and live send not performed |
 | 2026-12-23 | Approved BKA-001 on staging: (1) Request Approval action in Work Not Done - Active PMS Bookings opens A–L HT popup with only Column E editable, delegated to Anoop Vijayaraj (`gm.hv@kairali.com`), unique HT ID written in Column M (`HT-BKA-YYYYMMDD-NNNNN`), appended to `TeamHelpTicketCreate`; (2) Weekly Booking Audit page (`/fms/bookings/team/weekly-audit`) with Verified/Query marks; (3) Weekly Email Trigger (`ktahv-weekly-booking-audit`, Paused by default); Quick Hold removed (third-party bookings). TRG-001/DB-012 checkpoints preserved. | Direct chat instruction | User | Staging first; production release separate |
+
+## EM-001 — 24 December 2026
+
+Sunaj requested an Email Marketing workflow in staging: HTML/email/image/link import, corrections, tests, verification, twice-monthly planning, provider/direct sending and dashboard reports; the supplied report is a visual reference only. This task supersedes the live cursor for this isolated branch only. Existing no-send and review requirements remain. No production data/schema or secret mutation is performed by development.
+
+EM-001 latest user correction: the supplied sheet is only a demo/design reference. No sheet connection or sync; actual reporting uses campaign/provider events, and examples are explicitly fictional.
+
+- 24 December 2026 — Sunaj explicitly approved reviewed Email Marketing code publication to the public repository and deployment to the staging project. Preserve existing Email Marketing functionality; consolidate duplicates; no unrelated module changes. This does not approve email sends.

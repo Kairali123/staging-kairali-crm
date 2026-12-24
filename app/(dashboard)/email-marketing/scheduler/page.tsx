@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
+import {useSearchParams} from "next/navigation";
+import Workbench from "@/components/email-marketing/workbench";
 import {
   ArrowLeft,
   CalendarClock,
@@ -54,7 +56,7 @@ const VENDORS = [
   "Netcore / Pepipost",
 ];
 
-export default function AutoEmailSchedulerPage() {
+function ExistingSchedulePlanner() {
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
   const [templates, setTemplates] = useState<EmailTemplateItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -770,3 +772,6 @@ export default function AutoEmailSchedulerPage() {
     </div>
   );
 }
+
+function Scheduler(){const mode=useSearchParams().get("mode");return <><div className="m-5 flex flex-wrap gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4"><Link className="font-semibold text-emerald-900 underline" href="/email-marketing/scheduler">Schedule planner & existing slots</Link><Link className="font-semibold text-emerald-900 underline" href="/email-marketing/scheduler?mode=delivery">Approved delivery & two-per-month automation</Link><p className="w-full text-sm text-slate-600">Planning slots retain existing records. Actual sending uses reviewed campaign versions, private tests and approval in delivery controls.</p></div>{mode==="delivery"?<Workbench view="automation"/>:<ExistingSchedulePlanner/>}</>}
+export default function Page(){return <Suspense><Scheduler/></Suspense>}

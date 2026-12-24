@@ -2,7 +2,13 @@
 
 ## LIVE TASK
 
-**TRG-001**
+**EM-001**
+
+User-authorized Email Marketing workbench: import, correction, private testing, versioned approval, twice-monthly planning, delivery connections and reporting. Previous TRG-001 state is retained below; unrelated work is not advanced.
+
+Next: verify implementation and show finished result before release. Exit evidence: focused regression checks, typecheck, desktop/mobile browser review, clearly labelled fictional demo graphs and actual-event live reports, and honest connection/delivery state. No email send or live data migration is authorized by this checkpoint.
+
+### Preserved TRG-001 checkpoint
 
 Implement the user-approved Google Sheets trigger management module in staging CRM.
 The previous DB-012 checkpoint is preserved below; no DB control work is advanced in this turn.

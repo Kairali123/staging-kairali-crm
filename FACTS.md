@@ -47,3 +47,11 @@ Only store project facts with a named source. Unknown stays unknown.
 | F-TRG-001 | Staging target | Git remote Kairali123/staging-kairali-crm; Vercel project staging-kairali-crm / prj_ssYsQGrKOhA3tJnr0395f2tSUnwG. Database, SMTP, CRON_SECRET and NEXTAUTH_SECRET names are configured; GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are absent. | git remote; Vercel project inspect and env-name listing | 2026-10-05 | Verified metadata only; no secret values printed |
 
 | F-TRG-DOC-001 | Doctor report source | Gmail message 1a166ebaef660aee: To doctor@ktahv.com; CC dme@kairali.com, gm.hv@kairali.com, sysadmin@kairali.com. GuestTracker row 10 and newEmailer.gs verified: data starts row 11; GR=Noted, GF and GL nonblank, GW blank. Report fields A:AA plus GL. Legacy script copies at most 20 rows to Report of Guest Tracker FMS / Bookings and marks GW before actual sending. W is Booking Status, despite legacy report header Preferred Call time. | Authenticated Gmail, Google Drive reads and Apps Script editor | 2026-10-23 | Source and mapping verified; runtime and cutover separately tracked |
+
+## EM-001 sources — 24 December 2026
+
+- Staging project staging-kairali-crm maps to Kairali123/staging-kairali-crm, base 41451173971b8010cd385daafb9e096b106e54d3.
+- The user supplied a private Newsletter Sending Report. Source details, the checked snapshot and review evidence remain outside this public repository; source figures are not live delivery proof.
+- Existing scheduler saves vendor-ready metadata and has no isolated test-recipient workflow; existing template test uses SMTP independently of campaign provider status.
+
+EM-001 latest user correction: the supplied sheet is only a demo/design reference. No sheet connection or sync; actual reporting uses campaign/provider events, and examples are explicitly fictional.

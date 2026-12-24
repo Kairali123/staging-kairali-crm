@@ -18,7 +18,7 @@ declare module 'bcryptjs' {
 
 declare module 'nodemailer' {
   export interface SendMailOptions {
-    from?: string;
+    from?: string | { address:string; name?:string };
     to?: string | string[];
     cc?: string | string[];
     subject?: string;
@@ -28,6 +28,7 @@ declare module 'nodemailer' {
   }
 
   export interface Transporter {
+    verify(): Promise<boolean>;
     close(): void;
     sendMail(mailOptions: SendMailOptions): Promise<any>;
   }
