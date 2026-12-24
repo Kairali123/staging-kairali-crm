@@ -17,6 +17,7 @@ import {
   Clock3,
   Database,
   HelpCircle,
+  IndianRupee,
   Info,
   Layers3,
   Lightbulb,
@@ -27,7 +28,12 @@ import {
   UserCheck,
   X,
 } from 'lucide-react'
-import type { LeakageReasonRow, LeakageRow } from '@/lib/good-lead-leakage'
+import type {
+  LeakageConversionRow,
+  LeakagePendingDoerRow,
+  LeakageReasonRow,
+  LeakageRow,
+} from '@/lib/good-lead-leakage'
 import {
   computeManagementInsights,
   groupRows,
@@ -51,6 +57,8 @@ type Filters = { from: string; to: string; company: string; review: string }
 type Report = {
   rows: LeakageRow[]
   reasons?: LeakageReasonRow[]
+  pendingDoers?: LeakagePendingDoerRow[]
+  conversions?: LeakageConversionRow[]
   generatedAt: string
   diagnostics: {
     records: number
@@ -72,6 +80,8 @@ type Report = {
 type SortKey = 'name' | 'cold' | 'reviewed' | 'manualReopened' | 'aiReopened' | 'pending' | 'reopenRate'
 
 const number = (n: number) => Number(n || 0).toLocaleString('en-IN')
+const currency = (n: number) =>
+  '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN')
 const dateLabel = (date: string) =>
   new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -155,6 +165,20 @@ export default function GoodLeadLeakagePage() {
   const error = !loading ? result?.error : undefined
   const rows = useMemo(() => data?.rows || [], [data])
   const reasons = useMemo(() => data?.reasons || [], [data])
+  const pendingDoers = useMemo(() => data?.pendingDoers || [], [data])
+  const conversions = useMemo(() => data?.conversions || [], [data])
+  const conversionTotals = useMemo(
+    () =>
+      conversions.reduce(
+        (acc, c) => ({
+          convertedLeads: acc.convertedLeads + Number(c.convertedLeads || 0),
+          convertedOrders: acc.convertedOrders + Number(c.convertedOrders || 0),
+          totalAmount: acc.totalAmount + Number(c.totalAmount || 0),
+        }),
+        { convertedLeads: 0, convertedOrders: 0, totalAmount: 0 },
+      ),
+    [conversions],
+  )
   const totals = useMemo(() => sumRows(rows), [rows])
   const reviewedTotal = Math.max(0, totals.cold - totals.pending)
   const actualManualReopened = Math.max(0, totals.manualReopened - totals.bothReopened)
@@ -300,6 +324,18 @@ export default function GoodLeadLeakagePage() {
         'Leads reopened / flagged for reopen by AI separately from Manual Reopens. Shows how many were confirmed Reopen vs. marked Cold.',
       icon: Bot,
       tone: 'violet',
+    },
+    {
+      id: 'reopenConversions',
+      label: 'Reopen Conversions',
+      value: conversionTotals.convertedLeads,
+      notePct: `${percent(conversionTotals.convertedLeads, totals.reopened)}%`,
+      noteRest: ' of reopened leads converted',
+      note: `${percent(conversionTotals.convertedLeads, totals.reopened)}% of reopened leads converted`,
+      tooltip:
+        'Reopened leads matched by normalized 10-digit phone or email in conversion_updates_employeewise on or after reopen date (excluding cancelled, no-show, complimentary, voucher & sample orders).',
+      icon: IndianRupee,
+      tone: 'gold',
     },
   ]
 
@@ -620,6 +656,41 @@ export default function GoodLeadLeakagePage() {
                       </div>
                     </div>
                   )}
+                  {metric.id === 'pendingReverify' && !loading && data && (
+                    <div className={styles.reverifySplit} aria-label="Pending to Reverify doer breakdown">
+                      {pendingDoers.length > 0 ? (
+                        pendingDoers.slice(0, 6).map((d) => (
+                          <div className={styles.reverifySplitRow} key={`${d.doer}-${d.stage}`}>
+                            <span>
+                              <i
+                                className={styles.splitDot}
+                                style={{ background: d.stage === 'Executive' ? '#f59e0b' : '#ea580c' }}
+                              />
+                              {d.doer} <em className={styles.doerStageTag}>{d.stage === 'Executive' ? 'Exec' : 'Senior'}</em>
+                            </span>
+                            <strong>{number(Number(d.pending))}</strong>
+                          </div>
+                        ))
+                      ) : (
+                        <div className={styles.reverifySplitRow}>
+                          <span>All reverifications completed</span>
+                          <strong>0</strong>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {metric.id === 'reopenConversions' && !loading && data && (
+                    <div className={styles.conversionAmountBox} aria-label="Converted revenue summary">
+                      <div className={styles.conversionAmountRow}>
+                        <span>Converted Amount</span>
+                        <strong>{currency(conversionTotals.totalAmount)}</strong>
+                      </div>
+                      <div className={styles.conversionSubRow}>
+                        <span>Orders matched (phone / email)</span>
+                        <strong>{number(conversionTotals.convertedOrders)}</strong>
+                      </div>
+                    </div>
+                  )}
                   {openTooltip === metric.id && (
                     <div className={styles.kpiTooltip} role="note">
                       {metric.tooltip}
@@ -829,12 +900,22 @@ export default function GoodLeadLeakagePage() {
           {/* Pie Chart & Leakage Funnel (User's direct request) */}
           <div className={styles.visualGrid}>
             <OutcomePieChart totals={totals} loading={loading} hasData={Boolean(data)} />
-            <LeakageFunnelChart totals={totals} loading={loading} hasData={Boolean(data)} />
+            <LeakageFunnelChart
+              totals={totals}
+              conversionTotals={conversionTotals}
+              loading={loading}
+              hasData={Boolean(data)}
+            />
           </div>
 
           {/* Where Reopens Are Concentrated (Enhanced Color-Coded Bars) + Decision Breakdown */}
           <div className={styles.mainGrid}>
-            <OwnerConcentrationPanel owners={owners} loading={loading} hasData={Boolean(data)} />
+            <OwnerConcentrationPanel
+              owners={owners}
+              conversions={conversions}
+              loading={loading}
+              hasData={Boolean(data)}
+            />
             <section className={styles.panel}>
               <div className={styles.panelHead}>
                 <div>

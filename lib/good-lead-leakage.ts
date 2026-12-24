@@ -120,3 +120,135 @@ SELECT reason,
 FROM filtered
 GROUP BY reason
 ORDER BY total DESC, manualReopened DESC`
+
+export interface LeakagePendingDoerRow {
+  doer: string
+  stage: 'Executive' | 'Senior'
+  pending: number
+}
+
+export const leakagePendingDoersQuery = `WITH reviews AS (
+ SELECT company_belongs_to company, generate_date_time review_date, 'Current' origin,
+ LOWER(TRIM(COALESCE(AI_Verification_Category,''))) ai,
+ COALESCE(TRIM(verify_action_status_executive_verifier),'') exec_status,
+ COALESCE(TRIM(verify_action_status_senior_verifier),'') senior_status,
+ COALESCE(NULLIF(TRIM(doer_executive_verifier),''), NULLIF(TRIM(doer_executive_verifier_email_id),''), 'Unassigned') exec_doer,
+ COALESCE(NULLIF(TRIM(doer_senior_verifier),''), NULLIF(TRIM(doer_senior_verifier_email_id),''), 'Unassigned') senior_doer
+ FROM fms_enquiry_cold_reverification_v2
+), classified AS (
+ SELECT *, CASE
+ WHEN ai LIKE '%escalate%' OR ai LIKE '%abhilash%' THEN 'Escalation'
+ WHEN ai LIKE '%other%' THEN 'Reassign'
+ WHEN ai LIKE '%reopen%' THEN 'Reopen'
+ WHEN ai LIKE '%cold%' THEN 'Cold'
+ ELSE 'Manual review' END ai_bucket
+ FROM reviews
+), signals AS (
+ SELECT *,
+ CASE WHEN origin = 'Current' AND ai_bucket <> 'Manual review' THEN 'AI' ELSE 'Manual' END review,
+ (exec_status <> '' AND senior_status <> '') completed
+ FROM classified
+), filtered AS (
+ SELECT * FROM signals
+ WHERE completed = 0
+   AND review_date >= ? AND review_date < ?
+   AND (? = 'ALL' OR company = ?)
+   AND (? = 'ALL' OR review = ?)
+)
+SELECT
+ CASE WHEN exec_status = '' THEN exec_doer ELSE senior_doer END AS doer,
+ CASE WHEN exec_status = '' THEN 'Executive' ELSE 'Senior' END AS stage,
+ COUNT(*) AS pending
+FROM filtered
+GROUP BY 1, 2
+ORDER BY pending DESC, doer ASC`
+
+export interface LeakageConversionRow {
+  company: string
+  owner: string
+  convertedLeads: number
+  convertedOrders: number
+  totalAmount: number
+}
+
+export const leakageConversionsQuery = `WITH reviews AS (
+ SELECT company_belongs_to company, cold_by_employee_name owner,
+ generate_date_time review_date, 'Current' origin,
+ RIGHT(REGEXP_REPLACE(COALESCE(mobile,''), '[^0-9]', ''), 10) norm_phone,
+ LOWER(TRIM(COALESCE(email_id,''))) norm_email,
+ LOWER(TRIM(COALESCE(AI_Verification_Category,''))) ai,
+ LOWER(TRIM(COALESCE(verify_action_status_senior_verifier,''))) senior,
+ (COALESCE(TRIM(verify_action_status_executive_verifier),'') <> '' AND COALESCE(TRIM(verify_action_status_senior_verifier),'') <> '') completed
+ FROM fms_enquiry_cold_reverification_v2
+ UNION ALL
+ SELECT company, assign_to_mr, generate_datetime, 'Archive',
+ RIGHT(REGEXP_REPLACE(COALESCE(mobile,''), '[^0-9]', ''), 10),
+ LOWER(TRIM(COALESCE(email_id,''))),
+ '', LOWER(TRIM(COALESCE(verify_action_status_senior_verifier,''))), 1
+ FROM archieve_fms_enquiry_cold_reverification_v2
+), classified AS (
+ SELECT *, CASE
+ WHEN ai LIKE '%escalate%' OR ai LIKE '%abhilash%' THEN 'Escalation'
+ WHEN ai LIKE '%other%' THEN 'Reassign'
+ WHEN ai LIKE '%reopen%' THEN 'Reopen'
+ WHEN ai LIKE '%cold%' THEN 'Cold'
+ ELSE 'Manual review' END ai_bucket
+ FROM reviews
+), signals AS (
+ SELECT *,
+ (ai_bucket = 'Reopen') ai_reopened,
+ (completed = 1 AND senior IN ('reopen', 'reopen to other', 'reopen and escalate to abhilash sir')) any_manual_reopen,
+ CASE WHEN origin = 'Current' AND ai_bucket <> 'Manual review' THEN 'AI' ELSE 'Manual' END review
+ FROM classified
+), filtered AS (
+ SELECT * FROM signals
+ WHERE (ai_reopened OR any_manual_reopen)
+   AND review_date >= ? AND review_date < ?
+   AND (? = 'ALL' OR company = ?)
+   AND (? = 'ALL' OR review = ?)
+), reopened_leads AS (
+ SELECT
+  COALESCE(NULLIF(TRIM(company),''),'Unattributed') company,
+  COALESCE(NULLIF(TRIM(owner),''),'Unassigned') owner,
+  MIN(review_date) first_reopen_date,
+  NULLIF(CASE WHEN LENGTH(norm_phone) = 10 AND norm_phone NOT REGEXP '^([0-9])\\\\1{9}$' AND norm_phone <> '1234567890' THEN norm_phone ELSE '' END, '') COLLATE utf8mb4_general_ci phone10,
+  NULLIF(CASE WHEN norm_email LIKE '%@%.%' AND norm_email NOT LIKE '%kairali%' AND norm_email NOT LIKE '%ayurvedichealingvillage%' AND norm_email NOT LIKE '%villaraag%' AND norm_email NOT LIKE 'noemail%' AND norm_email NOT LIKE 'test@%' AND norm_email NOT LIKE 'na@%' THEN norm_email ELSE '' END, '') COLLATE utf8mb4_general_ci email_clean
+ FROM filtered
+ GROUP BY 1, 2, 4, 5
+), convs AS (
+ SELECT id, booking_order_id, date_and_time,
+  RIGHT(REGEXP_REPLACE(COALESCE(mobile,''), '[^0-9]', ''), 10) COLLATE utf8mb4_general_ci c_phone10,
+  LOWER(TRIM(COALESCE(email,''))) COLLATE utf8mb4_general_ci c_email,
+  CASE
+   WHEN CAST(NULLIF(REGEXP_REPLACE(COALESCE(amount_after_return,'0'), '[^0-9.-]', ''), '') AS DECIMAL(15,2)) > 0
+    THEN CAST(NULLIF(REGEXP_REPLACE(COALESCE(amount_after_return,'0'), '[^0-9.-]', ''), '') AS DECIMAL(15,2))
+   ELSE COALESCE(CAST(NULLIF(REGEXP_REPLACE(COALESCE(conversion_amount,'0'), '[^0-9.-]', ''), '') AS DECIMAL(15,2)), 0)
+  END amt
+ FROM conversion_updates_employeewise
+ WHERE date_and_time >= ?
+   AND LOWER(COALESCE(booking_status,'')) NOT IN ('booking cancelled','cancelled','no show','voucher','complimentary')
+   AND LOWER(COALESCE(booking_type,'')) <> 'sample order'
+), dedup_conv AS (
+ SELECT
+  c.id conv_id,
+  COALESCE(NULLIF(TRIM(c.booking_order_id),''), CAST(c.id AS CHAR)) order_key,
+  c.amt,
+  MIN(r.company) company,
+  MIN(r.owner) owner,
+  MIN(CONCAT_WS('|', COALESCE(r.phone10,''), COALESCE(r.email_clean,''))) lead_key
+ FROM reopened_leads r
+ JOIN convs c ON c.date_and_time >= r.first_reopen_date AND (
+   (r.phone10 IS NOT NULL AND c.c_phone10 = r.phone10)
+   OR (r.email_clean IS NOT NULL AND c.c_email = r.email_clean)
+ )
+ GROUP BY c.id, order_key, c.amt
+)
+SELECT
+ company,
+ owner,
+ COUNT(DISTINCT lead_key) AS convertedLeads,
+ COUNT(DISTINCT order_key) AS convertedOrders,
+ ROUND(COALESCE(SUM(amt), 0), 2) AS totalAmount
+FROM dedup_conv
+GROUP BY company, owner
+ORDER BY totalAmount DESC, convertedLeads DESC`
