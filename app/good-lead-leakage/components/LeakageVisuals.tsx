@@ -299,7 +299,7 @@ export function LeakageFunnelChart({
                       <strong>{fmt(stage.count ?? 0)}</strong>
                       <span
                         className={styles.funnelBadge}
-                        style={{ background: stage.badgeBg, color: stage.badgeColor }}
+                        style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }}
                       >
                         {stage.pctOfTotal}% of total
                       </span>
@@ -400,20 +400,20 @@ export function OwnerConcentrationPanel({
                 </div>
                 <div className={styles.ownerPills}>
                   <span className={styles.pillCold} title="Total cold review records for this owner">
-                    Cold: <strong>{fmt(owner.cold)}</strong> <small>(100%)</small>
+                    Cold: <strong>{fmt(owner.cold)}</strong> <small className={styles.pctRed}>(100%)</small>
                   </span>
                   <span
                     className={styles.pillReopen}
                     title={`${reopenPctOfCold.toFixed(1)}% of total cold records (${reopenPctOfReviewed}% of reviewed)`}
                   >
                     Reopened: <strong>{fmt(owner.manualReopened)}</strong>{' '}
-                    <small>({reopenPctOfCold.toFixed(1)}%)</small>
+                    <small className={styles.pctRed}>({reopenPctOfCold.toFixed(1)}%)</small>
                   </span>
                   <span
                     className={styles.pillConverted}
                     title="Lead-to-booking conversion link is pending verification; reopened leads are not counted as sales."
                   >
-                    Converted: <strong>Pending</strong> <small>(—%)</small>
+                    Converted: <strong>Pending</strong> <small className={styles.pctRed}>(—%)</small>
                   </span>
                 </div>
               </div>
@@ -436,8 +436,8 @@ export function OwnerConcentrationPanel({
                 </div>
                 <div className={styles.ownerBarCaption}>
                   <span>
-                    Reopen rate: <strong>{reopenPctOfCold.toFixed(1)}%</strong> of cold ·{' '}
-                    <strong>{reopenPctOfReviewed}%</strong> of reverified
+                    Reopen rate: <strong className={styles.pctRed}>{reopenPctOfCold.toFixed(1)}%</strong> of cold ·{' '}
+                    <strong className={styles.pctRed}>{reopenPctOfReviewed}%</strong> of reverified
                   </span>
                   <span>Converted from reopen: Pending booking link</span>
                 </div>
@@ -560,10 +560,11 @@ export function ReasonWisePanel({
                     </div>
                     <div className={styles.reasonMetrics}>
                       <span className={styles.reasonCount}>
-                        <strong>{fmt(item.total)}</strong> <small>({sharePct}%)</small>
+                        <strong>{fmt(item.total)}</strong> <small className={styles.pctRed}>({sharePct}%)</small>
                       </span>
                       <span className={styles.reasonPillReopen}>
-                        Reopen: <strong>{fmt(item.manualReopened)}</strong> ({reopenPct}%)
+                        Reopen: <strong>{fmt(item.manualReopened)}</strong>{' '}
+                        <span className={styles.pctRed}>({reopenPct}%)</span>
                       </span>
                       <span className={styles.reasonPillPending}>Pending: {fmt(item.pending)}</span>
                     </div>

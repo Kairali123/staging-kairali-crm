@@ -256,6 +256,8 @@ export default function GoodLeadLeakagePage() {
       id: 'totalReverified',
       label: 'Cold Reverify Done',
       value: reviewedTotal,
+      notePct: `${percent(reviewedTotal, totals.cold)}%`,
+      noteRest: ' reverification completed',
       note: `${percent(reviewedTotal, totals.cold)}% reverification completed`,
       tooltip:
         'Records where required reverification steps (executive and senior verifier for current records, or archived workflow) are completed.',
@@ -266,6 +268,8 @@ export default function GoodLeadLeakagePage() {
       id: 'pendingReverify',
       label: 'Pending to Reverify',
       value: totals.pending,
+      notePct: `${percent(totals.pending, totals.cold)}%`,
+      noteRest: ' awaiting completion · not zero leakage',
       note: `${percent(totals.pending, totals.cold)}% awaiting completion · not zero leakage`,
       tooltip:
         'Records where one or both reverification steps are still pending. Pending records must not be treated as zero leakage.',
@@ -276,6 +280,8 @@ export default function GoodLeadLeakagePage() {
       id: 'manualReopened',
       label: 'Confirmed Manual Reopens',
       value: actualManualReopened,
+      notePct: `${percent(actualManualReopened, totals.cold)}%`,
+      noteRest: ' of total · Manual only (excludes AI)',
       note: `${percent(actualManualReopened, totals.cold)}% of total · Manual only (excludes AI)`,
       tooltip:
         'Actual manual reopens confirmed in the Manual workflow only, excluding records that were reopened by AI (no overlap with AI Reopens).',
@@ -287,6 +293,8 @@ export default function GoodLeadLeakagePage() {
       id: 'aiReopened',
       label: 'AI Reopens',
       value: totals.aiReopened,
+      notePct: `${percent(totals.aiReopened, totals.cold)}%`,
+      noteRest: ` of total · ${number(totals.bothReopened)} confirmed · ${number(totals.aiRejected)} cold`,
       note: `${percent(totals.aiReopened, totals.cold)}% of total · ${number(totals.bothReopened)} confirmed · ${number(totals.aiRejected)} cold`,
       tooltip:
         'Leads reopened / flagged for reopen by AI separately from Manual Reopens. Shows how many were confirmed Reopen vs. marked Cold.',
@@ -570,7 +578,16 @@ export default function GoodLeadLeakagePage() {
                   ) : (
                     <p className={styles.metricValue}>{data ? number(metric.value) : '—'}</p>
                   )}
-                  <p className={styles.metricNote}>{data ? metric.note : metric.note}</p>
+                  <p className={styles.metricNote}>
+                    {'notePct' in metric && metric.notePct ? (
+                      <>
+                        <span className={styles.pctRed}>{metric.notePct}</span>
+                        {metric.noteRest}
+                      </>
+                    ) : (
+                      metric.note
+                    )}
+                  </p>
                   {metric.id === 'totalReverified' && !loading && data && (
                     <div className={styles.reverifySplit} aria-label="Cold Reverify Done breakdown">
                       <div className={styles.reverifySplitRow}>
@@ -626,7 +643,15 @@ export default function GoodLeadLeakagePage() {
                   <p className={styles.eyebrow}>Reverify status</p>
                   <h2>Cold Reverify Done vs. Pending to Reverify</h2>
                 </div>
-                <span className={styles.smallBadge}>{data ? `${reviewedPct.toFixed(1)}% reverified` : '—'}</span>
+                <span className={styles.smallBadge}>
+                  {data ? (
+                    <>
+                      <span className={styles.pctRed}>{reviewedPct.toFixed(1)}%</span> reverified
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </span>
               </div>
               <div className={styles.progressBody}>
                 <div className={styles.progressStats}>
@@ -636,7 +661,7 @@ export default function GoodLeadLeakagePage() {
                       <span className={styles.progressLabel}>Cold Reverify Done</span>
                       <strong>
                         {data ? number(reviewedTotal) : '—'}{' '}
-                        <small>({data ? `${reviewedPct.toFixed(1)}%` : '—'})</small>
+                        <small className={styles.pctRed}>({data ? `${reviewedPct.toFixed(1)}%` : '—'})</small>
                       </strong>
                     </div>
                   </div>
@@ -646,7 +671,7 @@ export default function GoodLeadLeakagePage() {
                       <span className={styles.progressLabel}>Pending to Reverify</span>
                       <strong>
                         {data ? number(totals.pending) : '—'}{' '}
-                        <small>({data ? `${pendingPct.toFixed(1)}%` : '—'})</small>
+                        <small className={styles.pctRed}>({data ? `${pendingPct.toFixed(1)}%` : '—'})</small>
                       </strong>
                     </div>
                   </div>
@@ -1020,7 +1045,9 @@ export default function GoodLeadLeakagePage() {
                               </td>
                               <td>{number(cat.aiReopened)}</td>
                               <td>{number(cat.pending)}</td>
-                              <td>{percent(cat.manualReopened, cat.cold)}%</td>
+                              <td>
+                                <span className={styles.pctBadgeRed}>{percent(cat.manualReopened, cat.cold)}%</span>
+                              </td>
                             </tr>
                             {expanded &&
                               cat.campaigns.map((camp) => (
@@ -1038,7 +1065,9 @@ export default function GoodLeadLeakagePage() {
                                   </td>
                                   <td>{number(camp.aiReopened)}</td>
                                   <td>{number(camp.pending)}</td>
-                                  <td>{percent(camp.manualReopened, camp.cold)}%</td>
+                                  <td>
+                                    <span className={styles.pctRed}>{percent(camp.manualReopened, camp.cold)}%</span>
+                                  </td>
                                 </tr>
                               ))}
                           </Fragment>
@@ -1064,7 +1093,9 @@ export default function GoodLeadLeakagePage() {
                             </td>
                             <td>{number(row.aiReopened)}</td>
                             <td>{number(row.pending)}</td>
-                            <td>{percent(row.manualReopened, row.cold)}%</td>
+                            <td>
+                              <span className={styles.pctBadgeRed}>{percent(row.manualReopened, row.cold)}%</span>
+                            </td>
                           </tr>
                         )
                       })}
@@ -1082,7 +1113,7 @@ export default function GoodLeadLeakagePage() {
                           <div className={styles.tableName}>{cat.category}</div>
                           <span className={styles.company}>{cat.campaignCount} campaigns</span>
                         </div>
-                        <span className={styles.valuePill}>{percent(cat.manualReopened, cat.cold)}%</span>
+                        <span className={styles.pctBadgeRed}>{percent(cat.manualReopened, cat.cold)}%</span>
                       </div>
                       <div className={styles.mobileStats}>
                         <div>
@@ -1111,7 +1142,7 @@ export default function GoodLeadLeakagePage() {
                           <div className={styles.tableName}>{row.name}</div>
                           <span className={styles.company}>{row.company}</span>
                         </div>
-                        <span className={styles.valuePill}>{percent(row.manualReopened, row.cold)}%</span>
+                        <span className={styles.pctBadgeRed}>{percent(row.manualReopened, row.cold)}%</span>
                       </div>
                       <div className={styles.mobileStats}>
                         <div>
