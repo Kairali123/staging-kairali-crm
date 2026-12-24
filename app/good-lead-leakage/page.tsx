@@ -157,6 +157,10 @@ export default function GoodLeadLeakagePage() {
   const reasons = useMemo(() => data?.reasons || [], [data])
   const totals = useMemo(() => sumRows(rows), [rows])
   const reviewedTotal = Math.max(0, totals.cold - totals.pending)
+  const confirmedColdTotal = Math.max(
+    0,
+    reviewedTotal - totals.manualReopened - totals.manualReassign - totals.manualEscalated,
+  )
   const insights = useMemo(() => computeManagementInsights(rows), [rows])
 
   const owners = useMemo(
@@ -565,6 +569,38 @@ export default function GoodLeadLeakagePage() {
                     <p className={styles.metricValue}>{data ? number(metric.value) : '—'}</p>
                   )}
                   <p className={styles.metricNote}>{data ? metric.note : metric.note}</p>
+                  {metric.id === 'totalReverified' && !loading && data && (
+                    <div className={styles.reverifySplit} aria-label="Cold Reverify Done breakdown">
+                      <div className={styles.reverifySplitRow}>
+                        <span>
+                          <i className={styles.splitDot} style={{ background: '#10b981' }} />
+                          Reopen
+                        </span>
+                        <strong>{number(totals.manualReopened)}</strong>
+                      </div>
+                      <div className={styles.reverifySplitRow}>
+                        <span>
+                          <i className={styles.splitDot} style={{ background: '#3b82f6' }} />
+                          Cold
+                        </span>
+                        <strong>{number(confirmedColdTotal)}</strong>
+                      </div>
+                      <div className={styles.reverifySplitRow}>
+                        <span>
+                          <i className={styles.splitDot} style={{ background: '#0d9488' }} />
+                          Reopen to Other
+                        </span>
+                        <strong>{number(totals.manualReassign)}</strong>
+                      </div>
+                      <div className={styles.reverifySplitRow}>
+                        <span>
+                          <i className={styles.splitDot} style={{ background: '#d97706' }} />
+                          Reopen and Escalate To Abhilash Sir
+                        </span>
+                        <strong>{number(totals.manualEscalated)}</strong>
+                      </div>
+                    </div>
+                  )}
                   {openTooltip === metric.id && (
                     <div className={styles.kpiTooltip} role="note">
                       {metric.tooltip}

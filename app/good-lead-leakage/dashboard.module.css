@@ -615,6 +615,47 @@
   color: #c5e3d4;
 }
 
+.reverifySplit {
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px dashed #d6e4f2;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.reverifySplitRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #3f5a51;
+}
+
+.reverifySplitRow span {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.reverifySplitRow strong {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.splitDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
 /* Review Status & Dual Reopen Rate Row */
 .rateGrid {
   display: grid;
