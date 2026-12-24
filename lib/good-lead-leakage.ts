@@ -87,12 +87,27 @@ export const leakageReasonsQuery = `WITH reviews AS (
  LOWER(TRIM(COALESCE(AI_Verification_Category,''))) ai,
  LOWER(TRIM(COALESCE(verify_action_status_senior_verifier,''))) senior,
  (COALESCE(TRIM(verify_action_status_executive_verifier),'') <> '' AND COALESCE(TRIM(verify_action_status_senior_verifier),'') <> '') completed,
- COALESCE(NULLIF(TRIM(valid_reason_senior_verifier),''), NULLIF(TRIM(valid_reason_executive_verifier),''), 'Unspecified') reason
+ COALESCE(NULLIF(TRIM(valid_reason_senior_verifier),''), NULLIF(TRIM(valid_reason_executive_verifier),''), '') raw_reason,
+ LOWER(CONCAT_WS(' ',
+  COALESCE(remarks_senior_verifier,''),
+  COALESCE(remarks_executive_verifier,''),
+  COALESCE(what_went_wrong_by_sales_team_senior_verifier,''),
+  COALESCE(what_went_wrong_by_sales_team_executive_verifier,''),
+  COALESCE(cold_remarks_by_sales_team,''),
+  COALESCE(explanation,'')
+ )) remark_text
  FROM fms_enquiry_cold_reverification_v2
  UNION ALL
  SELECT company, generate_datetime, 'Archive',
  '', LOWER(TRIM(COALESCE(verify_action_status_senior_verifier,''))), 1,
- COALESCE(NULLIF(TRIM(valid_reason_senior_verifier),''), NULLIF(TRIM(valid_reason_executive_verifier),''), 'Unspecified') reason
+ COALESCE(NULLIF(TRIM(valid_reason_senior_verifier),''), NULLIF(TRIM(valid_reason_executive_verifier),''), ''),
+ LOWER(CONCAT_WS(' ',
+  COALESCE(remarks_senior_verifier,''),
+  COALESCE(remarks_executive_verifier,''),
+  COALESCE(what_went_wrong_sales_team_senior_verifier,''),
+  COALESCE(what_went_wrong_sales_team_executive_verifier,''),
+  COALESCE(cold_remarks_by_sales_team,'')
+ ))
  FROM archieve_fms_enquiry_cold_reverification_v2
 ), classified AS (
  SELECT *, CASE
@@ -105,7 +120,37 @@ export const leakageReasonsQuery = `WITH reviews AS (
 ), signals AS (
  SELECT *, (ai_bucket = 'Reopen') ai_reopened,
  (completed = 1 AND senior = 'reopen') manual_reopened,
- CASE WHEN origin = 'Current' AND ai_bucket <> 'Manual review' THEN 'AI' ELSE 'Manual' END review
+ CASE WHEN origin = 'Current' AND ai_bucket <> 'Manual review' THEN 'AI' ELSE 'Manual' END review,
+ CASE
+  WHEN raw_reason <> '' AND LOWER(raw_reason) NOT IN ('other (specify)', 'other', 'unspecified') THEN
+   CASE
+    WHEN LOWER(raw_reason) IN ('not interested') THEN 'Not Interested / No Requirement'
+    WHEN LOWER(raw_reason) IN ('not responding on follow-ups', 'no incoming response') THEN 'No Response / Call Not Connected'
+    WHEN LOWER(raw_reason) IN ('price is high') THEN 'Price / Budget Concern'
+    WHEN LOWER(raw_reason) IN ('plan cancelled/dropped') THEN 'Plan Cancelled / Postponed'
+    WHEN LOWER(raw_reason) IN ('booked elsewhere', 'looking for another brand', 'found a better deal elsewhere') THEN 'Booked Elsewhere / Another Brand'
+    WHEN LOWER(raw_reason) IN ('already taken services', 'duplicate enquiry') THEN 'Duplicate / Already Handled'
+    WHEN LOWER(raw_reason) IN ('wrong or missing contact details', 'fake query', 'invalid enquiry', 'test entry', 'internal staff contact') THEN 'Wrong / Missing Contact or Test'
+    WHEN LOWER(raw_reason) IN ('not related to us', 'spam call', 'asking for other company products') THEN 'Not Related to Kairali / Irrelevant'
+    WHEN LOWER(raw_reason) IN ('travel restriction') THEN 'Location / Travel Constraint'
+    ELSE raw_reason
+   END
+  WHEN remark_text LIKE '%mkt team delay%' THEN 'Marketing Team Delay Closure'
+  WHEN remark_text REGEXP '(^|[^a-z])(ni|not interested|not intersted|no need|not required|no requirement|nothing required|no order|not looking|dont want|don''t want|not willing|did not make any query|did not enquire)([^a-z]|$)' THEN 'Not Interested / No Requirement'
+  WHEN remark_text REGEXP '(wrong number|wrong no|invalid number|invalid contact|no contact details|no contact number|missing contact|incorrect number|does not exist|out of service|fake|official testing|test entry|internal contact)' THEN 'Wrong / Missing Contact or Test'
+  WHEN remark_text REGEXP '(not related to kairali|not related to us|not relevant|unrelated|delivery related|job|vacancy|career|spam|vendor|supplier|franchise|promotional)' THEN 'Not Related to Kairali / Irrelevant'
+  WHEN remark_text REGEXP '(duplicate|already booked|already taken|already purchased|already ordered|already assigned|already in touch|already handled|takes care)' THEN 'Duplicate / Already Handled'
+  WHEN remark_text REGEXP '(not responding|not responded|no response|no reply|no incoming|no answer|no one ans|not picked|did not pick|didn''t pick|rnr|ringing|disconnected|switched off|switch off|not reachable|unreachable|busy|cut the call|call drop|couldn''t connect|could not connect|unable to connect|not connected|maximum auto dial|not lifting|not answering|attempted|call back later)' THEN 'No Response / Call Not Connected'
+  WHEN remark_text REGEXP '(price|budget|expensive|costly|high rate|too high|affordable|rate is high|charges)' THEN 'Price / Budget Concern'
+  WHEN remark_text REGEXP '(booked elsewhere|another brand|other brand|other resort|other clinic|competitor|bought from)' THEN 'Booked Elsewhere / Another Brand'
+  WHEN remark_text REGEXP '(location|distance|too far|travel constraint|out of station|cannot travel|can''t travel|far away|looking for mumbai|looking for pune|looking for delhi|looking for bangalore|looking for hyderabad|not in delhi|not in kerala)' THEN 'Location / Travel Constraint'
+  WHEN remark_text REGEXP '(cancel|dropped|postpone|next year|next month|later|plan changed|not now|future|on hold|was hold)' THEN 'Plan Cancelled / Postponed'
+  WHEN remark_text REGEXP '(information seeker|just enquir|only enquir|only asking|details shared|brochure|general enquiry|just checking|info only)' THEN 'Information Seeker Only'
+  WHEN remark_text REGEXP '(quotation|quote|follow-up|follow up|followup|callback|call back|pending next step|agreed follow)' THEN 'Follow-Up / Quote Pending'
+  WHEN remark_text REGEXP '(doctor|consultation|ayurvedic|treatment|package|product|medicine|supplement|oil|therapy)' THEN 'Product / Consultation Enquiry'
+  WHEN TRIM(remark_text) = '' OR TRIM(remark_text) REGEXP '^call recording : https?://' THEN 'Unspecified (No Remarks)'
+  ELSE 'Other (Check Remarks)'
+ END AS reason
  FROM classified
 ), filtered AS (
  SELECT * FROM signals WHERE review_date >= ? AND review_date < ? AND (? = 'ALL' OR company = ?) AND (? = 'ALL' OR review = ?)
