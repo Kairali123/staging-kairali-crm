@@ -1140,7 +1140,7 @@ export default function GoodLeadLeakagePage() {
                                 </div>
                               </td>
                               <td>{number(cat.cold)}</td>
-                              <td>{number(cat.reviewed)}</td>
+                              <td className={styles.pctRed}>{number(cat.reviewed)}</td>
                               <td>
                                 <span className={styles.valuePill}>{number(cat.manualReopened)}</span>
                               </td>
@@ -1160,7 +1160,7 @@ export default function GoodLeadLeakagePage() {
                                     </div>
                                   </td>
                                   <td>{number(camp.cold)}</td>
-                                  <td>{number(camp.reviewed)}</td>
+                                  <td className={styles.pctRed}>{number(camp.reviewed)}</td>
                                   <td>
                                     <span className={styles.valuePillSoft}>{number(camp.manualReopened)}</span>
                                   </td>
@@ -1188,7 +1188,7 @@ export default function GoodLeadLeakagePage() {
                               {dimension !== 'company' && <span className={styles.company}>{row.company}</span>}
                             </td>
                             <td>{number(row.cold)}</td>
-                            <td>{number(row.reviewed)}</td>
+                            <td className={styles.pctRed}>{number(row.reviewed)}</td>
                             <td>
                               <span className={styles.valuePill}>{number(row.manualReopened)}</span>
                             </td>
@@ -1223,7 +1223,7 @@ export default function GoodLeadLeakagePage() {
                         </div>
                         <div>
                           <span>REVERIFY DONE</span>
-                          <strong>{number(cat.reviewed)}</strong>
+                          <strong className={styles.pctRed}>{number(cat.reviewed)}</strong>
                         </div>
                         <div>
                           <span>CONFIRMED REOPEN</span>
@@ -1252,7 +1252,7 @@ export default function GoodLeadLeakagePage() {
                         </div>
                         <div>
                           <span>REVERIFY DONE</span>
-                          <strong>{number(row.reviewed)}</strong>
+                          <strong className={styles.pctRed}>{number(row.reviewed)}</strong>
                         </div>
                         <div>
                           <span>CONFIRMED REOPEN</span>
