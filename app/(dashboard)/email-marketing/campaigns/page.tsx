@@ -1,6 +1,7 @@
 "use client";
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import CampaignRegister from '@/components/email-marketing/campaign-register';
 
 export default function CampaignsAnalyticsPage() {
   const [campaigns, setCampaigns] = useState<any[]>([]);
@@ -12,7 +13,7 @@ export default function CampaignsAnalyticsPage() {
     });
   }, []);
 
-  const tabs = ['Campaigns', 'Templates', 'Provider Analytics', 'Scheduled', 'Email Logs'];
+  const tabs = ['Campaigns'];
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-6">
@@ -23,6 +24,9 @@ export default function CampaignsAnalyticsPage() {
         </Link>
       </div>
 
+      <CampaignRegister/>
+      <div className="flex flex-wrap gap-4 text-sm text-emerald-900 underline"><Link href="/email-marketing/templates">Templates Library</Link><Link href="/email-marketing/reports">Provider Analytics & Email Logs</Link><Link href="/email-marketing/scheduler">Scheduled Campaigns</Link></div>
+      <h2 className="text-lg font-semibold">Existing campaigns</h2>
       <div className="flex gap-6 border-b">
         {tabs.map(tab => (
           <div 

@@ -23,3 +23,5 @@
 Sunaj requested an Email Marketing workflow in staging: HTML/email/image/link import, corrections, tests, verification, twice-monthly planning, provider/direct sending and dashboard reports; the supplied report is a visual reference only. This task supersedes the live cursor for this isolated branch only. Existing no-send and review requirements remain. No production data/schema or secret mutation is performed by development.
 
 EM-001 latest user correction: the supplied sheet is only a demo/design reference. No sheet connection or sync; actual reporting uses campaign/provider events, and examples are explicitly fictional.
+
+- 24 December 2026 — Sunaj explicitly approved reviewed Email Marketing code publication to the public repository and deployment to the staging project. Preserve existing Email Marketing functionality; consolidate duplicates; no unrelated module changes. This does not approve email sends.

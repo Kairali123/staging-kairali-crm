@@ -34,7 +34,8 @@
     "email-trigger:worker": "node scripts/email-trigger-worker.mjs",
     "whatsapp-trigger:worker": "node scripts/whatsapp-trigger-worker.mjs",
     "whatsapp:create-templates": "node scripts/whatsapp-create-templates.mjs",
-    "test:email-workbench": "node --import tsx --test scripts/email-workbench.test.ts"
+    "test:email-workbench": "node --import tsx --test scripts/email-workbench.test.ts",
+    "postinstall": "node scripts/prepare-email-report-assets.mjs"
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "^0.12.10",
@@ -112,7 +113,10 @@
     "zod": "3.25.67",
     "sanitize-html": "^2.19.0",
     "mailparser": "^3.15.9",
-    "html-to-text": "^10.0.1"
+    "html-to-text": "^10.0.1",
+    "tesseract.js": "^7.0.0",
+    "pdfjs-dist": "^6.5.438",
+    "@tesseract.js-data/eng": "^1.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

@@ -646,3 +646,17 @@
     display: block;
   }
 }
+
+.input {
+  padding: 9px 11px;
+  border: 1px solid #d7e2dd;
+  border-radius: 8px;
+  background: white;
+  color: #142f27;
+  max-width: 100%;
+  min-width: 0;
+}
+.input:focus {
+  outline: 2px solid #87c3aa;
+  outline-offset: 1px;
+}

@@ -266,17 +266,14 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   
   const emailMarketingSubMenu = [
     { name: "Overview", href: "/email-marketing/overview", icon: Mail, permission: "email_marketing.view" },
-    { name: "Template Intake", href: "/email-marketing/intake", icon: FileText, permission: "email_marketing.view" },
+    { name: "Templates Library", href: "/email-marketing/templates", icon: FileText, permission: "email_marketing.view" },
+    { name: "Import Template", href: "/email-marketing/intake", icon: FileText, permission: "email_marketing.view" },
     { name: "Review & Private Tests", href: "/email-marketing/review", icon: FileText, permission: "email_marketing.view" },
-    { name: "Automation & Schedule", href: "/email-marketing/automation", icon: Mail, permission: "email_marketing.view" },
+    { name: "Campaigns", href: "/email-marketing/campaigns", icon: Mail, permission: "email_marketing.view" },
+    { name: "AI Generator", href: "/email-marketing/generator", icon: PlusCircle, permission: "email_marketing.view" },
+    { name: "Scheduler", href: "/email-marketing/scheduler", icon: Mail, permission: "email_marketing.view" },
     { name: "Sending Connections", href: "/email-marketing/connections", icon: Settings, permission: "email_marketing.view" },
     { name: "Reports & Insights", href: "/email-marketing/reports", icon: FileText, permission: "email_marketing.view" },
-    { name: "Email Templates Library", href: "/email-marketing/templates", icon: FileText, permission: "email_marketing.view" },
-    { name: "Email Campaigns", href: "/email-marketing/campaigns", icon: Mail, permission: "email_marketing.view" },
-    { name: "Create Campaign", href: "/email-marketing/campaigns/create", icon: PlusCircle, permission: "email_marketing.view" },
-    { name: "AI Email Generator", href: "/email-marketing/generator", icon: PlusCircle, permission: "email_marketing.view" },
-    { name: "Auto Scheduler (2/Mo)", href: "/email-marketing/scheduler", icon: Mail, permission: "email_marketing.view" },
-    { name: "Email Configuration", href: "/admin/email-configuration", icon: Settings, permission: "email_marketing.view" },
   ]
   const guestExperienceSubMenu = [
     { name: "Guest Experience (Dark)", href: "/guest-experience", icon: Moon, permission: "guest_experience.view" },

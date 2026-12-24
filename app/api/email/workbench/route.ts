@@ -1,3 +1,7 @@
+import {
+  uploadedReports,
+  saveUploadedReport,
+} from "@/lib/email-marketing/workbench/uploaded-reports";
 import { demoReports } from "@/lib/email-marketing/workbench/demo";
 import { report } from "@/lib/email-marketing/workbench/reports-store";
 import { deliveryLimits } from "@/lib/email-marketing/workbench/capacity";
@@ -120,6 +124,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       {
         settings: safeSettings(s),
+        uploadedReports: await uploadedReports(),
         canManage: !!actor(req, true),
         deliveryEnabled: process.env.EMAIL_MARKETING_SEND_ENABLED === "true",
         providers: ["smtp", "brevo", "sendgrid"].map((code) => ({
@@ -183,6 +188,13 @@ export async function POST(req: NextRequest) {
     const by = nameOf(u),
       action = z.string().parse(b.action),
       s = await db.settings();
+    if (action === "report-upload") {
+      const saved = await saveUploadedReport(b, by);
+      return NextResponse.json(
+        { success: true, reportId: saved.id },
+        { headers },
+      );
+    }
     if (action === "settings") {
       const input = z
         .object({

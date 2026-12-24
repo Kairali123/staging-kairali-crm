@@ -373,6 +373,7 @@ export default function EmailTemplatesLibraryPage() {
           >
             View Campaigns
           </Link>
+          <Link href="/email-marketing/intake" className="px-4 py-2.5 text-sm font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg">Import email / HTML / image</Link>
           <button
             type="button"
             onClick={() => {
@@ -554,6 +555,7 @@ export default function EmailTemplatesLibraryPage() {
                           Send Test
                         </button>
 
+                        <Link href={"/email-marketing/intake?template="+encodeURIComponent(tpl.id)} className="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-900 border border-emerald-200">Use in reviewed campaign</Link>
                         <button
                           type="button"
                           onClick={() => openTemplateViewer(tpl, "preview")}

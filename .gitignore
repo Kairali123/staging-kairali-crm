@@ -34,4 +34,6 @@ next-env.d.ts
 temp/
 *.tmp
 scratch/
-.local/
+.local/
+
+/public/email-report-assets/

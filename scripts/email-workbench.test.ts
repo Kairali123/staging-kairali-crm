@@ -651,3 +651,110 @@ test("monthly performance derives actual accepted/delivered jobs and excludes te
     { month: "2026-12", sent: 1, delivered: 1 },
   ]);
 });
+
+test("uploaded report parser retains explicit zero and leaves missing/ambiguous metrics unknown", async () => {
+  const { parseReportText } =
+    await import("../lib/email-marketing/workbench/report-parser");
+  const r = parseReportText(
+    "Total sent: 1,200 40.0%\nDelivered: 1,080 90%\nQueue: 0\nClicks: 21\nOpens: 150\nOpens: 180",
+  );
+  assert.equal(r.counts.sent, 1200);
+  assert.equal(r.percentages.sent, 40);
+  assert.equal(r.counts.queue, 0);
+  assert.equal(r.counts.spamComplaints, null);
+  assert.equal(r.counts.opens, null);
+  assert.equal(parseReportText("Opens: 4.5%").counts.opens, null);
+  assert.equal(
+    parseReportText("Sent: 100 Clicks: 7\n40% 7%").percentages.clicks,
+    null,
+  );
+});
+test("uploaded report persistence requires reviewed figures, avoids duplicates and keeps originals private", async () => {
+  const { blankReportValues, latestReports } =
+    await import("../lib/email-marketing/workbench/uploaded-report-model");
+  const { saveUploadedReport, uploadedReports, uploadedReportFile } =
+    await import("../lib/email-marketing/workbench/uploaded-reports");
+  const { GET: fileGET } =
+    await import("../app/api/email/workbench/report-file/route");
+  const input = {
+    campaignName: "Synthetic report fixture",
+    campaignDate: "2026-12-20",
+    snapshotAt: "2026-12-24T10:00:00.000Z",
+    provider: "Test provider",
+    counts: { ...blankReportValues(), sent: 1200, delivered: 1080, queue: 0 },
+    percentages: { ...blankReportValues(), delivered: 90 },
+    fileName: "fixture.pdf",
+    mime: "application/pdf",
+    content: Buffer.from("%PDF-1.7 synthetic-unit-test").toString("base64"),
+    confirmed: true,
+  };
+  await assert.rejects(() =>
+    saveUploadedReport({ ...input, confirmed: false }, "test"),
+  );
+  await assert.rejects(() =>
+    saveUploadedReport({ ...input, campaignDate: "2026-02-31" }, "test"),
+  );
+  await assert.rejects(() =>
+    saveUploadedReport({ ...input, mime: "image/png" }, "test"),
+  );
+  const row = await saveUploadedReport(input, "test");
+  assert.equal(row.counts.queue, 0);
+  assert.equal(row.counts.opens, null);
+  assert.equal("content" in row, false);
+  assert.equal((await uploadedReportFile(row.id))?.content, input.content);
+  await assert.rejects(
+    () => saveUploadedReport(input, "test"),
+    /already saved/,
+  );
+  const second = await saveUploadedReport(
+    {
+      ...input,
+      campaignKey: row.campaignKey,
+      snapshotAt: "2026-12-25T10:00:00.000Z",
+      content: Buffer.from("%PDF-1.7 newer-synthetic-fixture").toString(
+        "base64",
+      ),
+      counts: { ...input.counts, delivered: 1100 },
+    },
+    "test",
+  );
+  assert.equal(
+    latestReports(await uploadedReports()).filter(
+      (x) => x.campaignKey === row.campaignKey,
+    ).length,
+    1,
+  );
+  assert.equal(latestReports([row, second])[0].counts.delivered, 1100);
+  assert.equal(
+    (
+      await fileGET(
+        new NextRequest(
+          "https://mail.example.test/api/email/workbench/report-file?id=" +
+            row.id,
+        ),
+      )
+    ).status,
+    403,
+  );
+  const base = request({});
+  const downloaded = await fileGET(
+    new NextRequest(
+      "https://mail.example.test/api/email/workbench/report-file?id=" + row.id,
+      { headers: { cookie: base.headers.get("cookie")! } },
+    ),
+  );
+  assert.equal(downloaded.status, 200);
+  assert.equal(
+    downloaded.headers.get("content-disposition")?.startsWith("attachment"),
+    true,
+  );
+  assert.equal(
+    await downloaded.text(),
+    Buffer.from(input.content, "base64").toString(),
+  );
+  assert.equal(
+    (await POST(request({ ...input, action: "report-upload" }, "viewer")))
+      .status,
+    403,
+  );
+});

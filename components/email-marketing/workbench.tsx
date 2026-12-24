@@ -58,6 +58,8 @@ import type {
 } from "@/lib/email-marketing/workbench/model";
 import { parseCsv } from "@/lib/email-marketing/workbench/csv";
 import s from "./workbench.module.css";
+import UploadedReports, { UploadedSummary } from "./uploaded-reports";
+import type { UploadedReport } from "@/lib/email-marketing/workbench/uploaded-report-model";
 export type View =
   "overview" | "intake" | "review" | "automation" | "connections" | "reports";
 type Listing = Pick<
@@ -111,17 +113,10 @@ interface Data {
   clicks: { url: string; unique: number; total: number }[];
   testClicks: { url: string; unique: number; total: number }[];
   demo: Report[];
+  uploadedReports: UploadedReport[];
   performance: { month: string; sent: number; delivered: number }[];
   limits: Record<string, boolean>;
 }
-const tabs = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "intake", label: "Template intake", icon: Inbox },
-  { id: "review", label: "Review & test", icon: ShieldCheck },
-  { id: "automation", label: "Automation", icon: CalendarClock },
-  { id: "connections", label: "Connections", icon: Settings2 },
-  { id: "reports", label: "Reports & insights", icon: BarChart3 },
-] as const;
 const fmt = (n: number) => new Intl.NumberFormat("en-IN").format(n || 0);
 const when = (value?: string) =>
   value
@@ -254,7 +249,9 @@ export default function Workbench({ view }: { view: View }) {
   };
   const choose = (next: string, target: View = "review") =>
     router.push(
-      "/email-marketing/" + target + "?id=" + encodeURIComponent(next),
+      (target === "automation"
+        ? "/email-marketing/scheduler?mode=delivery&id="
+        : "/email-marketing/" + target + "?id=") + encodeURIComponent(next),
     );
   return (
     <div className={s.app}>
@@ -283,22 +280,6 @@ export default function Workbench({ view }: { view: View }) {
           </Link>
         </div>
       </header>
-      <nav className={s.nav} aria-label="Email marketing pages">
-        {tabs.map((t) => (
-          <Link
-            key={t.id}
-            href={
-              "/email-marketing/" +
-              t.id +
-              (["review", "reports"].includes(t.id) && id ? "?id=" + id : "")
-            }
-            className={view === t.id ? s.active : ""}
-          >
-            <t.icon size={15} />
-            {t.label}
-          </Link>
-        ))}
-      </nav>
       {error && (
         <div role="alert" className={`${s.notice} ${s.error}`}>
           {error}
@@ -365,7 +346,13 @@ export default function Workbench({ view }: { view: View }) {
             />
           )}
           {view === "reports" && (
-            <Reports d={data} act={act} busy={busy} choose={choose} />
+            <Reports
+              d={data}
+              act={act}
+              busy={busy}
+              choose={choose}
+              actionError={error}
+            />
           )}
         </>
       )}
@@ -415,6 +402,7 @@ function Overview({ d, choose }: Pick<Props, "d" | "choose">) {
   }, [d.demo, d.performance]);
   return (
     <>
+      <UploadedSummary rows={d.uploadedReports || []} compact />
       <section className={s.hero}>
         <div>
           <div className={s.eyebrow}>ONE WORKFLOW. EVERY EDITION.</div>
@@ -686,8 +674,16 @@ function CampaignTable({
     </section>
   );
 }
-function Reports({ d, act, busy, choose }: Props) {
-  const [source, setSource] = useState<"live" | "demo">("demo"),
+function Reports({
+  d,
+  act,
+  busy,
+  choose,
+  actionError,
+}: Props & { actionError?: string }) {
+  const [source, setSource] = useState<"live" | "demo" | "uploaded">(
+      "uploaded",
+    ),
     [search, setSearch] = useState(""),
     [detail, setDetail] = useState<Report | null>(null);
   const rows = d.demo.filter((r) =>
@@ -705,14 +701,29 @@ function Reports({ d, act, busy, choose }: Props) {
   }));
   const exportReport = () => {
     const records: Record<string, unknown>[] =
-      source === "demo"
-        ? rows.map((r) => ({ ...r, warnings: r.warnings.join("; ") }))
-        : [
-            {
-              campaign: d.selected?.name || "All live campaigns",
-              ...d.metrics,
-            },
-          ];
+      source === "uploaded"
+        ? (d.uploadedReports || []).map((r) => ({
+            campaign: r.campaignName,
+            campaignDate: r.campaignDate,
+            provider: r.provider,
+            snapshotAt: r.snapshotAt,
+            ...r.counts,
+            ...Object.fromEntries(
+              Object.entries(r.percentages).map(([k, v]) => [
+                k + "SourcePercent",
+                v,
+              ]),
+            ),
+            originalFile: r.fileName,
+          }))
+        : source === "demo"
+          ? rows.map((r) => ({ ...r, warnings: r.warnings.join("; ") }))
+          : [
+              {
+                campaign: d.selected?.name || "All live campaigns",
+                ...d.metrics,
+              },
+            ];
     if (!records.length) return;
     const keys = Object.keys(records[0]);
     const cell = (x: unknown) => {
@@ -745,6 +756,12 @@ function Reports({ d, act, busy, choose }: Props) {
         </div>
         <div className={s.actions}>
           <button
+            className={source === "uploaded" ? s.primary : s.secondary}
+            onClick={() => setSource("uploaded")}
+          >
+            Uploaded reports
+          </button>
+          <button
             className={source === "demo" ? s.primary : s.secondary}
             onClick={() => setSource("demo")}
           >
@@ -763,7 +780,16 @@ function Reports({ d, act, busy, choose }: Props) {
           </button>
         </div>
       </div>
-      {source === "demo" ? (
+      {source === "uploaded" ? (
+        <UploadedReports
+          actionError={actionError}
+          rows={d.uploadedReports || []}
+          campaigns={d.campaigns}
+          canManage={d.canManage}
+          busy={busy}
+          act={act}
+        />
+      ) : source === "demo" ? (
         <>
           <div className={s.notice}>
             DEMO ONLY — these fictional figures show the report layout. No
@@ -1115,11 +1141,12 @@ function Reports({ d, act, busy, choose }: Props) {
   );
 }
 function Intake({ d, act, busy, choose }: Props) {
-  const [kind, setKind] = useState("html"),
+  const params = useSearchParams();
+  const [kind, setKind] = useState(params.get("template") ? "library" : "html"),
     [name, setName] = useState(""),
     [subject, setSubject] = useState(""),
     [content, setContent] = useState(""),
-    [reference, setReference] = useState(""),
+    [reference, setReference] = useState(params.get("template") || ""),
     [mime, setMime] = useState(""),
     [fileError, setFileError] = useState(""),
     [emails, setEmails] = useState<
@@ -1139,9 +1166,20 @@ function Intake({ d, act, busy, choose }: Props) {
     if (kind === "library")
       fetch("/api/email/templates")
         .then((r) => r.json())
-        .then((v) => setLibrary(v.templates || []))
+        .then((v) => {
+          setLibrary(v.templates || []);
+          const chosen = (v.templates || []).find(
+            (t: { id: string; name: string; subject: string }) =>
+              t.id === params.get("template"),
+          );
+          if (chosen) {
+            setReference(chosen.id);
+            setName(chosen.name);
+            setSubject(chosen.subject);
+          }
+        })
         .catch(() => setFileError("Template library could not be loaded"));
-  }, [kind]);
+  }, [kind, params]);
   async function file(f?: File) {
     if (!f) return;
     setFileError("");

@@ -7,4 +7,4 @@
 
 | TRG-001 | Staging trigger management | Dashboard, scoped connector intake, OAuth discovery and daily email renderer | Verify staging and finish Google consent/recipient setup | IN PROGRESS — user approved implementation |
 
-| EM-001 | Email Marketing workbench | Six menu pages, template intake, review/tests, scheduling/delivery/reporting candidate; sheet is demo reference only | User review, approved staging migration and real provider/private-mail acceptance | IMPLEMENTED CANDIDATE — NOT LIVE |
+| EM-001 | Email Marketing workbench | Nine consolidated Email Marketing destinations; existing library/planner retained; image/PDF report uploads verified locally; sheet is demo reference only | User review, approved staging migration and real provider/private-mail acceptance | IMPLEMENTED CANDIDATE — NOT LIVE |

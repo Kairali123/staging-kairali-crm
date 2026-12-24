@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  serverExternalPackages: ['playwright-core', '@sparticuz/chromium'],
+  serverExternalPackages: ['playwright-core', '@sparticuz/chromium', 'mailparser', 'sanitize-html'],
   outputFileTracingIncludes: {
     '/api/trigger-monitor/connector': ['./docs/trigger-monitor/connector.gs'],
     '/sales/reports/email-trigger-config': ['./docs/email-trigger-config/*.html', './docs/email-trigger-config/*.js'],
