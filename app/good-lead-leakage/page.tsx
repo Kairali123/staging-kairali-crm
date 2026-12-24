@@ -187,6 +187,18 @@ export default function GoodLeadLeakagePage() {
     reviewedTotal - totals.manualReopened - totals.manualReassign - totals.manualEscalated,
   )
   const insights = useMemo(() => computeManagementInsights(rows), [rows])
+  const topPendingDoer = pendingDoers[0] || null
+  const attentionMessage = useMemo(() => {
+    if (!rows.length) return insights.attentionNote
+    const pendingShare = Number(percent(totals.pending, totals.cold))
+    if (topPendingDoer && pendingShare >= 25) {
+      return `${pendingShare.toFixed(1)}% of records are pending reverification — Marketing doer ${topPendingDoer.doer} (${topPendingDoer.stage}) holds the largest queue (${number(Number(topPendingDoer.pending))} pending${insights.topPendingCompany ? `, mostly in ${insights.topPendingCompany.name}` : ''}).`
+    }
+    if (topPendingDoer && Number(topPendingDoer.pending) > 0) {
+      return `Marketing doer ${topPendingDoer.doer} (${topPendingDoer.stage}) has ${number(Number(topPendingDoer.pending))} pending reverifications, while ${insights.topReopenSource ? insights.topReopenSource.name : 'top sources'} leads confirmed reopens.`
+    }
+    return insights.attentionNote
+  }, [rows.length, totals.pending, totals.cold, topPendingDoer, insights])
 
   const owners = useMemo(
     () =>
@@ -848,18 +860,26 @@ export default function GoodLeadLeakagePage() {
                   <UserCheck size={15} />
                 </div>
                 <div>
-                  <span className={styles.insightLabel}>Most Pending to Reverify (Owner)</span>
+                  <span className={styles.insightLabel}>Most Pending to Reverify (Marketing Doer)</span>
                   <strong>
-                    {data && insights.topPendingOwner
-                      ? `${insights.topPendingOwner.name} (${number(insights.topPendingOwner.pending)})`
+                    {data && topPendingDoer
+                      ? `${topPendingDoer.doer} (${number(Number(topPendingDoer.pending))})`
                       : data
-                        ? 'No pending reviews'
+                        ? 'No pending reverifications'
                         : '—'}
                   </strong>
                   <p>
-                    {data && insights.topPendingOwner
-                      ? `${insights.topPendingOwner.company} · ${insights.topPendingOwner.pendingPct}% of their records pending`
-                      : 'No owner backlog detected'}
+                    {data && topPendingDoer ? (
+                      <>
+                        {topPendingDoer.stage} verifier ·{' '}
+                        <span className={styles.pctRed}>
+                          {percent(Number(topPendingDoer.pending), totals.pending)}%
+                        </span>{' '}
+                        of total pending queue
+                      </>
+                    ) : (
+                      'All marketing reverification queues cleared'
+                    )}
                   </p>
                 </div>
               </div>
@@ -891,7 +911,7 @@ export default function GoodLeadLeakagePage() {
                 </div>
                 <div>
                   <span className={styles.insightLabel}>Where Management Attention Is Needed</span>
-                  <p className={styles.insightActionText}>{data ? insights.attentionNote : 'Loading insights…'}</p>
+                  <p className={styles.insightActionText}>{data ? attentionMessage : 'Loading insights…'}</p>
                 </div>
               </div>
             </div>
@@ -997,7 +1017,7 @@ export default function GoodLeadLeakagePage() {
                         setPage(1)
                       }}
                     >
-                      {tab === 'source' ? 'By source' : tab === 'owner' ? 'By owner' : 'By company'}
+                      {tab === 'source' ? 'By source' : tab === 'owner' ? 'By sales person' : 'By company'}
                     </button>
                   ))}
                 </div>

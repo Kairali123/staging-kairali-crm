@@ -375,11 +375,11 @@ export function OwnerConcentrationPanel({
     >
       <div className={styles.panelHead}>
         <div>
-          <p className={styles.eyebrow}>Owner overview</p>
+          <p className={styles.eyebrow}>Sales person overview (marked cold by)</p>
           <h2>Where reopens are concentrated</h2>
         </div>
         <span className={styles.smallBadge}>
-          <Users size={12} /> Top 6 · Confirmed Reopen first
+          <Users size={12} /> Top 6 Sales Persons · Confirmed Reopen first
         </span>
       </div>
 
