@@ -1,6 +1,9 @@
 import {
   uploadedReports,
   saveUploadedReport,
+  reportingCampaigns,
+  registerPastCampaign,
+  stageReportFile,
 } from "@/lib/email-marketing/workbench/uploaded-reports";
 import { demoReports } from "@/lib/email-marketing/workbench/demo";
 import { report } from "@/lib/email-marketing/workbench/reports-store";
@@ -125,6 +128,7 @@ export async function GET(req: NextRequest) {
       {
         settings: safeSettings(s),
         uploadedReports: await uploadedReports(),
+        reportingCampaigns: await reportingCampaigns(),
         canManage: !!actor(req, true),
         deliveryEnabled: process.env.EMAIL_MARKETING_SEND_ENABLED === "true",
         providers: ["smtp", "brevo", "sendgrid"].map((code) => ({
@@ -188,6 +192,16 @@ export async function POST(req: NextRequest) {
     const by = nameOf(u),
       action = z.string().parse(b.action),
       s = await db.settings();
+    if (action === "report-file-upload")
+      return NextResponse.json(
+        { success: true, file: await stageReportFile(b) },
+        { headers },
+      );
+    if (action === "register-past-campaign")
+      return NextResponse.json(
+        { success: true, campaign: await registerPastCampaign(b, by) },
+        { headers },
+      );
     if (action === "report-upload") {
       const saved = await saveUploadedReport(b, by);
       return NextResponse.json(
@@ -704,6 +718,28 @@ export async function POST(req: NextRequest) {
           at: new Date().toISOString(),
           by,
           action: `Scheduled approved version for ${x.scheduledAt}`,
+        });
+      });
+    } else if (action === "hold-plan") {
+      if (["sending", "sent"].includes(c.status))
+        throw Error("Dispatch has already started");
+      const plannedAt = z
+        .string()
+        .datetime()
+        .refine(
+          (s) => Date.parse(s) > Date.now(),
+          "Choose a future planning date",
+        )
+        .parse(b.plannedAt);
+      await db.change(id, revision, (x) => {
+        x.plannedAt = plannedAt;
+        x.status = "paused";
+        delete x.approval;
+        delete x.scheduledAt;
+        x.audit.push({
+          at: new Date().toISOString(),
+          by,
+          action: `Planned for ${plannedAt}; kept on Hold without dispatch approval`,
         });
       });
     } else if (action === "pause") {

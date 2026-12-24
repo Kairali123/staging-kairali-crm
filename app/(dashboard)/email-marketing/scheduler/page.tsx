@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import {useSearchParams} from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Workbench from "@/components/email-marketing/workbench";
 import {
   ArrowLeft,
@@ -36,6 +36,7 @@ interface ScheduleRow {
   subject: string;
   htmlContent: string;
   status: string;
+  isActive: boolean;
 }
 
 const AUDIENCES = [
@@ -47,6 +48,7 @@ const AUDIENCES = [
 ];
 
 const VENDORS = [
+  "Mailercloud",
   "Pending Vendor API",
   "Brevo (Sendinblue)",
   "SendGrid",
@@ -75,13 +77,19 @@ function ExistingSchedulePlanner() {
   const [scheduledDate, setScheduledDate] = useState("");
   const [topic, setTopic] = useState("");
   const [highlights, setHighlights] = useState("");
-  const [layoutStyle, setLayoutStyle] = useState<"editorial" | "newsletter" | "b2b_trade" | "festive_offer">("editorial");
+  const [layoutStyle, setLayoutStyle] = useState<
+    "editorial" | "newsletter" | "b2b_trade" | "festive_offer"
+  >("editorial");
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
   const [slotAudience, setSlotAudience] = useState(AUDIENCES[0]);
   const [slotVendor, setSlotVendor] = useState(VENDORS[0]);
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [banner, setBanner] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [slotStatus, setSlotStatus] = useState("Hold");
   const [previewRow, setPreviewRow] = useState<ScheduleRow | null>(null);
 
   const loadData = async () => {
@@ -112,7 +120,8 @@ function ExistingSchedulePlanner() {
   };
 
   useEffect(() => {
-    loadData();
+    const initialLoad = window.setTimeout(() => void loadData(), 0);
+    return () => window.clearTimeout(initialLoad);
   }, []);
 
   const handleSaveCadence = async () => {
@@ -135,7 +144,10 @@ function ExistingSchedulePlanner() {
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        setBanner({ type: "error", text: data.error || "Could not save cadence." });
+        setBanner({
+          type: "error",
+          text: data.error || "Could not save cadence.",
+        });
         return;
       }
       setBanner({
@@ -166,7 +178,10 @@ function ExistingSchedulePlanner() {
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        setBanner({ type: "error", text: data.error || "Failed to auto-fill slots." });
+        setBanner({
+          type: "error",
+          text: data.error || "Failed to auto-fill slots.",
+        });
         return;
       }
       setBanner({ type: "success", text: data.message });
@@ -199,12 +214,15 @@ function ExistingSchedulePlanner() {
           templateName: matchedTpl?.name || "Pending Auto-Generate",
           subject: matchedTpl?.subject || topic,
           htmlContent: matchedTpl?.htmlContent || "",
-          status: matchedTpl ? "Ready for Vendor API" : "Scheduled",
+          status: slotStatus,
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        setBanner({ type: "error", text: data.error || "Could not schedule emailer." });
+        setBanner({
+          type: "error",
+          text: data.error || "Could not schedule emailer.",
+        });
         return;
       }
       setBanner({
@@ -245,22 +263,31 @@ function ExistingSchedulePlanner() {
       });
       const genData = await genRes.json();
       if (!genRes.ok || !genData.success) {
-        setBanner({ type: "error", text: genData.error || "Auto-generation failed." });
+        setBanner({
+          type: "error",
+          text: genData.error || "Auto-generation failed.",
+        });
         return;
       }
 
-      const patchRes = await fetch(`/api/email/schedules/${encodeURIComponent(row.id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subject: genData.subject,
-          htmlContent: genData.htmlContent,
-          templateName: `AI Generated (${row.layoutStyle})`,
-          status: "Ready for Vendor API",
-        }),
-      });
+      const patchRes = await fetch(
+        `/api/email/schedules/${encodeURIComponent(row.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subject: genData.subject,
+            htmlContent: genData.htmlContent,
+            templateName: `AI Generated (${row.layoutStyle})`,
+            status: "Ready for Vendor API",
+          }),
+        },
+      );
       if (!patchRes.ok) {
-        setBanner({ type: "error", text: "Generated HTML but failed to attach to schedule." });
+        setBanner({
+          type: "error",
+          text: "Generated HTML but failed to attach to schedule.",
+        });
         return;
       }
 
@@ -275,14 +302,25 @@ function ExistingSchedulePlanner() {
   };
 
   const handleTogglePause = async (row: ScheduleRow) => {
-    const nextStatus = row.status === "Paused" ? (row.htmlContent ? "Ready for Vendor API" : "Scheduled") : "Paused";
+    if (row.status === "Sent") return;
     setBusyKey(`pause-${row.id}`);
     try {
-      await fetch(`/api/email/schedules/${encodeURIComponent(row.id)}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
+      const res = await fetch(
+        `/api/email/schedules/${encodeURIComponent(row.id)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isActive: !row.isActive }),
+        },
+      );
+      const result = await res.json();
+      if (!res.ok) {
+        setBanner({
+          type: "error",
+          text: result.error || "Could not change activation",
+        });
+        return;
+      }
       await loadData();
     } finally {
       setBusyKey(null);
@@ -290,8 +328,15 @@ function ExistingSchedulePlanner() {
   };
 
   const handleDeleteRow = async (row: ScheduleRow) => {
-    if (!window.confirm(`Remove scheduled emailer "${row.topic}" (${row.scheduleCode})?`)) return;
-    await fetch(`/api/email/schedules/${encodeURIComponent(row.id)}`, { method: "DELETE" });
+    if (
+      !window.confirm(
+        `Remove scheduled emailer "${row.topic}" (${row.scheduleCode})?`,
+      )
+    )
+      return;
+    await fetch(`/api/email/schedules/${encodeURIComponent(row.id)}`, {
+      method: "DELETE",
+    });
     await loadData();
   };
 
@@ -301,19 +346,26 @@ function ExistingSchedulePlanner() {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
-            <Link href="/email-marketing" className="hover:text-emerald-800 inline-flex items-center gap-1">
+            <Link
+              href="/email-marketing"
+              className="hover:text-emerald-800 inline-flex items-center gap-1"
+            >
               <ArrowLeft className="w-3.5 h-3.5" />
               Email Marketing
             </Link>
             <span>/</span>
-            <span className="text-gray-700 font-medium">Auto Email Scheduler</span>
+            <span className="text-gray-700 font-medium">
+              Auto Email Scheduler
+            </span>
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-gray-900 flex items-center gap-2.5">
             <CalendarClock className="w-7 h-7 text-emerald-800" />
             Auto Email Scheduler (2 Emailers / Month)
           </h1>
           <p className="text-sm text-gray-600 mt-1">
-            Configure your recurring twice-a-month email cadence, pre-fill upcoming monthly slots, and auto-generate brand-consistent HTML templates ready for Vendor API dispatch.
+            Configure your recurring twice-a-month email cadence, pre-fill
+            upcoming monthly slots, and auto-generate brand-consistent HTML
+            templates ready for Vendor API dispatch.
           </p>
         </div>
 
@@ -343,7 +395,11 @@ function ExistingSchedulePlanner() {
           }`}
         >
           <span>{banner.text}</span>
-          <button type="button" onClick={() => setBanner(null)} className="cursor-pointer p-1">
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="cursor-pointer p-1"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -355,8 +411,12 @@ function ExistingSchedulePlanner() {
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
           <div className="px-5 py-3.5 bg-emerald-950 text-white flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold">Monthly 2-Emailer Auto-Schedule Rule</h2>
-              <p className="text-[11px] text-emerald-200">Set the 2 fixed send days for every month (IST)</p>
+              <h2 className="text-sm font-bold">
+                Monthly 2-Emailer Auto-Schedule Rule
+              </h2>
+              <p className="text-[11px] text-emerald-200">
+                Set the 2 fixed send days for every month (IST)
+              </p>
             </div>
             <label className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
               <input
@@ -371,7 +431,9 @@ function ExistingSchedulePlanner() {
           <div className="p-5 space-y-4">
             <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">1st Emailer Day</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  1st Emailer Day
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -380,10 +442,14 @@ function ExistingSchedulePlanner() {
                   onChange={(e) => setSlot1Day(Number(e.target.value) || 1)}
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg"
                 />
-                <span className="text-[10px] text-gray-400">Day of month (1–28)</span>
+                <span className="text-[10px] text-gray-400">
+                  Day of month (1–28)
+                </span>
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">2nd Emailer Day</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  2nd Emailer Day
+                </label>
                 <input
                   type="number"
                   min={1}
@@ -392,12 +458,17 @@ function ExistingSchedulePlanner() {
                   onChange={(e) => setSlot2Day(Number(e.target.value) || 15)}
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg"
                 />
-                <span className="text-[10px] text-gray-400">Day of month (1–28)</span>
+                <span className="text-[10px] text-gray-400">
+                  Day of month (1–28)
+                </span>
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Send Time (IST)</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Send Time (IST)
+                </label>
                 <input
                   type="time"
+                  step="1"
                   value={sendTimeIst}
                   onChange={(e) => setSendTimeIst(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg"
@@ -407,7 +478,9 @@ function ExistingSchedulePlanner() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Default Audience</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Default Audience
+                </label>
                 <select
                   value={defaultAudience}
                   onChange={(e) => setDefaultAudience(e.target.value)}
@@ -421,7 +494,9 @@ function ExistingSchedulePlanner() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Default Email Vendor</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Default Email Vendor
+                </label>
                 <select
                   value={defaultVendor}
                   onChange={(e) => setDefaultVendor(e.target.value)}
@@ -442,7 +517,8 @@ function ExistingSchedulePlanner() {
                 checked={autoGenerateMissing}
                 onChange={(e) => setAutoGenerateMissing(e.target.checked)}
               />
-              Auto-generate Kairali HTML template when a scheduled slot has no template linked yet
+              Auto-generate Kairali HTML template when a scheduled slot has no
+              template linked yet
             </label>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-gray-100">
@@ -463,7 +539,9 @@ function ExistingSchedulePlanner() {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-emerald-950 text-xs font-bold cursor-pointer disabled:opacity-60"
               >
                 <CalendarPlus className="w-3.5 h-3.5" />
-                {busyKey === "autofill" ? "Creating Slots..." : "Auto-Fill Next 3 Months (6 Slots)"}
+                {busyKey === "autofill"
+                  ? "Creating Slots..."
+                  : "Auto-Fill Next 3 Months (6 Slots)"}
               </button>
             </div>
           </div>
@@ -475,16 +553,21 @@ function ExistingSchedulePlanner() {
           className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden"
         >
           <div className="px-5 py-3.5 bg-gray-50 border-b border-gray-200">
-            <h2 className="text-sm font-bold text-gray-900">Schedule a Specific Monthly Emailer</h2>
+            <h2 className="text-sm font-bold text-gray-900">
+              Schedule a Specific Monthly Emailer
+            </h2>
             <p className="text-[11px] text-gray-500">
-              Define the topic &amp; date — link a library template now or auto-generate HTML in 1 click below.
+              Define the topic &amp; date — link a library template now or
+              auto-generate HTML in 1 click below.
             </p>
           </div>
 
           <div className="p-5 space-y-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Send Date *</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Send Date *
+                </label>
                 <input
                   type="date"
                   required
@@ -494,10 +577,14 @@ function ExistingSchedulePlanner() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Monthly Slot</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Monthly Slot
+                </label>
                 <select
                   value={slotNumber}
-                  onChange={(e) => setSlotNumber(Number(e.target.value) as 1 | 2)}
+                  onChange={(e) =>
+                    setSlotNumber(Number(e.target.value) as 1 | 2)
+                  }
                   className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg"
                 >
                   <option value={1}>Slot 1 (1st Half of Month)</option>
@@ -505,7 +592,9 @@ function ExistingSchedulePlanner() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Layout Style</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Layout Style
+                </label>
                 <select
                   value={layoutStyle}
                   onChange={(e) => setLayoutStyle(e.target.value as any)}
@@ -514,13 +603,35 @@ function ExistingSchedulePlanner() {
                   <option value="editorial">Editorial Product Showcase</option>
                   <option value="newsletter">Newsletter Digest</option>
                   <option value="b2b_trade">B2B Trade Brief</option>
-                  <option value="festive_offer">Festive / Seasonal Offer</option>
+                  <option value="festive_offer">
+                    Festive / Seasonal Offer
+                  </option>
                 </select>
               </div>
             </div>
 
+            <label className="block text-xs font-bold text-gray-700">
+              Planner status
+              <select
+                aria-label="Planner status"
+                value={slotStatus}
+                onChange={(e) => setSlotStatus(e.target.value)}
+                className="w-full px-3 py-2 border rounded-lg"
+              >
+                <option value="Hold">Hold · Inactive</option>
+                <option value="Scheduled">Scheduled · Active</option>
+                <option value="Draft">Draft · Inactive</option>
+                <option value="Sent">Done · Already sent (history only)</option>
+              </select>
+              <span className="block text-xs font-normal mt-1">
+                Planning does not send email. Actual delivery requires separate
+                review and approval.
+              </span>
+            </label>
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">Emailer Topic *</label>
+              <label className="block text-xs font-bold text-gray-700 mb-1">
+                Emailer Topic *
+              </label>
               <input
                 type="text"
                 required
@@ -547,14 +658,17 @@ function ExistingSchedulePlanner() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Link Library Template <span className="font-normal text-gray-400">(Optional)</span>
+                  Link Library Template{" "}
+                  <span className="font-normal text-gray-400">(Optional)</span>
                 </label>
                 <select
                   value={selectedTemplateId}
                   onChange={(e) => setSelectedTemplateId(e.target.value)}
                   className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg"
                 >
-                  <option value="">-- Leave Empty to Auto-Generate Later --</option>
+                  <option value="">
+                    -- Leave Empty to Auto-Generate Later --
+                  </option>
                   {templates.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
@@ -563,7 +677,9 @@ function ExistingSchedulePlanner() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Vendor / ESP</label>
+                <label className="block text-xs font-bold text-gray-700 mb-1">
+                  Vendor / ESP
+                </label>
                 <select
                   value={slotVendor}
                   onChange={(e) => setSlotVendor(e.target.value)}
@@ -585,7 +701,9 @@ function ExistingSchedulePlanner() {
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
               >
                 <CalendarPlus className="w-4 h-4 text-amber-300" />
-                {busyKey === "add-slot" ? "Scheduling..." : "Add to Monthly Schedule"}
+                {busyKey === "add-slot"
+                  ? "Scheduling..."
+                  : "Add to Monthly Schedule"}
               </button>
             </div>
           </div>
@@ -600,7 +718,8 @@ function ExistingSchedulePlanner() {
               Scheduled Monthly Emailers ({schedules.length})
             </h2>
             <p className="text-xs text-gray-500">
-              Click <strong>Auto-Generate HTML</strong> on any slot to build its Kairali inline-CSS emailer instantly.
+              Click <strong>Auto-Generate HTML</strong> on any slot to build its
+              Kairali inline-CSS emailer instantly.
             </p>
           </div>
         </div>
@@ -615,25 +734,38 @@ function ExistingSchedulePlanner() {
                 <th className="py-3 px-4">Template Status</th>
                 <th className="py-3 px-4">Audience &amp; Vendor</th>
                 <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-xs text-gray-500">
+                  <td
+                    colSpan={7}
+                    className="py-10 text-center text-xs text-gray-500"
+                  >
                     Loading scheduled emailers...
                   </td>
                 </tr>
               ) : schedules.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-xs text-gray-500">
-                    No monthly emailers scheduled yet. Click <strong>Auto-Fill Next 3 Months (6 Slots)</strong> above to create your 2-per-month calendar!
+                  <td
+                    colSpan={7}
+                    className="py-10 text-center text-xs text-gray-500"
+                  >
+                    No monthly emailers scheduled yet. Click{" "}
+                    <strong>Auto-Fill Next 3 Months (6 Slots)</strong> above to
+                    create your 2-per-month calendar!
                   </td>
                 </tr>
               ) : (
                 schedules.map((row) => (
-                  <tr key={row.id} className="hover:bg-emerald-50/30 transition">
+                  <tr
+                    key={row.id}
+                    className="hover:bg-emerald-50/30 transition"
+                  >
                     <td className="py-3.5 px-4 font-mono text-xs font-bold text-slate-700 whitespace-nowrap">
                       {row.scheduleCode}
                       <div className="text-[10px] font-sans font-normal text-gray-400">
@@ -642,10 +774,14 @@ function ExistingSchedulePlanner() {
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap text-xs font-semibold text-gray-800">
                       {row.scheduledDate}
-                      <div className="text-[11px] font-normal text-gray-500">{row.sendTimeIst} IST</div>
+                      <div className="text-[11px] font-normal text-gray-500">
+                        {row.sendTimeIst} IST
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 min-w-[210px]">
-                      <div className="font-semibold text-gray-900 text-xs">{row.topic}</div>
+                      <div className="font-semibold text-gray-900 text-xs">
+                        {row.topic}
+                      </div>
                       <span className="inline-block mt-1 text-[10px] font-medium px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200">
                         {row.layoutStyle}
                       </span>
@@ -656,12 +792,18 @@ function ExistingSchedulePlanner() {
                           ✓ {row.templateName || "HTML Ready"}
                         </span>
                       ) : (
-                        <span className="text-amber-700 font-medium">Pending Auto-Generate</span>
+                        <span className="text-amber-700 font-medium">
+                          Pending Auto-Generate
+                        </span>
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-xs text-gray-600">
-                      <div className="truncate max-w-[160px]">{row.audienceSegment}</div>
-                      <div className="text-[11px] text-gray-400">{row.vendorProvider}</div>
+                      <div className="truncate max-w-[160px]">
+                        {row.audienceSegment}
+                      </div>
+                      <div className="text-[11px] text-gray-400">
+                        {row.vendorProvider}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <span
@@ -673,20 +815,44 @@ function ExistingSchedulePlanner() {
                               : "bg-blue-100 text-blue-800"
                         }`}
                       >
-                        {row.status}
+                        {row.status === "Sent" ? "Done · Sent" : row.status}
                       </span>
+                      <div className="text-xs mt-1">
+                        {row.status === "Sent"
+                          ? "History locked"
+                          : row.isActive
+                            ? "Active"
+                            : "Inactive"}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1.5">
+                        {row.templateId && (
+                          <Link
+                            className="text-xs underline"
+                            href={
+                              "/email-marketing/reports?template=" +
+                              encodeURIComponent(row.templateId)
+                            }
+                          >
+                            Reports
+                          </Link>
+                        )}
                         <button
                           type="button"
-                          disabled={busyKey === `gen-${row.id}`}
+                          disabled={
+                            row.status === "Sent" || busyKey === `gen-${row.id}`
+                          }
                           onClick={() => handleAutoGenerateForRow(row)}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-500 text-emerald-950 hover:bg-amber-400 disabled:opacity-60 cursor-pointer"
                           title="Auto-Generate HTML Emailer"
                         >
                           <Wand2 className="w-3.5 h-3.5" />
-                          {busyKey === `gen-${row.id}` ? "Generating..." : row.htmlContent ? "Regenerate" : "Auto-Generate"}
+                          {busyKey === `gen-${row.id}`
+                            ? "Generating..."
+                            : row.htmlContent
+                              ? "Regenerate"
+                              : "Auto-Generate"}
                         </button>
 
                         {row.htmlContent && (
@@ -702,19 +868,27 @@ function ExistingSchedulePlanner() {
 
                         <button
                           type="button"
+                          disabled={row.status === "Sent" || !!busyKey}
                           onClick={() => handleTogglePause(row)}
                           className="p-1.5 rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 cursor-pointer"
-                          title={row.status === "Paused" ? "Resume Schedule" : "Pause Schedule"}
+                          title="Change planner activation; delivery still requires review"
                         >
-                          {row.status === "Paused" ? (
-                            <PlayCircle className="w-4 h-4 text-emerald-700" />
+                          {!row.isActive ? (
+                            <span className="inline-flex gap-1">
+                              <PlayCircle className="w-4 h-4 text-emerald-700" />
+                              Activate
+                            </span>
                           ) : (
-                            <PauseCircle className="w-4 h-4 text-amber-700" />
+                            <span className="inline-flex gap-1">
+                              <PauseCircle className="w-4 h-4 text-amber-700" />
+                              Deactivate
+                            </span>
                           )}
                         </button>
 
                         <button
                           type="button"
+                          disabled={row.status === "Sent"}
                           onClick={() => handleDeleteRow(row)}
                           className="p-1.5 rounded-md text-red-600 hover:bg-red-50 cursor-pointer"
                           title="Delete Slot"
@@ -747,7 +921,9 @@ function ExistingSchedulePlanner() {
                   {previewRow.scheduleCode} — {previewRow.topic}
                 </h3>
                 <p className="text-xs text-gray-600 mt-0.5">
-                  Subject: <strong>{previewRow.subject}</strong> &middot; Scheduled: {previewRow.scheduledDate} at {previewRow.sendTimeIst} IST
+                  Subject: <strong>{previewRow.subject}</strong> &middot;
+                  Scheduled: {previewRow.scheduledDate} at{" "}
+                  {previewRow.sendTimeIst} IST
                 </p>
               </div>
               <button
@@ -762,7 +938,7 @@ function ExistingSchedulePlanner() {
               <iframe
                 title={`Scheduled Preview ${previewRow.scheduleCode}`}
                 srcDoc={previewRow.htmlContent}
-                sandbox="allow-popups allow-popups-to-escape-sandbox allow-forms"
+                sandbox=""
                 className="bg-white rounded-lg shadow border border-gray-300 w-full max-w-[740px] min-h-full"
               />
             </div>
@@ -773,5 +949,40 @@ function ExistingSchedulePlanner() {
   );
 }
 
-function Scheduler(){const mode=useSearchParams().get("mode");return <><div className="m-5 flex flex-wrap gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4"><Link className="font-semibold text-emerald-900 underline" href="/email-marketing/scheduler">Schedule planner & existing slots</Link><Link className="font-semibold text-emerald-900 underline" href="/email-marketing/scheduler?mode=delivery">Approved delivery & two-per-month automation</Link><p className="w-full text-sm text-slate-600">Planning slots retain existing records. Actual sending uses reviewed campaign versions, private tests and approval in delivery controls.</p></div>{mode==="delivery"?<Workbench view="automation"/>:<ExistingSchedulePlanner/>}</>}
-export default function Page(){return <Suspense><Scheduler/></Suspense>}
+function Scheduler() {
+  const mode = useSearchParams().get("mode");
+  return (
+    <>
+      <div className="m-5 flex flex-wrap gap-3 rounded-xl border border-emerald-100 bg-emerald-50 p-4">
+        <Link
+          className="font-semibold text-emerald-900 underline"
+          href="/email-marketing/scheduler"
+        >
+          Schedule planner & existing slots
+        </Link>
+        <Link
+          className="font-semibold text-emerald-900 underline"
+          href="/email-marketing/scheduler?mode=delivery"
+        >
+          Approved delivery & two-per-month automation
+        </Link>
+        <p className="w-full text-sm text-slate-600">
+          Planning slots retain existing records. Actual sending uses reviewed
+          campaign versions, private tests and approval in delivery controls.
+        </p>
+      </div>
+      {mode === "delivery" ? (
+        <Workbench view="automation" />
+      ) : (
+        <ExistingSchedulePlanner />
+      )}
+    </>
+  );
+}
+export default function Page() {
+  return (
+    <Suspense>
+      <Scheduler />
+    </Suspense>
+  );
+}

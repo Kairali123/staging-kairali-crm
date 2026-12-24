@@ -1,14 +1,22 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getPool } from '@/lib/db';
-import { authorizeApiRequest, unauthorizedResponse } from '@/lib/api-auth';
-import { BUILT_IN_EMAIL_TEMPLATES } from '@/lib/email-marketing/built-in-templates';
+import { protectExportResources } from "@/lib/email-marketing/workbench/export-resources";
+import { cleanHtml } from "@/lib/email-marketing/workbench/quality";
+import {
+  actor,
+  boundedJson,
+  headers,
+  requireOrigin,
+} from "@/lib/email-marketing/workbench/auth";
+import { NextRequest, NextResponse } from "next/server";
+const getPool = async () => (await import("@/lib/db")).getPool();
 
-export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
+import { BUILT_IN_EMAIL_TEMPLATES } from "@/lib/email-marketing/built-in-templates";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 async function launchChromium() {
-  const pw = await import('playwright-core');
+  const pw = await import("playwright-core");
   const chromium = pw.chromium;
 
   const isServerless = !!(
@@ -18,8 +26,7 @@ async function launchChromium() {
   );
 
   if (isServerless) {
-    // @ts-expect-error — bundled serverless chromium binary
-    const sparticuz = await import('@sparticuz/chromium');
+    const sparticuz = await import("@sparticuz/chromium");
     const executablePath = await sparticuz.default.executablePath();
     return chromium.launch({
       args: sparticuz.default.args,
@@ -30,12 +37,15 @@ async function launchChromium() {
   }
 
   const candidates: (() => Promise<any>)[] = [
-    () => chromium.launch({ headless: true, channel: 'chrome', timeout: 25000 }),
-    () => chromium.launch({ headless: true, channel: 'msedge', timeout: 25000 }),
+    () =>
+      chromium.launch({ headless: true, channel: "chrome", timeout: 25000 }),
+    () =>
+      chromium.launch({ headless: true, channel: "msedge", timeout: 25000 }),
     () =>
       chromium.launch({
         headless: true,
-        executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        executablePath:
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         timeout: 25000,
       }),
   ];
@@ -47,16 +57,18 @@ async function launchChromium() {
       lastErr = e;
     }
   }
-  throw lastErr ?? new Error('No Chromium browser available for JPG rendering.');
+  throw (
+    lastErr ?? new Error("No Chromium browser available for JPG rendering.")
+  );
 }
 
 async function resolveTemplateHtml(
-  templateId: string
+  templateId: string,
 ): Promise<{ fileName: string; htmlContent: string } | null> {
   const builtIn = BUILT_IN_EMAIL_TEMPLATES.find((t) => t.id === templateId);
   if (builtIn) {
     return {
-      fileName: builtIn.fileName.replace(/\.html?$/i, '') + '.jpg',
+      fileName: builtIn.fileName.replace(/\.html?$/i, "") + ".jpg",
       htmlContent: builtIn.htmlContent,
     };
   }
@@ -70,39 +82,53 @@ async function resolveTemplateHtml(
        WHERE t.id = ?
        ORDER BY v.version DESC
        LIMIT 1`,
-      [templateId]
+      [templateId],
     );
     const row = rows?.[0];
     if (!row || !row.html_content) return null;
-    const slug = String(row.name || 'email-template')
+    const slug = String(row.name || "email-template")
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
       .slice(0, 60);
     return {
-      fileName: `${slug || 'email-template'}.jpg`,
+      fileName: `${slug || "email-template"}.jpg`,
       htmlContent: String(row.html_content),
     };
   } catch (err) {
-    console.warn('[api/email/templates/export-jpg] DB lookup error:', (err as Error)?.message);
+    console.warn(
+      "[api/email/templates/export-jpg] DB lookup error:",
+      (err as Error)?.message,
+    );
     return null;
   }
 }
 
 export async function POST(req: NextRequest) {
-  const isAuthorized = await authorizeApiRequest(req);
-  if (!isAuthorized) return unauthorizedResponse(req);
+  if (!actor(req, true))
+    return NextResponse.json(
+      { error: "Administrator access required" },
+      { status: 403, headers },
+    );
 
   try {
-    const body = await req.json();
-    const templateId = typeof body?.templateId === 'string' ? body.templateId.trim() : '';
+    requireOrigin(req);
+    const body = (await boundedJson(req)) as any;
+    const templateId =
+      typeof body?.templateId === "string" ? body.templateId.trim() : "";
     if (!templateId) {
-      return NextResponse.json({ success: false, error: 'Template ID is required' }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: "Template ID is required" },
+        { status: 400 },
+      );
     }
 
     const template = await resolveTemplateHtml(templateId);
     if (!template) {
-      return NextResponse.json({ success: false, error: 'Template not found' }, { status: 404 });
+      return NextResponse.json(
+        { success: false, error: "Template not found" },
+        { status: 404 },
+      );
     }
 
     const browser = await launchChromium();
@@ -111,15 +137,19 @@ export async function POST(req: NextRequest) {
         viewport: { width: 740, height: 1000 },
         deviceScaleFactor: 1.5,
         javaScriptEnabled: false,
-        serviceWorkers: 'block',
+        serviceWorkers: "block",
       });
+      await protectExportResources(context);
       const page = await context.newPage();
-      await page.emulateMedia({ media: 'screen' });
-      await page.setContent(template.htmlContent, { waitUntil: 'networkidle', timeout: 35000 });
+      await page.emulateMedia({ media: "screen" });
+      await page.setContent(cleanHtml(template.htmlContent), {
+        waitUntil: "networkidle",
+        timeout: 35000,
+      });
       await page.evaluate(() => document.fonts?.ready).catch(() => {});
 
       const jpgBuffer = await page.screenshot({
-        type: 'jpeg',
+        type: "jpeg",
         quality: 88,
         fullPage: true,
         timeout: 35000,
@@ -128,20 +158,28 @@ export async function POST(req: NextRequest) {
       return new NextResponse(new Uint8Array(jpgBuffer), {
         status: 200,
         headers: {
-          'Content-Type': 'image/jpeg',
-          'Content-Length': String(jpgBuffer.length),
-          'Content-Disposition': `attachment; filename="${template.fileName}"`,
-          'Cache-Control': 'private, no-store',
+          "Content-Type": "image/jpeg",
+          "Content-Length": String(jpgBuffer.length),
+          "Content-Disposition": `attachment; filename="${template.fileName}"`,
+          "Cache-Control": "private, no-store",
         },
       });
     } finally {
       await browser.close();
     }
   } catch (err: any) {
-    console.error('[api/email/templates/export-jpg] Error:', err);
+    if (err instanceof Error && err.message === "Invalid request origin")
+      return NextResponse.json(
+        { error: "Invalid request origin" },
+        { status: 403, headers },
+      );
+    console.error("[api/email/templates/export-jpg] Error:", err);
     return NextResponse.json(
-      { success: false, error: err?.message || 'Failed to export template as JPG' },
-      { status: 500 }
+      {
+        success: false,
+        error: "Email Marketing request failed. Please retry.",
+      },
+      { status: 500 },
     );
   }
 }

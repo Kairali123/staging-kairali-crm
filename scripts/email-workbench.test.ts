@@ -758,3 +758,302 @@ test("uploaded report persistence requires reviewed figures, avoids duplicates a
     403,
   );
 });
+
+test("multi-file reports merge complementary pages without summing overlapping figures; conflicts require correction", async () => {
+  const { blankReportValues, mergeReportParts, latestReports } =
+    await import("../lib/email-marketing/workbench/uploaded-report-model");
+  const a = {
+    fileName: "delivery.pdf",
+    counts: { ...blankReportValues(), sent: 1000, delivered: 900 },
+    percentages: { ...blankReportValues(), delivered: 90 },
+  };
+  const b = {
+    fileName: "engagement.png",
+    counts: { ...blankReportValues(), sent: 1000, opens: 50, clicks: 0 },
+    percentages: blankReportValues(),
+  };
+  const merged = mergeReportParts([a, b]);
+  assert.equal(merged.counts.sent, 1000);
+  assert.equal(merged.counts.clicks, 0);
+  assert.equal(merged.counts.queue, null);
+  assert.deepEqual(merged.conflicts, {});
+  const conflict = mergeReportParts([
+    a,
+    { ...b, counts: { ...b.counts, sent: 1200 } },
+  ]);
+  assert.equal(conflict.counts.sent, null);
+  assert.equal(conflict.conflicts.sent?.length, 2);
+  const base = {
+    id: "one",
+    campaignKey: "one",
+    providerCampaignId: "batch1",
+    snapshotAt: "2026-12-24",
+    importedAt: "2026-12-24",
+    campaignDate: "2026-12-18",
+  } as import("../lib/email-marketing/workbench/uploaded-report-model").UploadedReport;
+  assert.equal(
+    latestReports([
+      base,
+      { ...base, id: "two", snapshotAt: "2026-12-25" },
+      { ...base, id: "three", providerCampaignId: "batch2" },
+    ]).length,
+    2,
+  );
+});
+test("multi-file originals stay private, missing and duplicate file references are rejected", async () => {
+  const { stageReportFile, saveUploadedReport } =
+    await import("../lib/email-marketing/workbench/uploaded-reports");
+  const { blankReportValues, reportFiles } =
+    await import("../lib/email-marketing/workbench/uploaded-report-model");
+  const one = await stageReportFile({
+    fileName: "part-1.pdf",
+    mime: "application/pdf",
+    content: Buffer.from("%PDF-1.7 private-pack-page1").toString("base64"),
+  });
+  const two = await stageReportFile({
+    fileName: "part-2.pdf",
+    mime: "application/pdf",
+    content: Buffer.from("%PDF-1.7 private-pack-page2").toString("base64"),
+  });
+  const input = {
+    campaignName: "Synthetic multi-file fixture",
+    campaignDate: "2026-12-18",
+    snapshotAt: "2026-12-24T11:00:00.000Z",
+    provider: "Fixture",
+    providerCampaignId: "fixture-batch",
+    counts: { ...blankReportValues(), sent: 1000, clicks: 0 },
+    percentages: blankReportValues(),
+    confirmed: true,
+  };
+  await assert.rejects(
+    () => saveUploadedReport({ ...input, fileIds: [one.id, one.id] }, "test"),
+    /Duplicate/,
+  );
+  await assert.rejects(
+    () => saveUploadedReport({ ...input, fileIds: ["f".repeat(64)] }, "test"),
+    /not uploaded/,
+  );
+  const saved = await saveUploadedReport(
+    { ...input, fileIds: [one.id, two.id] },
+    "test",
+  );
+  assert.equal(reportFiles(saved).length, 2);
+  assert.equal("content" in saved, false);
+  assert.equal(saved.counts.clicks, 0);
+  await assert.rejects(
+    () => saveUploadedReport({ ...input, fileIds: [two.id, one.id] }, "test"),
+    /already saved/,
+  );
+});
+test("past-send registration uses canonical library metadata, rejects untrusted evidence and never creates delivery jobs", async () => {
+  const { registerPastCampaign } =
+    await import("../lib/email-marketing/workbench/uploaded-reports");
+  const input = {
+    templateId: "builtin-kairali-new-launch-2026",
+    provider: "Synthetic provider",
+    providerCampaignId: "synthetic-123",
+    sentAt: "2026-01-01T06:00:00.000Z",
+    sourceUrl: "https://mail.google.com/mail/u/0/#all/synthetic-fixture",
+    confirmed: true,
+  };
+  const before = (await db.jobs()).length;
+  await assert.rejects(() =>
+    registerPastCampaign(
+      { ...input, sourceUrl: "https://mail.google.com.evil.test/a" },
+      "test",
+    ),
+  );
+  await assert.rejects(() =>
+    registerPastCampaign(
+      { ...input, sentAt: "2099-01-01T00:00:00.000Z" },
+      "test",
+    ),
+  );
+  await assert.rejects(() =>
+    registerPastCampaign({ ...input, confirmed: false }, "test"),
+  );
+  const first = await registerPastCampaign(input, "test");
+  const second = await registerPastCampaign(input, "test");
+  assert.equal(first.key, second.key);
+  assert.equal(first.name, "Kairali 4 New Ayurvedic Products Launch");
+  assert.equal((await db.jobs()).length, before);
+});
+test("scheduler preserves Hold, Draft and Sent, validates calendar times, and has stable duplicate identity", async () => {
+  const {
+    preparedScheduleStatus,
+    scheduleActive,
+    scheduleIdentity,
+    scheduleDate,
+    scheduleTime,
+    scheduleFailure,
+  } = await import("../lib/email-marketing/schedule-rules");
+  for (const status of ["Hold", "Sent", "Paused", "Draft"]) {
+    assert.equal(preparedScheduleStatus(status, html), status);
+    assert.equal(scheduleActive(status), false);
+  }
+  assert.equal(scheduleActive("Scheduled"), true);
+  assert.equal(scheduleDate.safeParse("2027-02-30").success, false);
+  assert.equal(scheduleTime.safeParse("24:00").success, false);
+  assert.equal(scheduleTime.safeParse("12:19:03").success, true);
+  assert.equal(
+    scheduleIdentity("t", "2027-01-05", "10:00", 1),
+    scheduleIdentity("t", "2027-01-05", "10:00", 1),
+  );
+  assert.notEqual(
+    scheduleIdentity("t", "2027-01-05", "10:00", 1),
+    scheduleIdentity("t", "2027-01-05", "11:00", 1),
+  );
+  assert.equal(
+    scheduleFailure(Error("SQL connection secret detail")).error.includes(
+      "secret",
+    ),
+    false,
+  );
+});
+test("legacy schedule routes reject anonymous, view-only and cross-origin mutations before database access", async () => {
+  const { GET: sget, POST: spost } =
+    await import("../app/api/email/schedules/route");
+  const { PATCH: spatch, DELETE: sdelete } =
+    await import("../app/api/email/schedules/[id]/route");
+  const ctx = { params: Promise.resolve({ id: "synthetic-id" }) };
+  assert.equal(
+    (
+      await sget(
+        new NextRequest("https://mail.example.test/api/email/schedules"),
+      )
+    ).status,
+    403,
+  );
+  assert.equal((await spost(request({}, "viewer"))).status, 403);
+  assert.equal(
+    (await spost(request({}, "super_admin", "https://evil.test"))).status,
+    403,
+  );
+  assert.equal((await spatch(request({}, "viewer"), ctx)).status, 403);
+  assert.equal((await sdelete(request({}, "viewer"), ctx)).status, 403);
+  assert.equal(
+    (await spatch(request({}, "super_admin", "https://evil.test"), ctx)).status,
+    403,
+  );
+  assert.equal(
+    (await sdelete(request({}, "super_admin", "https://evil.test"), ctx))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await spost(request({ scheduledDate: "2027-02-30" }))).status,
+    400,
+  );
+  assert.equal(
+    (await spatch(request({ status: "Surprise" }), ctx)).status,
+    400,
+  );
+});
+
+test("every retained Email Marketing mutation requires admin and same-origin, and legacy tests respect the no-send switch", async () => {
+  const template = await import("../app/api/email/templates/route");
+  const td = await import("../app/api/email/templates/[id]/route");
+  const generator = await import("../app/api/email/generator/route");
+  const pdf = await import("../app/api/email/templates/export-pdf/route");
+  const jpg = await import("../app/api/email/templates/export-jpg/route");
+  const tests = await import("../app/api/email/templates/send-test/route");
+  const campaigns = await import("../app/api/email/campaigns/route");
+  const cd = await import("../app/api/email/campaigns/[id]/route");
+  const webhook = await import("../app/api/email/webhooks/[provider]/route");
+  for (const handler of [
+    template.POST,
+    generator.POST,
+    pdf.POST,
+    jpg.POST,
+    tests.POST,
+    campaigns.POST,
+  ]) {
+    assert.equal((await handler(request({}, "viewer"))).status, 403);
+    assert.equal(
+      (await handler(request({}, "super_admin", "https://evil.test"))).status,
+      403,
+    );
+  }
+  const ctx = { params: Promise.resolve({ id: "fixture" }) };
+  for (const handler of [td.DELETE, cd.DELETE]) {
+    assert.equal((await handler(request({}, "viewer"), ctx)).status, 403);
+    assert.equal(
+      (await handler(request({}, "super_admin", "https://evil.test"), ctx))
+        .status,
+      403,
+    );
+  }
+  assert.equal(
+    (
+      await template.GET(
+        new NextRequest("https://mail.example.test/api/email/templates"),
+      )
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await tests.POST(
+        request({ templateId: "fixture", to: "qa@example.invalid" }),
+      )
+    ).status,
+    423,
+  );
+  assert.equal(
+    (
+      await webhook.POST(request({}), {
+        params: Promise.resolve({ provider: "brevo" }),
+      })
+    ).status,
+    401,
+  );
+});
+test("export rendering blocks scripts, requests for private URLs and non-asset navigation before network access", async () => {
+  const { protectExportResources } =
+    await import("../lib/email-marketing/workbench/export-resources");
+  let callback: any;
+  await protectExportResources({
+    route: async (_p: string, fn: unknown) => {
+      callback = fn;
+    },
+  } as never);
+  for (const [method, type, url] of [
+    ["GET", "script", "https://example.test/code.js"],
+    ["POST", "document", "https://example.test"],
+    ["GET", "image", "http://127.0.0.1/private"],
+  ]) {
+    let aborted = false,
+      fulfilled = false;
+    await callback({
+      request: () => ({
+        method: () => method,
+        resourceType: () => type,
+        url: () => url,
+      }),
+      abort: async () => {
+        aborted = true;
+      },
+      fulfill: async () => {
+        fulfilled = true;
+      },
+    });
+    assert.equal(aborted, true);
+    assert.equal(fulfilled, false);
+  }
+});
+test("holding a planned date clears dispatch approval and never creates send jobs", async () => {
+  const c = reviewed();
+  await db.saveNew(c);
+  const jobs = (await db.jobs()).length;
+  const plannedAt = "2027-01-05T04:30:00.000Z";
+  const result = await POST(
+    request({ action: "hold-plan", id: c.id, revision: c.revision, plannedAt }),
+  );
+  assert.equal(result.status, 200);
+  const held = await db.campaign(c.id);
+  assert.equal(held?.status, "paused");
+  assert.equal(held?.plannedAt, plannedAt);
+  assert.equal(held?.scheduledAt, undefined);
+  assert.equal(held?.approval, undefined);
+  assert.equal((await db.jobs()).length, jobs);
+});
