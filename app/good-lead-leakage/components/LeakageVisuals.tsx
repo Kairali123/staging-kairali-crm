@@ -524,7 +524,14 @@ export function ReasonWisePanel({
     }))
     if (!hideGeneric) return normalized
     return normalized.filter(
-      (r) => !['unspecified', 'other (specify)', 'other'].includes(r.reason.trim().toLowerCase()),
+      (r) =>
+        ![
+          'unspecified',
+          'unspecified (no remarks)',
+          'other (specify)',
+          'other (check remarks)',
+          'other',
+        ].includes(r.reason.trim().toLowerCase()),
     )
   }, [reasons, hideGeneric])
 
