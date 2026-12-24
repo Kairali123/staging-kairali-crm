@@ -12,3 +12,5 @@ An available tool is not automatically an allowed tool. Add a row before relying
 | Vercel/secret store | Maintain runtime database configuration | Read configuration metadata; update a value only as part of an approved credential/config issue | Every secret change and deployment requires Abhilash; never copy values into Git or chat | Environment name, variable name only, deployment ID, smoke test; no value |
 
 | Trigger management implementation tools | Approved TRG-001 staging feature | Local code/tests; Git feature branch/PR; Google API docs; staging project inspection/deployment; authenticated connector endpoints | Google consent and named digest recipients required before live activation | Tests, staging URL, coverage and delivery evidence |
+
+| EM-001 Email Marketing | User-authorized staging feature | Source inspection, local implementation/tests, isolated preview, draft PR and reviewable feature deployment | Production release, credentials, live migration and email sends retain explicit review gates | Code/tests, screenshots, source links, actual connection state |

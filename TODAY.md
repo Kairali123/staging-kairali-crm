@@ -6,3 +6,5 @@
 | DB-019 | Fix CRR FMS responsible-person filter (Issue #114) | 1 fix commit (b2df208) on branch fix/114-crr-resp-person-filter; 2 files changed; 19/19 tests pass; tsc clean | Satyam manual UI verification; Sunaj independent review of head b2df208; PR merge after Gate 5 satisfied | FIX READY — PENDING SATYAM VERIFY + SUNAJ REVIEW |
 
 | TRG-001 | Staging trigger management | Dashboard, scoped connector intake, OAuth discovery and daily email renderer | Verify staging and finish Google consent/recipient setup | IN PROGRESS — user approved implementation |
+
+| EM-001 | Email Marketing workbench | Six menu pages, template intake, review/tests, scheduling/delivery/reporting candidate; sheet is demo reference only | User review, approved staging migration and real provider/private-mail acceptance | IMPLEMENTED CANDIDATE — NOT LIVE |

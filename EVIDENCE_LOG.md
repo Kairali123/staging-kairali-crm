@@ -65,3 +65,7 @@
 ## 2026-10-23 — TRG-001 doctor assignment email
 
 Verified Gmail recipients, Apps Script newEmailer.gs and GuestTracker/Bookings header mappings. Added complete 28-field email template, direct Google Sheet loader, authenticated preview, paused daily 09:30 IST default and post-acceptance acknowledgement. 20/20 trigger regression tests pass; changed server-file ESLint passes; existing CRM Google service account can read both header ranges. Scoped typecheck reports a pre-existing unrelated error in lib/ktahv-daily-sales-report.ts:308 (actualNonVerified absent on PlannedVsActualMetric). No live email or sheet write performed. Staging deployment and runtime readback pending.
+
+## EM-001 — 24 December 2026
+
+31/31 focused regressions and scoped TypeScript pass; targeted lint has no errors. Desktop/phone dashboard and labelled demo report drilldown verified. Supplied sheet is reference only, with no connection/sync/scope. Broader type check has 21 errors in unchanged files. Actual migration/provider/Google-consent/private receipt acceptance remains open; no mail sent. Details: docs/email-marketing-workbench/VERIFICATION.md.

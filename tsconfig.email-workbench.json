@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false
+  },
+  "include": [
+    "next-env.d.ts",
+    "lib/email-marketing/workbench/**/*.ts",
+    "components/email-marketing/**/*.tsx",
+    "app/api/email/workbench/**/*.ts",
+    "app/api/cron/email-workbench/**/*.ts",
+    "app/(dashboard)/email-marketing/**/*.tsx",
+    "scripts/email-workbench.test.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}
