@@ -471,8 +471,8 @@
 
 .cards {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
 }
 
 .metric {
@@ -515,6 +515,69 @@
 .tone_violet {
   background: linear-gradient(180deg, #ffffff 0%, #f7f5ff 100%);
   border-top: 3px solid #6366f1;
+}
+
+.tone_gold {
+  background: linear-gradient(180deg, #ffffff 0%, #fffbeb 100%);
+  border-top: 3px solid #d97706;
+}
+
+.doerStageTag {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #b45309;
+  margin-left: 3px;
+}
+
+.conversionAmountBox {
+  margin-top: 11px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #fef3c7 0%, #fffbeb 100%);
+  border: 1px solid #fcd34d;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.conversionAmountRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.conversionAmountRow span {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #92400e;
+}
+
+.conversionAmountRow strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: #78350f;
+  letter-spacing: -0.3px;
+}
+
+.conversionSubRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: #a16207;
+}
+
+.conversionSubRow strong {
+  font-weight: 700;
+  color: #92400e;
 }
 
 .metricHead {
@@ -602,6 +665,26 @@
   letter-spacing: -1px;
   margin: 13px 0 6px;
   line-height: 1;
+}
+
+.pctRed {
+  color: #dc2626 !important;
+  font-weight: 700;
+}
+
+.metricPrimary .pctRed {
+  color: #fca5a5 !important;
+  font-weight: 700;
+}
+
+.pctBadgeRed {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fecaca;
+  font-weight: 700;
 }
 
 .metricNote {
@@ -772,11 +855,11 @@
   font-size: 26px;
   letter-spacing: -0.6px;
   margin: 6px 0 4px;
-  color: #163a31;
+  color: #dc2626;
 }
 
 .rateCardAccent strong {
-  color: #047857;
+  color: #dc2626;
 }
 
 .rateCardSub {
@@ -985,9 +1068,9 @@
 }
 
 .pieLegendRight span {
-  font-size: 10px;
-  color: var(--muted);
-  font-weight: 600;
+  font-size: 10.5px;
+  color: #dc2626;
+  font-weight: 700;
 }
 
 .chartSkeletonWrap {

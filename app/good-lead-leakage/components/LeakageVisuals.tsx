@@ -4,11 +4,12 @@ import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts'
 import { Filter, Info, ListChecks, PieChart as PieIcon, TrendingDown, Users } from 'lucide-react'
-import type { LeakageReasonRow } from '@/lib/good-lead-leakage'
+import type { LeakageConversionRow, LeakageReasonRow } from '@/lib/good-lead-leakage'
 import { percent, type Breakdown, type Metrics } from '@/lib/good-lead-leakage-view'
 import styles from '../dashboard.module.css'
 
 const fmt = (n: number) => Number(n || 0).toLocaleString('en-IN')
+const inr = (n: number) => '₹' + Math.round(Number(n || 0)).toLocaleString('en-IN')
 
 export function OutcomePieChart({
   totals,
@@ -170,10 +171,12 @@ export function OutcomePieChart({
 
 export function LeakageFunnelChart({
   totals,
+  conversionTotals,
   loading,
   hasData,
 }: {
   totals: Metrics
+  conversionTotals: { convertedLeads: number; convertedOrders: number; totalAmount: number }
   loading: boolean
   hasData: boolean
 }) {
@@ -230,15 +233,19 @@ export function LeakageFunnelChart({
     },
     {
       label: 'Converted from Reopen',
-      sub: 'Verified bookings from reopened leads',
-      count: null as number | null,
-      pctOfTotal: null as string | null,
-      extra: 'Lead-to-booking link pending',
-      widthPct: 26,
-      gradient: 'repeating-linear-gradient(135deg, #fef3c7 0px, #fef3c7 8px, #fde68a 8px, #fde68a 16px)',
-      badgeBg: '#fffbeb',
-      badgeColor: '#b45309',
-      pendingConversion: true,
+      sub: `Matched by phone/email in conversion table · ${inr(conversionTotals.totalAmount)} (${fmt(conversionTotals.convertedOrders)} orders)`,
+      count: conversionTotals.convertedLeads,
+      pctOfTotal: percent(conversionTotals.convertedLeads, totals.reopened),
+      extra: `${inr(conversionTotals.totalAmount)} revenue`,
+      widthPct:
+        totals.cold > 0
+          ? Math.max(12, (conversionTotals.convertedLeads / Math.max(1, totals.cold)) * 100)
+          : 12,
+      gradient: 'linear-gradient(90deg, #d97706 0%, #f59e0b 100%)',
+      badgeBg: '#fef2f2',
+      badgeColor: '#dc2626',
+      pendingConversion: false,
+      pctSuffix: 'of reopened',
     },
   ]
 
@@ -299,9 +306,9 @@ export function LeakageFunnelChart({
                       <strong>{fmt(stage.count ?? 0)}</strong>
                       <span
                         className={styles.funnelBadge}
-                        style={{ background: stage.badgeBg, color: stage.badgeColor }}
+                        style={{ background: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }}
                       >
-                        {stage.pctOfTotal}% of total
+                        {stage.pctOfTotal}% {'pctSuffix' in stage && stage.pctSuffix ? stage.pctSuffix : 'of total'}
                       </span>
                     </>
                   )}
@@ -322,8 +329,9 @@ export function LeakageFunnelChart({
           <div className={styles.note} style={{ marginTop: 10 }}>
             <Info size={13} style={{ flexShrink: 0, marginTop: 2 }} />
             <span>
-              A reopened lead is <strong>not</strong> a recovered sale. Conversion counts remain pending until
-              the lead-to-booking link is verified.
+              Conversions are matched via normalized 10-digit phone or external email in{' '}
+              <code>conversion_updates_employeewise</code> with booking date on or after the reopen date (excluding
+              cancelled, no-show, complimentary, voucher &amp; sample orders).
             </span>
           </div>
         </div>
@@ -334,14 +342,29 @@ export function LeakageFunnelChart({
 
 export function OwnerConcentrationPanel({
   owners,
+  conversions,
   loading,
   hasData,
 }: {
   owners: Breakdown[]
+  conversions: LeakageConversionRow[]
   loading: boolean
   hasData: boolean
 }) {
   const maxCold = useMemo(() => Math.max(1, ...owners.map((o) => o.cold)), [owners])
+  const convByOwner = useMemo(() => {
+    const map = new Map<string, { convertedLeads: number; convertedOrders: number; totalAmount: number }>()
+    for (const c of conversions) {
+      const key = `${c.company}::${c.owner}`
+      const cur = map.get(key) || { convertedLeads: 0, convertedOrders: 0, totalAmount: 0 }
+      map.set(key, {
+        convertedLeads: cur.convertedLeads + Number(c.convertedLeads || 0),
+        convertedOrders: cur.convertedOrders + Number(c.convertedOrders || 0),
+        totalAmount: cur.totalAmount + Number(c.totalAmount || 0),
+      })
+    }
+    return map
+  }, [conversions])
 
   return (
     <motion.section
@@ -352,11 +375,11 @@ export function OwnerConcentrationPanel({
     >
       <div className={styles.panelHead}>
         <div>
-          <p className={styles.eyebrow}>Owner overview</p>
+          <p className={styles.eyebrow}>Sales person overview (marked cold by)</p>
           <h2>Where reopens are concentrated</h2>
         </div>
         <span className={styles.smallBadge}>
-          <Users size={12} /> Top 6 · Confirmed Reopen first
+          <Users size={12} /> Top 6 Sales Persons · Confirmed Reopen first
         </span>
       </div>
 
@@ -368,7 +391,7 @@ export function OwnerConcentrationPanel({
           <i style={{ background: '#10b981' }} /> Confirmed Reopen (% of Cold)
         </span>
         <span className={styles.legendChip}>
-          <i style={{ background: '#f59e0b' }} /> Converted from Reopen (Attribution Pending)
+          <i style={{ background: '#f59e0b' }} /> Converted from Reopen (Phone/Email Match)
         </span>
       </div>
 
@@ -378,6 +401,12 @@ export function OwnerConcentrationPanel({
           const reopenPctOfReviewed = percent(owner.manualReopened, owner.reviewed)
           const coldWidthPct = Math.max(16, (owner.cold / maxCold) * 100)
           const reopenBarInnerPct = owner.cold > 0 ? Math.min(100, (owner.manualReopened / owner.cold) * 100) : 0
+          const ownerConv = convByOwner.get(`${owner.company}::${owner.name}`) || {
+            convertedLeads: 0,
+            convertedOrders: 0,
+            totalAmount: 0,
+          }
+          const convPctOfReopened = percent(ownerConv.convertedLeads, Math.max(owner.reopened, owner.manualReopened))
 
           return (
             <motion.div
@@ -400,20 +429,22 @@ export function OwnerConcentrationPanel({
                 </div>
                 <div className={styles.ownerPills}>
                   <span className={styles.pillCold} title="Total cold review records for this owner">
-                    Cold: <strong>{fmt(owner.cold)}</strong> <small>(100%)</small>
+                    Cold: <strong>{fmt(owner.cold)}</strong> <small className={styles.pctRed}>(100%)</small>
                   </span>
                   <span
                     className={styles.pillReopen}
                     title={`${reopenPctOfCold.toFixed(1)}% of total cold records (${reopenPctOfReviewed}% of reviewed)`}
                   >
                     Reopened: <strong>{fmt(owner.manualReopened)}</strong>{' '}
-                    <small>({reopenPctOfCold.toFixed(1)}%)</small>
+                    <small className={styles.pctRed}>({reopenPctOfCold.toFixed(1)}%)</small>
                   </span>
                   <span
                     className={styles.pillConverted}
-                    title="Lead-to-booking conversion link is pending verification; reopened leads are not counted as sales."
+                    title={`Matched by phone/email after reopen: ${fmt(ownerConv.convertedLeads)} leads, ${fmt(ownerConv.convertedOrders)} orders, ${inr(ownerConv.totalAmount)}`}
                   >
-                    Converted: <strong>Pending</strong> <small>(—%)</small>
+                    Converted: <strong>{fmt(ownerConv.convertedLeads)}</strong>{' '}
+                    <small className={styles.pctRed}>({convPctOfReopened}%)</small>
+                    {ownerConv.totalAmount > 0 ? ` · ${inr(ownerConv.totalAmount)}` : ''}
                   </span>
                 </div>
               </div>
@@ -436,10 +467,14 @@ export function OwnerConcentrationPanel({
                 </div>
                 <div className={styles.ownerBarCaption}>
                   <span>
-                    Reopen rate: <strong>{reopenPctOfCold.toFixed(1)}%</strong> of cold ·{' '}
-                    <strong>{reopenPctOfReviewed}%</strong> of reverified
+                    Reopen rate: <strong className={styles.pctRed}>{reopenPctOfCold.toFixed(1)}%</strong> of cold ·{' '}
+                    <strong className={styles.pctRed}>{reopenPctOfReviewed}%</strong> of reverified
                   </span>
-                  <span>Converted from reopen: Pending booking link</span>
+                  <span>
+                    Converted from reopen: <strong>{fmt(ownerConv.convertedLeads)}</strong> (
+                    <strong className={styles.pctRed}>{convPctOfReopened}%</strong>)
+                    {ownerConv.totalAmount > 0 ? ` · ${inr(ownerConv.totalAmount)}` : ''}
+                  </span>
                 </div>
               </div>
             </motion.div>
@@ -560,10 +595,11 @@ export function ReasonWisePanel({
                     </div>
                     <div className={styles.reasonMetrics}>
                       <span className={styles.reasonCount}>
-                        <strong>{fmt(item.total)}</strong> <small>({sharePct}%)</small>
+                        <strong>{fmt(item.total)}</strong> <small className={styles.pctRed}>({sharePct}%)</small>
                       </span>
                       <span className={styles.reasonPillReopen}>
-                        Reopen: <strong>{fmt(item.manualReopened)}</strong> ({reopenPct}%)
+                        Reopen: <strong>{fmt(item.manualReopened)}</strong>{' '}
+                        <span className={styles.pctRed}>({reopenPct}%)</span>
                       </span>
                       <span className={styles.reasonPillPending}>Pending: {fmt(item.pending)}</span>
                     </div>
