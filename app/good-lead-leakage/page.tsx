@@ -157,6 +157,7 @@ export default function GoodLeadLeakagePage() {
   const reasons = useMemo(() => data?.reasons || [], [data])
   const totals = useMemo(() => sumRows(rows), [rows])
   const reviewedTotal = Math.max(0, totals.cold - totals.pending)
+  const actualManualReopened = Math.max(0, totals.manualReopened - totals.bothReopened)
   const confirmedColdTotal = Math.max(
     0,
     reviewedTotal - totals.manualReopened - totals.manualReassign - totals.manualEscalated,
@@ -274,21 +275,21 @@ export default function GoodLeadLeakagePage() {
     {
       id: 'manualReopened',
       label: 'Confirmed Manual Reopens',
-      value: totals.manualReopened,
-      note: `${percent(totals.manualReopened, totals.cold)}% of total · ${percent(totals.manualReopened, reviewedTotal)}% of reverified`,
+      value: actualManualReopened,
+      note: `${percent(actualManualReopened, totals.cold)}% of total · Manual only (excludes AI)`,
       tooltip:
-        'Good leads that were marked Cold by sales and later confirmed for Reopen by a senior verifier. A reopened lead is not a recovered sale.',
+        'Actual manual reopens confirmed in the Manual workflow only, excluding records that were reopened by AI (no overlap with AI Reopens).',
       icon: CheckCheck,
       primary: true,
       tone: 'primary',
     },
     {
       id: 'aiReopened',
-      label: 'AI Reopen Recommendations',
+      label: 'AI Reopens',
       value: totals.aiReopened,
-      note: 'AI suggestion · not final confirmation',
+      note: `${percent(totals.aiReopened, totals.cold)}% of total · ${number(totals.bothReopened)} confirmed · ${number(totals.aiRejected)} cold`,
       tooltip:
-        'Leads flagged by AI as potential good-lead leakage. This is a recommendation only and requires senior confirmation.',
+        'Leads reopened / flagged for reopen by AI separately from Manual Reopens. Shows how many were confirmed Reopen vs. marked Cold.',
       icon: Bot,
       tone: 'violet',
     },
@@ -533,8 +534,9 @@ export default function GoodLeadLeakagePage() {
             <div className={styles.kpiStripHeader}>
               <span className={styles.kpiStripTitle}>Key Performance Summary</span>
               <span className={styles.kpiStripSub}>
-                Records with reopen signal (AI or manual, overlap counted once):{' '}
-                <strong>{data ? number(totals.reopened) : '—'}</strong>
+                Total Confirmed Reopens (Manual {data ? number(actualManualReopened) : '—'} + AI Confirmed{' '}
+                {data ? number(totals.bothReopened) : '—'}):{' '}
+                <strong>{data ? number(totals.manualReopened) : '—'}</strong>
               </span>
             </div>
             <div className={styles.cards}>
@@ -574,7 +576,7 @@ export default function GoodLeadLeakagePage() {
                       <div className={styles.reverifySplitRow}>
                         <span>
                           <i className={styles.splitDot} style={{ background: '#10b981' }} />
-                          Reopen
+                          Reopen (Manual {number(actualManualReopened)} · AI {number(totals.bothReopened)})
                         </span>
                         <strong>{number(totals.manualReopened)}</strong>
                       </div>
