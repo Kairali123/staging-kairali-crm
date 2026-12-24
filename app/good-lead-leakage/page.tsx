@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   Sparkles,
   UserCheck,
+  X,
 } from 'lucide-react'
 import type { LeakageReasonRow, LeakageRow } from '@/lib/good-lead-leakage'
 import {
@@ -102,7 +103,16 @@ export default function GoodLeadLeakagePage() {
   const [sortKey, setSortKey] = useState<SortKey>('manualReopened')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [openTooltip, setOpenTooltip] = useState<string | null>(null)
-  const [showIntro, setShowIntro] = useState(true)
+  const [showIntro, setShowIntro] = useState(false)
+
+  useEffect(() => {
+    if (!showIntro) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowIntro(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [showIntro])
 
   const query = new URLSearchParams(filters).toString()
   const requestKey = query + '&refresh=' + refresh
@@ -316,61 +326,96 @@ export default function GoodLeadLeakagePage() {
                   {loading ? 'Updating report' : data ? 'Live SQL · Read only' : 'Report unavailable'}
                 </span>
               </div>
-              <h1>Good Lead Leakage Dashboard</h1>
+              <div className={styles.titleRow}>
+                <h1>Good Lead Leakage Dashboard</h1>
+                <button
+                  type="button"
+                  className={styles.titleInfoBtn}
+                  onClick={() => setShowIntro(true)}
+                  aria-label="What is Good Lead Leakage Dashboard?"
+                  title="Dashboard guide & overview"
+                  aria-haspopup="dialog"
+                  aria-expanded={showIntro}
+                >
+                  <HelpCircle size={17} />
+                </button>
+              </div>
               <p>
-                Management visibility into cold-lead reverification: track review progress, spot premature closures,
+                Management visibility into cold-lead reverification: track reverify progress, spot premature closures,
                 and see where pending queues need attention.
               </p>
             </div>
             <div className={styles.heroActions}>
-              <button
-                type="button"
-                className={styles.introToggle}
-                onClick={() => setShowIntro((v) => !v)}
-                aria-expanded={showIntro}
-              >
-                <HelpCircle size={14} /> {showIntro ? 'Hide guide' : 'What is this?'}
-              </button>
               <Link className={styles.link} href="/fms/enquiry-reverification">
                 Open reverify workflow <ArrowUpRight size={14} />
               </Link>
             </div>
           </section>
 
-          {/* Varun #1: Dashboard Introduction Banner */}
+          {/* Dashboard Guide Modal Popup */}
           {showIntro && (
-            <motion.section
-              className={styles.introCard}
-              aria-label="Dashboard introduction"
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3 }}
+            <div
+              className={styles.modalBackdrop}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="leakage-guide-title"
+              onClick={() => setShowIntro(false)}
             >
-              <div className={styles.introGrid}>
-                <div className={styles.introBlock}>
-                  <span className={styles.introBadge}>1. What is Good Lead Leakage?</span>
-                  <p>
-                    When a potentially valid customer enquiry is marked <strong>Cold</strong> prematurely by sales, and
-                    quality review flags or confirms it should be <strong>Reopened</strong>.
-                  </p>
+              <motion.div
+                className={styles.modalCard}
+                initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className={styles.modalHeader}>
+                  <div className={styles.modalTitleWrap}>
+                    <span className={styles.modalIcon}>
+                      <HelpCircle size={18} />
+                    </span>
+                    <div>
+                      <p className={styles.eyebrow} style={{ margin: 0 }}>
+                        Dashboard Guide
+                      </p>
+                      <h2 id="leakage-guide-title">About Good Lead Leakage</h2>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.modalCloseBtn}
+                    onClick={() => setShowIntro(false)}
+                    aria-label="Close guide"
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
-                <div className={styles.introBlock}>
-                  <span className={styles.introBadge}>2. Why this dashboard exists</span>
-                  <p>
-                    Built as a read-only management reporting view to measure review completion, highlight confirmed
-                    leakage, and prevent pending backlogs from hiding lost opportunities.
-                  </p>
+
+                <div className={styles.modalBody}>
+                  <div className={styles.modalSection}>
+                    <span className={styles.introBadge}>1. What is Good Lead Leakage?</span>
+                    <p>
+                      When a potentially valid customer enquiry is marked <strong>Cold</strong> prematurely by sales,
+                      and quality review flags or confirms it should be <strong>Reopened</strong>.
+                    </p>
+                  </div>
+                  <div className={styles.modalSection}>
+                    <span className={styles.introBadge}>2. Why this dashboard exists</span>
+                    <p>
+                      Built as a read-only management reporting view to measure review completion, highlight confirmed
+                      leakage, and prevent pending backlogs from hiding lost opportunities.
+                    </p>
+                  </div>
+                  <div className={styles.modalSection}>
+                    <span className={styles.introBadge}>3. Three questions it answers</span>
+                    <ul className={styles.introList}>
+                      <li>How many cold leads have Cold Reverify Done vs. Pending to Reverify?</li>
+                      <li>How many leads showed confirmed leakage (manual reopens)?</li>
+                      <li>Which company, owner, or source needs management attention first?</li>
+                    </ul>
+                  </div>
                 </div>
-                <div className={styles.introBlock}>
-                  <span className={styles.introBadge}>3. Three questions it answers</span>
-                  <ul className={styles.introList}>
-                    <li>How many cold leads have Cold Reverify Done vs. Pending to Reverify?</li>
-                    <li>How many leads showed confirmed leakage (manual reopens)?</li>
-                    <li>Which company, owner, or source needs management attention first?</li>
-                  </ul>
-                </div>
-              </div>
-            </motion.section>
+              </motion.div>
+            </div>
           )}
 
           {/* Filter Toolbar (Unchanged existing filters & calculations) */}
