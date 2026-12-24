@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.email-workbench.json",
+  "include": [
+    "next-env.d.ts",
+    "lib/email-marketing/**/*.ts",
+    "components/email-marketing/**/*.tsx",
+    "components/email-preview-frame.tsx",
+    "app/api/email/**/*.ts",
+    "app/(dashboard)/email-marketing/**/*.tsx",
+    "scripts/email-workbench.test.ts",
+    "scripts/security-dependency-compat.test.ts",
+    "lib/email-triggers/schema.ts",
+    "lib/whatsapp-triggers/schema.ts",
+    "lib/trigger-monitor/model.ts"
+  ]
+}
