@@ -35,7 +35,7 @@
     "whatsapp-trigger:worker": "node scripts/whatsapp-trigger-worker.mjs",
     "whatsapp:create-templates": "node scripts/whatsapp-create-templates.mjs",
     "test:email-workbench": "node --import tsx --test scripts/email-workbench.test.ts",
-    "postinstall": "node scripts/prepare-email-report-assets.mjs"
+    "postinstall": "node lib/email-marketing/workbench/prepare-report-assets.mjs"
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "^0.12.10",
