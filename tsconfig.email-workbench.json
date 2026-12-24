@@ -10,9 +10,13 @@
     "app/api/email/workbench/**/*.ts",
     "app/api/cron/email-workbench/**/*.ts",
     "app/(dashboard)/email-marketing/**/*.tsx",
-    "scripts/email-workbench.test.ts"
+    "scripts/email-workbench.test.ts",
+    "app/api/email/schedules/**/*.ts",
+    "lib/email-marketing/schedule-rules.ts",
+    "app/api/email/templates/**/*.ts",
+    "app/api/email/generator/route.ts",
+    "app/api/email/campaigns/**/*.ts",
+    "app/api/email/webhooks/**/*.ts"
   ],
-  "exclude": [
-    "node_modules"
-  ]
+  "exclude": ["node_modules"]
 }

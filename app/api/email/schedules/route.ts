@@ -1,36 +1,73 @@
-import crypto from 'crypto';
-import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
-import { getPool } from '@/lib/db';
-import { authorizeApiRequest, unauthorizedResponse } from '@/lib/api-auth';
+import crypto from "crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  actor,
+  boundedJson,
+  headers,
+  requireOrigin,
+} from "@/lib/email-marketing/workbench/auth";
+import {
+  scheduleStatuses,
+  scheduleDate,
+  scheduleTime,
+  scheduleIdentity,
+  preparedScheduleStatus,
+  scheduleActive,
+  scheduleFailure,
+} from "@/lib/email-marketing/schedule-rules";
+const getPool = async () => (await import("@/lib/db")).getPool();
 
-export const runtime = 'nodejs';
-export const dynamic = 'force-dynamic';
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-const createScheduleSchema = z.object({
-  mode: z.enum(['single', 'cadence', 'autofill']).optional().default('single'),
-  // Single schedule fields
-  monthLabel: z.string().trim().max(32).optional(),
-  slotNumber: z.coerce.number().int().min(1).max(2).optional().default(1),
-  scheduledDate: z.string().trim().max(32).optional(),
-  sendTimeIst: z.string().trim().max(16).optional().default('10:00'),
-  topic: z.string().trim().max(200).optional().default(''),
-  highlights: z.string().trim().max(2500).optional().default(''),
-  layoutStyle: z.enum(['editorial', 'newsletter', 'b2b_trade', 'festive_offer']).optional().default('editorial'),
-  audienceSegment: z.string().trim().max(160).optional().default('All Database Clients & Trade Partners'),
-  vendorProvider: z.string().trim().max(80).optional().default('Pending Vendor API'),
-  templateId: z.string().trim().max(120).optional().default(''),
-  templateName: z.string().trim().max(140).optional().default('Auto-Generate Pending'),
-  subject: z.string().trim().max(255).optional().default(''),
-  htmlContent: z.string().max(600_000).optional().default(''),
-  status: z.enum(['Scheduled', 'Ready for Vendor API', 'Draft', 'Paused', 'Sent']).optional().default('Scheduled'),
-  // Cadence config fields
-  slot1Day: z.coerce.number().int().min(1).max(28).optional(),
-  slot2Day: z.coerce.number().int().min(1).max(28).optional(),
-  autoGenerateMissing: z.boolean().optional(),
-  cadenceActive: z.boolean().optional(),
-  monthsCount: z.coerce.number().int().min(1).max(6).optional().default(3),
-});
+const createScheduleSchema = z
+  .object({
+    mode: z
+      .enum(["single", "cadence", "autofill"])
+      .optional()
+      .default("single"),
+    // Single schedule fields
+    monthLabel: z.string().trim().max(32).optional(),
+    slotNumber: z.coerce.number().int().min(1).max(2).optional().default(1),
+    scheduledDate: scheduleDate.optional(),
+    sendTimeIst: scheduleTime.optional().default("10:00"),
+    topic: z.string().trim().max(200).optional().default(""),
+    highlights: z.string().trim().max(2500).optional().default(""),
+    layoutStyle: z
+      .enum(["editorial", "newsletter", "b2b_trade", "festive_offer"])
+      .optional()
+      .default("editorial"),
+    audienceSegment: z
+      .string()
+      .trim()
+      .max(160)
+      .optional()
+      .default("All Database Clients & Trade Partners"),
+    vendorProvider: z
+      .string()
+      .trim()
+      .max(80)
+      .optional()
+      .default("Pending Vendor API"),
+    templateId: z.string().trim().max(120).optional().default(""),
+    templateName: z
+      .string()
+      .trim()
+      .max(140)
+      .optional()
+      .default("Auto-Generate Pending"),
+    subject: z.string().trim().max(255).optional().default(""),
+    htmlContent: z.string().max(600_000).optional().default(""),
+    status: z.enum(scheduleStatuses).optional().default("Scheduled"),
+    // Cadence config fields
+    slot1Day: z.coerce.number().int().min(1).max(28).optional(),
+    slot2Day: z.coerce.number().int().min(1).max(28).optional(),
+    autoGenerateMissing: z.boolean().optional(),
+    cadenceActive: z.boolean().optional(),
+    monthsCount: z.coerce.number().int().min(1).max(6).optional().default(3),
+  })
+  .strict();
 
 async function ensureScheduleTables(pool: Awaited<ReturnType<typeof getPool>>) {
   await pool.query(`
@@ -73,44 +110,54 @@ async function ensureScheduleTables(pool: Awaited<ReturnType<typeof getPool>>) {
 }
 
 function makeScheduleCode(dateStr: string, slot: number): string {
-  const ym = (dateStr || new Date().toISOString().slice(0, 7)).replace(/[^0-9]/g, '').slice(0, 6);
+  const ym = (dateStr || new Date().toISOString().slice(0, 7))
+    .replace(/[^0-9]/g, "")
+    .slice(0, 6);
   const rand = Math.floor(100 + Math.random() * 900);
   return `SCH-${ym}-S${slot}-${rand}`;
 }
 
 export async function GET(req: NextRequest) {
-  const isAuthorized = await authorizeApiRequest(req);
-  if (!isAuthorized) return unauthorizedResponse(req);
+  if (!actor(req))
+    return NextResponse.json(
+      { error: "Permission denied" },
+      { status: 403, headers },
+    );
 
   try {
     const pool = await getPool();
     await ensureScheduleTables(pool);
 
     const [cfgRows] = await pool.query<any[]>(
-      `SELECT * FROM email_marketing_cadence_config WHERE id = 'default' LIMIT 1`
+      `SELECT * FROM email_marketing_cadence_config WHERE id = 'default' LIMIT 1`,
     );
     const cfg = cfgRows?.[0]
       ? {
           slot1Day: Number(cfgRows[0].slot1_day || 5),
           slot2Day: Number(cfgRows[0].slot2_day || 20),
-          sendTimeIst: String(cfgRows[0].send_time_ist || '10:00'),
-          defaultAudience: String(cfgRows[0].default_audience || 'All Database Clients & Trade Partners'),
-          defaultVendor: String(cfgRows[0].default_vendor || 'Pending Vendor API'),
+          sendTimeIst: String(cfgRows[0].send_time_ist || "10:00"),
+          defaultAudience: String(
+            cfgRows[0].default_audience ||
+              "All Database Clients & Trade Partners",
+          ),
+          defaultVendor: String(
+            cfgRows[0].default_vendor || "Pending Vendor API",
+          ),
           autoGenerateMissing: Boolean(cfgRows[0].auto_generate_missing),
           isActive: Boolean(cfgRows[0].is_active),
         }
       : {
           slot1Day: 5,
           slot2Day: 20,
-          sendTimeIst: '10:00',
-          defaultAudience: 'All Database Clients & Trade Partners',
-          defaultVendor: 'Pending Vendor API',
+          sendTimeIst: "10:00",
+          defaultAudience: "All Database Clients & Trade Partners",
+          defaultVendor: "Pending Vendor API",
           autoGenerateMissing: true,
           isActive: true,
         };
 
     const [rows] = await pool.query<any[]>(
-      `SELECT * FROM email_marketing_schedules ORDER BY scheduled_date ASC, slot_number ASC LIMIT 120`
+      `SELECT * FROM email_marketing_schedules ORDER BY scheduled_date ASC, slot_number ASC LIMIT 120`,
     );
 
     const schedules = (rows || []).map((r) => ({
@@ -119,41 +166,58 @@ export async function GET(req: NextRequest) {
       monthLabel: String(r.month_label),
       slotNumber: Number(r.slot_number || 1),
       scheduledDate: String(r.scheduled_date),
-      sendTimeIst: String(r.send_time_ist || '10:00'),
-      topic: String(r.topic || ''),
-      highlights: String(r.highlights || ''),
-      layoutStyle: String(r.layout_style || 'editorial'),
-      audienceSegment: String(r.audience_segment || ''),
-      vendorProvider: String(r.vendor_provider || 'Pending Vendor API'),
-      templateId: String(r.template_id || ''),
-      templateName: String(r.template_name || ''),
-      subject: String(r.subject || ''),
-      htmlContent: String(r.html_content || ''),
-      status: String(r.status || 'Scheduled'),
-      createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+      sendTimeIst: String(r.send_time_ist || "10:00"),
+      topic: String(r.topic || ""),
+      highlights: String(r.highlights || ""),
+      layoutStyle: String(r.layout_style || "editorial"),
+      audienceSegment: String(r.audience_segment || ""),
+      vendorProvider: String(r.vendor_provider || "Pending Vendor API"),
+      templateId: String(r.template_id || ""),
+      templateName: String(r.template_name || ""),
+      subject: String(r.subject || ""),
+      htmlContent: String(r.html_content || ""),
+      status: String(r.status || "Scheduled"),
+      isActive: scheduleActive(String(r.status || "Scheduled")),
+      createdAt: r.created_at
+        ? new Date(r.created_at).toISOString()
+        : new Date().toISOString(),
     }));
 
-    return NextResponse.json({ success: true, cadence: cfg, schedules });
-  } catch (err: any) {
-    console.error('[api/email/schedules GET] Error:', err);
     return NextResponse.json(
-      { success: false, schedules: [], error: err?.message || 'Failed to load schedules' },
-      { status: 500 }
+      { success: true, cadence: cfg, schedules },
+      { headers },
+    );
+  } catch (err: any) {
+    console.error("[api/email/schedules GET] Storage unavailable");
+    return NextResponse.json(
+      {
+        success: false,
+        schedules: [],
+        error: "Schedule storage unavailable. Please retry.",
+      },
+      { status: 500, headers },
     );
   }
 }
 
 export async function POST(req: NextRequest) {
-  const isAuthorized = await authorizeApiRequest(req);
-  if (!isAuthorized) return unauthorizedResponse(req);
+  if (!actor(req, true))
+    return NextResponse.json(
+      { error: "Administrator access required" },
+      { status: 403, headers },
+    );
 
   try {
-    const raw = await req.json();
+    requireOrigin(req);
+    const raw = await boundedJson(req);
     const parsed = createScheduleSchema.safeParse(raw);
     if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: parsed.error.issues.map((i) => i.message).join(', ') },
-        { status: 400 }
+        {
+          success: false,
+          error: parsed.error.issues.map((i) => i.message).join(", "),
+        },
+        { status: 400 },
       );
     }
 
@@ -161,7 +225,7 @@ export async function POST(req: NextRequest) {
     const pool = await getPool();
     await ensureScheduleTables(pool);
 
-    if (d.mode === 'cadence') {
+    if (d.mode === "cadence") {
       await pool.query(
         `INSERT INTO email_marketing_cadence_config
          (id, slot1_day, slot2_day, send_time_ist, default_audience, default_vendor, auto_generate_missing, is_active)
@@ -177,17 +241,20 @@ export async function POST(req: NextRequest) {
         [
           d.slot1Day ?? 5,
           d.slot2Day ?? 20,
-          d.sendTimeIst || '10:00',
+          d.sendTimeIst || "10:00",
           d.audienceSegment,
           d.vendorProvider,
           d.autoGenerateMissing !== false ? 1 : 0,
           d.cadenceActive !== false ? 1 : 0,
-        ]
+        ],
       );
-      return NextResponse.json({ success: true, message: 'Monthly 2-emailer cadence saved.' });
+      return NextResponse.json({
+        success: true,
+        message: "Monthly 2-emailer cadence saved.",
+      });
     }
 
-    if (d.mode === 'autofill') {
+    if (d.mode === "autofill") {
       const slot1Day = d.slot1Day ?? 5;
       const slot2Day = d.slot2Day ?? 20;
       const monthsCount = d.monthsCount ?? 3;
@@ -198,21 +265,24 @@ export async function POST(req: NextRequest) {
         const base = new Date(now.getFullYear(), now.getMonth() + m + 1, 1);
         const year = base.getFullYear();
         const monthNum = base.getMonth() + 1;
-        const monthStr = String(monthNum).padStart(2, '0');
-        const monthName = base.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+        const monthStr = String(monthNum).padStart(2, "0");
+        const monthName = base.toLocaleString("en-IN", {
+          month: "long",
+          year: "numeric",
+        });
 
         const slots = [
           {
             slot: 1,
-            day: String(slot1Day).padStart(2, '0'),
+            day: String(slot1Day).padStart(2, "0"),
             topic: `${monthName} — Edition 1: Ayurvedic Wellness & Product Spotlight`,
-            layout: 'editorial',
+            layout: "editorial",
           },
           {
             slot: 2,
-            day: String(slot2Day).padStart(2, '0'),
+            day: String(slot2Day).padStart(2, "0"),
             topic: `${monthName} — Edition 2: B2B Trade & Seasonal Care Brief`,
-            layout: 'b2b_trade',
+            layout: "b2b_trade",
           },
         ];
 
@@ -220,7 +290,7 @@ export async function POST(req: NextRequest) {
           const dateStr = `${year}-${monthStr}-${s.day}`;
           const [exists] = await pool.query<any[]>(
             `SELECT id FROM email_marketing_schedules WHERE scheduled_date = ? AND slot_number = ? LIMIT 1`,
-            [dateStr, s.slot]
+            [dateStr, s.slot],
           );
           if (exists?.length > 0) continue;
 
@@ -234,13 +304,13 @@ export async function POST(req: NextRequest) {
               monthName,
               s.slot,
               dateStr,
-              d.sendTimeIst || '10:00',
+              d.sendTimeIst || "10:00",
               s.topic,
-              'Highlight key Kairali Ayurvedic products, seasonal wellness tips, and trade/client enquiry callout.',
+              "Highlight key Kairali Ayurvedic products, seasonal wellness tips, and trade/client enquiry callout.",
               s.layout,
               d.audienceSegment,
               d.vendorProvider,
-            ]
+            ],
           );
           created++;
         }
@@ -255,10 +325,19 @@ export async function POST(req: NextRequest) {
 
     // Single schedule insert
     if (!d.topic || d.topic.length < 3) {
-      return NextResponse.json({ success: false, error: 'Please enter a topic for this scheduled emailer.' }, { status: 400 });
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Please enter a topic for this scheduled emailer.",
+        },
+        { status: 400 },
+      );
     }
     if (!d.scheduledDate) {
-      return NextResponse.json({ success: false, error: 'Please pick a scheduled date.' }, { status: 400 });
+      return NextResponse.json(
+        { success: false, error: "Please pick a scheduled date." },
+        { status: 400 },
+      );
     }
 
     const parsedDate = new Date(d.scheduledDate);
@@ -266,14 +345,49 @@ export async function POST(req: NextRequest) {
       d.monthLabel ||
       (isNaN(parsedDate.getTime())
         ? d.scheduledDate.slice(0, 7)
-        : parsedDate.toLocaleString('en-IN', { month: 'long', year: 'numeric' }));
+        : parsedDate.toLocaleString("en-IN", {
+            month: "long",
+            year: "numeric",
+          }));
 
-    const id = crypto.randomUUID();
-    const scheduleCode = makeScheduleCode(d.scheduledDate, d.slotNumber);
-    const computedStatus = d.htmlContent && d.htmlContent.length > 20 ? 'Ready for Vendor API' : d.status;
+    if (
+      d.status === "Sent" &&
+      Date.parse(d.scheduledDate + "T" + d.sendTimeIst + "+05:30") >
+        Date.now() + 300000
+    )
+      throw Error("A historical sent record cannot have a future date");
+    if (d.templateId) {
+      const [existing] = await pool.query<import("mysql2").RowDataPacket[]>(
+        "SELECT id,schedule_code,status FROM email_marketing_schedules WHERE template_id=? AND scheduled_date=? AND send_time_ist=? AND slot_number=? LIMIT 1",
+        [d.templateId, d.scheduledDate, d.sendTimeIst, d.slotNumber],
+      );
+      if (existing[0])
+        return NextResponse.json(
+          {
+            success: true,
+            id: existing[0].id,
+            scheduleCode: existing[0].schedule_code,
+            status: existing[0].status,
+            message: "Existing matching schedule retained.",
+          },
+          { headers },
+        );
+    }
+    const id = d.templateId
+      ? scheduleIdentity(
+          d.templateId,
+          d.scheduledDate,
+          d.sendTimeIst,
+          d.slotNumber,
+        )
+      : crypto.randomUUID();
+    const scheduleCode = d.templateId
+      ? `SCH-${id.slice(0, 20)}`
+      : makeScheduleCode(d.scheduledDate, d.slotNumber);
+    const computedStatus = preparedScheduleStatus(d.status, d.htmlContent);
 
     await pool.query(
-      `INSERT INTO email_marketing_schedules
+      `INSERT IGNORE INTO email_marketing_schedules
        (id, schedule_code, month_label, slot_number, scheduled_date, send_time_ist, topic, highlights, layout_style, audience_segment, vendor_provider, template_id, template_name, subject, html_content, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -282,23 +396,30 @@ export async function POST(req: NextRequest) {
         monthLabel,
         d.slotNumber,
         d.scheduledDate,
-        d.sendTimeIst || '10:00',
+        d.sendTimeIst || "10:00",
         d.topic,
         d.highlights || null,
         d.layoutStyle,
         d.audienceSegment,
         d.vendorProvider,
         d.templateId || null,
-        d.templateName || (d.htmlContent ? 'Linked HTML Template' : 'Pending Auto-Generate'),
+        d.templateName ||
+          (d.htmlContent ? "Linked HTML Template" : "Pending Auto-Generate"),
         d.subject || d.topic,
         d.htmlContent || null,
         computedStatus,
-      ]
+      ],
     );
 
-    return NextResponse.json({ success: true, id, scheduleCode, status: computedStatus }, { status: 201 });
+    return NextResponse.json(
+      { success: true, id, scheduleCode, status: computedStatus },
+      { status: 201 },
+    );
   } catch (err: any) {
-    console.error('[api/email/schedules POST] Error:', err);
-    return NextResponse.json({ success: false, error: err?.message || 'Failed to save schedule' }, { status: 500 });
+    const failure = scheduleFailure(err);
+    return NextResponse.json(
+      { success: false, error: failure.error },
+      { status: failure.status, headers },
+    );
   }
 }

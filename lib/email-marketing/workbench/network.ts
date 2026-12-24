@@ -35,12 +35,12 @@ export function publicAddress(ip: string) {
   return false;
 }
 // Pin the validated address on the actual TLS connection. Every redirect is checked again.
-export async function publicFetch(
+export async function publicAssetFetch(
   raw: string,
   method: "GET" | "HEAD" = "GET",
   redirects = 0,
   deadline = Date.now() + 15000,
-): Promise<{ status: number; type: string; body: string; url: string }> {
+): Promise<{ status: number; type: string; bytes: Buffer; url: string }> {
   const u = new URL(raw);
   if (
     u.protocol !== "https:" ||
@@ -69,7 +69,7 @@ export async function publicFetch(
   const response = await new Promise<{
     status: number;
     type: string;
-    body: string;
+    bytes: Buffer;
     location?: string;
   }>((resolve, reject) => {
     const req = https.request(
@@ -102,7 +102,7 @@ export async function publicFetch(
           resolve({
             status: res.statusCode || 0,
             type: String(res.headers["content-type"] || ""),
-            body: Buffer.concat(chunks).toString("utf8"),
+            bytes: Buffer.concat(chunks),
             location: res.headers.location,
           }),
         );
@@ -125,7 +125,7 @@ export async function publicFetch(
     response.location
   ) {
     if (redirects >= 4) throw Error("Too many redirects");
-    return publicFetch(
+    return publicAssetFetch(
       new URL(response.location, u).href,
       method,
       redirects + 1,
@@ -133,4 +133,19 @@ export async function publicFetch(
     );
   }
   return { ...response, url: u.href };
+}
+
+export async function publicFetch(
+  raw: string,
+  method: "GET" | "HEAD" = "GET",
+  redirects = 0,
+  deadline = Date.now() + 15000,
+) {
+  const { bytes, ...rest } = await publicAssetFetch(
+    raw,
+    method,
+    redirects,
+    deadline,
+  );
+  return { ...rest, body: bytes.toString("utf8") };
 }

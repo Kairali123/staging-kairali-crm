@@ -55,7 +55,8 @@ export default function EmailTemplatesLibraryPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
 
   // Modal Viewer State (opens on row click or Preview / HTML Code button)
-  const [viewerTemplate, setViewerTemplate] = useState<EmailTemplateItem | null>(null);
+  const [viewerTemplate, setViewerTemplate] =
+    useState<EmailTemplateItem | null>(null);
   const [viewMode, setViewMode] = useState<"preview" | "code">("preview");
   const [deviceMode, setDeviceMode] = useState<"desktop" | "mobile">("desktop");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -76,12 +77,17 @@ export default function EmailTemplatesLibraryPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Send Test Email Modal State
-  const [testTemplate, setTestTemplate] = useState<EmailTemplateItem | null>(null);
+  const [testTemplate, setTestTemplate] = useState<EmailTemplateItem | null>(
+    null,
+  );
   const [testTo, setTestTo] = useState("");
   const [testCc, setTestCc] = useState("");
   const [testSubject, setTestSubject] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
-  const [testStatus, setTestStatus] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [testStatus, setTestStatus] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   const loadTemplates = async () => {
     setLoading(true);
@@ -100,13 +106,15 @@ export default function EmailTemplatesLibraryPage() {
   };
 
   useEffect(() => {
-    loadTemplates();
+    const initialLoad = window.setTimeout(() => void loadTemplates(), 0);
+    return () => window.clearTimeout(initialLoad);
   }, []);
 
   const filteredTemplates = useMemo(() => {
     const q = search.trim().toLowerCase();
     return templates.filter((tpl) => {
-      const catMatch = selectedCategory === "All" || tpl.category === selectedCategory;
+      const catMatch =
+        selectedCategory === "All" || tpl.category === selectedCategory;
       if (!catMatch) return false;
       if (!q) return true;
       return (
@@ -118,7 +126,10 @@ export default function EmailTemplatesLibraryPage() {
     });
   }, [templates, search, selectedCategory]);
 
-  const openTemplateViewer = (tpl: EmailTemplateItem, initialMode: "preview" | "code" = "preview") => {
+  const openTemplateViewer = (
+    tpl: EmailTemplateItem,
+    initialMode: "preview" | "code" = "preview",
+  ) => {
     setViewerTemplate(tpl);
     setViewMode(initialMode);
     setDeviceMode("desktop");
@@ -173,9 +184,14 @@ export default function EmailTemplatesLibraryPage() {
     try {
       await navigator.clipboard.writeText(tpl.htmlContent);
       setCopiedId(tpl.id);
-      setTimeout(() => setCopiedId((curr) => (curr === tpl.id ? null : curr)), 2200);
+      setTimeout(
+        () => setCopiedId((curr) => (curr === tpl.id ? null : curr)),
+        2200,
+      );
     } catch {
-      alert("Clipboard permission denied. Please open HTML Code view and copy manually.");
+      alert(
+        "Clipboard permission denied. Please open HTML Code view and copy manually.",
+      );
     }
   };
 
@@ -190,7 +206,9 @@ export default function EmailTemplatesLibraryPage() {
   };
 
   const handleDownloadHtml = (tpl: EmailTemplateItem) => {
-    const blob = new Blob([tpl.htmlContent], { type: "text/html;charset=utf-8" });
+    const blob = new Blob([tpl.htmlContent], {
+      type: "text/html;charset=utf-8",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -212,7 +230,9 @@ export default function EmailTemplatesLibraryPage() {
       const contentType = res.headers.get("content-type") || "";
       if (!res.ok || !contentType.includes("image/jpeg")) {
         const errData = await res.json().catch(() => ({}));
-        alert(errData?.error || "Could not export JPG image. Please try again.");
+        alert(
+          errData?.error || "Could not export JPG image. Please try again.",
+        );
         return;
       }
       const blob = await res.blob();
@@ -223,7 +243,9 @@ export default function EmailTemplatesLibraryPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = (tpl.fileName || "email-template.html").replace(/\.html?$/i, "") + ".jpg";
+      a.download =
+        (tpl.fileName || "email-template.html").replace(/\.html?$/i, "") +
+        ".jpg";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -246,14 +268,18 @@ export default function EmailTemplatesLibraryPage() {
       const contentType = res.headers.get("content-type") || "";
       if (!res.ok || !contentType.includes("application/pdf")) {
         const errData = await res.json().catch(() => ({}));
-        alert(errData?.error || "Could not export PDF document. Please try again.");
+        alert(
+          errData?.error || "Could not export PDF document. Please try again.",
+        );
         return;
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = (tpl.fileName || "email-template.html").replace(/\.html?$/i, "") + ".pdf";
+      a.download =
+        (tpl.fileName || "email-template.html").replace(/\.html?$/i, "") +
+        ".pdf";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -327,11 +353,17 @@ export default function EmailTemplatesLibraryPage() {
 
   const handleDeleteTemplate = async (tpl: EmailTemplateItem) => {
     if (tpl.source === "built-in") return;
-    if (!window.confirm(`Delete "${tpl.name}" from the Email Templates Library?`)) return;
+    if (
+      !window.confirm(`Delete "${tpl.name}" from the Email Templates Library?`)
+    )
+      return;
     try {
-      const res = await fetch(`/api/email/templates/${encodeURIComponent(tpl.id)}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        `/api/email/templates/${encodeURIComponent(tpl.id)}`,
+        {
+          method: "DELETE",
+        },
+      );
       const data = await res.json();
       if (!res.ok || !data.success) {
         alert(data.error || "Could not delete template.");
@@ -350,19 +382,26 @@ export default function EmailTemplatesLibraryPage() {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
-            <Link href="/email-marketing" className="hover:text-emerald-800 inline-flex items-center gap-1">
+            <Link
+              href="/email-marketing"
+              className="hover:text-emerald-800 inline-flex items-center gap-1"
+            >
               <ArrowLeft className="w-3.5 h-3.5" />
               Email Marketing
             </Link>
             <span>/</span>
-            <span className="text-gray-700 font-medium">Email Templates Library</span>
+            <span className="text-gray-700 font-medium">
+              Email Templates Library
+            </span>
           </div>
           <h1 className="text-2xl md:text-3xl font-bold text-gray-900 flex items-center gap-2.5">
             <FileCode className="w-7 h-7 text-emerald-800" />
             Email Templates Library
           </h1>
           <p className="text-sm text-gray-600 mt-1">
-            All email templates in one table view. Click any row to preview the template, or use the quick actions on the right to copy HTML or download `.html`.
+            All email templates in one table view. Click any row to preview the
+            template, or use the quick actions on the right to copy HTML or
+            download `.html`.
           </p>
         </div>
 
@@ -373,7 +412,12 @@ export default function EmailTemplatesLibraryPage() {
           >
             View Campaigns
           </Link>
-          <Link href="/email-marketing/intake" className="px-4 py-2.5 text-sm font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg">Import email / HTML / image</Link>
+          <Link
+            href="/email-marketing/intake"
+            className="px-4 py-2.5 text-sm font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg"
+          >
+            Import email / HTML / image
+          </Link>
           <button
             type="button"
             onClick={() => {
@@ -391,25 +435,37 @@ export default function EmailTemplatesLibraryPage() {
       {/* Compact Stats Strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">Total Templates</div>
-          <div className="text-2xl font-bold text-gray-900 mt-1">{templates.length}</div>
+          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+            Total Templates
+          </div>
+          <div className="text-2xl font-bold text-gray-900 mt-1">
+            {templates.length}
+          </div>
         </div>
         <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">Built-in Verified</div>
+          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+            Built-in Verified
+          </div>
           <div className="text-2xl font-bold text-emerald-800 mt-1">
             {templates.filter((t) => t.source === "built-in").length}
           </div>
         </div>
         <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">Uploaded Custom</div>
+          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+            Uploaded Custom
+          </div>
           <div className="text-2xl font-bold text-amber-700 mt-1">
             {templates.filter((t) => t.source === "uploaded").length}
           </div>
         </div>
         <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">Library Storage</div>
+          <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+            Library Storage
+          </div>
           <div className="text-sm font-semibold mt-2 text-emerald-700">
-            {dbConnected ? "Ready (Repo + Database)" : "Repo Mode (Built-in Active)"}
+            {dbConnected
+              ? "Ready (Repo + Database)"
+              : "Repo Mode (Built-in Active)"}
           </div>
         </div>
       </div>
@@ -456,7 +512,9 @@ export default function EmailTemplatesLibraryPage() {
                 <th className="py-3.5 px-4">Subject Line</th>
                 <th className="py-3.5 px-4 whitespace-nowrap">Size / Ver</th>
                 <th className="py-3.5 px-4 whitespace-nowrap">Updated</th>
-                <th className="py-3.5 px-4 text-right whitespace-nowrap">Actions</th>
+                <th className="py-3.5 px-4 text-right whitespace-nowrap">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-sm">
@@ -525,14 +583,21 @@ export default function EmailTemplatesLibraryPage() {
                     </td>
 
                     <td className="py-4 px-4 max-w-xs">
-                      <div className="text-xs text-gray-700 truncate" title={tpl.subject}>
+                      <div
+                        className="text-xs text-gray-700 truncate"
+                        title={tpl.subject}
+                      >
                         {tpl.subject}
                       </div>
                     </td>
 
                     <td className="py-4 px-4 whitespace-nowrap text-xs text-gray-600">
-                      <div className="font-medium text-gray-800">{formatBytes(tpl.htmlContent)}</div>
-                      <div className="text-[11px] text-gray-400">v{tpl.version} &middot; Inline CSS</div>
+                      <div className="font-medium text-gray-800">
+                        {formatBytes(tpl.htmlContent)}
+                      </div>
+                      <div className="text-[11px] text-gray-400">
+                        v{tpl.version} &middot; Inline CSS
+                      </div>
                     </td>
 
                     <td className="py-4 px-4 whitespace-nowrap text-xs text-gray-500">
@@ -555,7 +620,24 @@ export default function EmailTemplatesLibraryPage() {
                           Send Test
                         </button>
 
-                        <Link href={"/email-marketing/intake?template="+encodeURIComponent(tpl.id)} className="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-900 border border-emerald-200">Use in reviewed campaign</Link>
+                        <Link
+                          href={
+                            "/email-marketing/intake?template=" +
+                            encodeURIComponent(tpl.id)
+                          }
+                          className="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-900 border border-emerald-200"
+                        >
+                          Use in reviewed campaign
+                        </Link>
+                        <Link
+                          href={
+                            "/email-marketing/reports?template=" +
+                            encodeURIComponent(tpl.id)
+                          }
+                          className="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-semibold bg-sky-50 text-sky-900 border border-sky-200"
+                        >
+                          View reports
+                        </Link>
                         <button
                           type="button"
                           onClick={() => openTemplateViewer(tpl, "preview")}
@@ -666,13 +748,17 @@ export default function EmailTemplatesLibraryPage() {
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-lg font-bold text-gray-900">{viewerTemplate.name}</h2>
+                    <h2 className="text-lg font-bold text-gray-900">
+                      {viewerTemplate.name}
+                    </h2>
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-900 border border-amber-200">
                       {viewerTemplate.category}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-600">
-                    <span className="font-semibold text-gray-800">Subject:</span>
+                    <span className="font-semibold text-gray-800">
+                      Subject:
+                    </span>
                     <span>{viewerTemplate.subject}</span>
                     <button
                       type="button"
@@ -795,7 +881,9 @@ export default function EmailTemplatesLibraryPage() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition cursor-pointer"
                   >
                     <ImageDown className="w-4 h-4" />
-                    {exportingJpgId === viewerTemplate.id ? "Exporting JPG..." : "Download JPG"}
+                    {exportingJpgId === viewerTemplate.id
+                      ? "Exporting JPG..."
+                      : "Download JPG"}
                   </button>
                   <button
                     type="button"
@@ -804,7 +892,9 @@ export default function EmailTemplatesLibraryPage() {
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-60 transition cursor-pointer"
                   >
                     <FileText className="w-4 h-4" />
-                    {exportingPdfId === viewerTemplate.id ? "Exporting PDF..." : "Download PDF"}
+                    {exportingPdfId === viewerTemplate.id
+                      ? "Exporting PDF..."
+                      : "Download PDF"}
                   </button>
                 </div>
               </div>
@@ -812,7 +902,11 @@ export default function EmailTemplatesLibraryPage() {
 
             {isVendorManagedEmailTemplate(viewerTemplate) && (
               <div className="px-5 py-3 text-xs text-amber-950 bg-amber-50 border-b border-amber-200">
-                Mailercloud delivery: copy or download this HTML and retain Mailercloud’s automatic unsubscribe footer. Apply eligible-contact and opt-out exclusions in the vendor panel, then send the mobile review test. Product pages are live but currently out of stock.
+                Mailercloud delivery: copy or download this HTML and retain
+                Mailercloud’s automatic unsubscribe footer. Apply
+                eligible-contact and opt-out exclusions in the vendor panel,
+                then send the mobile review test. Product pages are live but
+                currently out of stock.
               </div>
             )}
 
@@ -897,13 +991,15 @@ export default function EmailTemplatesLibraryPage() {
                   className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-emerald-700"
                 />
                 <p className="text-[11px] text-gray-500 mt-1">
-                  Separate multiple email addresses with commas (max 10 recipients).
+                  Separate multiple email addresses with commas (max 10
+                  recipients).
                 </p>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  CC Email Address(es) <span className="font-normal text-gray-400">(Optional)</span>
+                  CC Email Address(es){" "}
+                  <span className="font-normal text-gray-400">(Optional)</span>
                 </label>
                 <input
                   type="text"
@@ -961,9 +1057,12 @@ export default function EmailTemplatesLibraryPage() {
           >
             <div className="px-6 py-4 border-b border-gray-200 flex items-center justify-between bg-gray-50">
               <div>
-                <h2 className="text-lg font-bold text-gray-900">Upload / Add Email Template</h2>
+                <h2 className="text-lg font-bold text-gray-900">
+                  Upload / Add Email Template
+                </h2>
                 <p className="text-xs text-gray-500">
-                  Upload an `.html` email file or paste inline-CSS HTML code to store in the library for future campaigns.
+                  Upload an `.html` email file or paste inline-CSS HTML code to
+                  store in the library for future campaigns.
                 </p>
               </div>
               <button
@@ -975,7 +1074,10 @@ export default function EmailTemplatesLibraryPage() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveTemplate} className="p-6 overflow-y-auto space-y-4">
+            <form
+              onSubmit={handleSaveTemplate}
+              className="p-6 overflow-y-auto space-y-4"
+            >
               {uploadError && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
                   {uploadError}
@@ -987,7 +1089,10 @@ export default function EmailTemplatesLibraryPage() {
                 <div className="flex items-center gap-3">
                   <Upload className="w-5 h-5 text-emerald-800 shrink-0" />
                   <div className="text-xs text-gray-700">
-                    <span className="font-semibold text-gray-900">Upload an `.html` file</span> to auto-fill the HTML code &amp; title below.
+                    <span className="font-semibold text-gray-900">
+                      Upload an `.html` file
+                    </span>{" "}
+                    to auto-fill the HTML code &amp; title below.
                   </div>
                 </div>
                 <input
@@ -1075,7 +1180,9 @@ export default function EmailTemplatesLibraryPage() {
                       type="button"
                       onClick={() => setUploadTab("editor")}
                       className={`px-2.5 py-1 rounded font-medium cursor-pointer ${
-                        uploadTab === "editor" ? "bg-white text-gray-900 shadow-sm" : "text-gray-600"
+                        uploadTab === "editor"
+                          ? "bg-white text-gray-900 shadow-sm"
+                          : "text-gray-600"
                       }`}
                     >
                       Code
@@ -1084,7 +1191,9 @@ export default function EmailTemplatesLibraryPage() {
                       type="button"
                       onClick={() => setUploadTab("preview")}
                       className={`px-2.5 py-1 rounded font-medium cursor-pointer ${
-                        uploadTab === "preview" ? "bg-white text-gray-900 shadow-sm" : "text-gray-600"
+                        uploadTab === "preview"
+                          ? "bg-white text-gray-900 shadow-sm"
+                          : "text-gray-600"
                       }`}
                     >
                       Preview

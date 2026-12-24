@@ -14,7 +14,12 @@ interface EmailPreviewFrameProps {
  * (e.g. #direct-enquiry, #product-veda-fresh) scroll smoothly inside the iframe
  * instead of resolving against the parent CRM URL (which X-Frame-Options: DENY blocks).
  */
-export function EmailPreviewFrame({ html, title, className, style }: EmailPreviewFrameProps) {
+export function EmailPreviewFrame({
+  html,
+  title,
+  className,
+  style,
+}: EmailPreviewFrameProps) {
   const [blobUrl, setBlobUrl] = useState<string>("");
 
   useEffect(() => {
@@ -23,8 +28,9 @@ export function EmailPreviewFrame({ html, title, className, style }: EmailPrevie
       "<p style='font-family:Arial,sans-serif;padding:28px;text-align:center;color:#666;'>No HTML content to preview.</p>";
     const blob = new Blob([content], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    setBlobUrl(url);
+    const update = window.setTimeout(() => setBlobUrl(url), 0);
     return () => {
+      window.clearTimeout(update);
       URL.revokeObjectURL(url);
     };
   }, [html]);
@@ -51,7 +57,7 @@ export function EmailPreviewFrame({ html, title, className, style }: EmailPrevie
     <iframe
       src={blobUrl}
       title={title}
-      sandbox="allow-popups allow-popups-to-escape-sandbox allow-forms allow-same-origin"
+      sandbox=""
       className={className}
       style={style}
     />

@@ -24,15 +24,21 @@ import {
   latestReports,
   reportMetrics,
   reportWarnings,
+  reportFiles,
+  mergeReportParts,
+  type ReportingCampaign,
+  type ReportMetric,
   type UploadedReport,
   type ReportValues,
 } from "@/lib/email-marketing/workbench/uploaded-report-model";
+import PastCampaigns from "./past-campaigns";
 import s from "./workbench.module.css";
 const num = (n: number | null) =>
   n === null ? "—" : n.toLocaleString("en-IN");
 type Props = {
   actionError?: string;
   rows: UploadedReport[];
+  registered: ReportingCampaign[];
   campaigns: { id: string; name: string }[];
   canManage: boolean;
   busy: string;
@@ -61,8 +67,8 @@ export function UploadedSummary({
           <div className={s.eyebrow}>UPLOADED PROVIDER REPORTS</div>
           <h2>Campaign performance</h2>
           <p className={s.muted}>
-            {current.length} campaigns · latest confirmed snapshot per campaign.
-            Separate from API events and demo figures.
+            {current.length} campaign sends · latest confirmed snapshot per
+            provider campaign ID. Separate from API events and demo figures.
           </p>
         </div>
         {compact && (
@@ -120,6 +126,7 @@ export function UploadedSummary({
 export default function UploadedReports({
   actionError,
   rows,
+  registered,
   campaigns,
   canManage,
   busy,
@@ -128,9 +135,19 @@ export default function UploadedReports({
   const [open, setOpen] = useState(false),
     [detail, setDetail] = useState<UploadedReport | null>(null),
     [file, setFile] = useState<File | null>(null),
+    [files, setFiles] = useState<File[]>([]),
+    [baseReport, setBaseReport] = useState<UploadedReport | null>(null),
+    [conflicts, setConflicts] = useState<
+      Partial<Record<ReportMetric, { fileName: string; value: number }[]>>
+    >({}),
+    [batch, setBatch] = useState(""),
+    [sendStatus, setSendStatus] = useState<"Finished" | "Aborted" | "Other">(
+      "Other",
+    ),
     [preview, setPreview] = useState(""),
     [pdfPreview, setPdfPreview] = useState(""),
     [reading, setReading] = useState(false),
+    [saving, setSaving] = useState(false),
     [status, setStatus] = useState(""),
     [error, setError] = useState(""),
     [key, setKey] = useState(""),
@@ -155,91 +172,195 @@ export default function UploadedReports({
   );
   const current = latestReports(rows),
     currentIds = new Set(current.map((r) => r.id));
-  async function selectFile(f?: File) {
-    if (!f) return;
+  async function selectFiles(list?: FileList) {
+    if (!list?.length) return;
+    const picked = Array.from(list);
     setError("");
     setConfirmed(false);
-    setCounts(blankReportValues());
-    setPercents(blankReportValues());
     if (
-      !["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(
-        f.type,
-      ) ||
-      f.size > 2_000_000
+      picked.length + (baseReport ? reportFiles(baseReport).length : 0) > 5 ||
+      picked.some(
+        (f) =>
+          ![
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "application/pdf",
+          ].includes(f.type) || f.size > 2_000_000,
+      )
     ) {
-      setError("Choose PNG, JPG, WebP or PDF under 2 MB");
-      setFile(null);
-      setPreview("");
+      setError("Choose up to 5 PNG, JPG, WebP or PDF files, each under 2 MB");
       return;
     }
+    setFiles(picked);
+    setFile(picked[0]);
+    setPreview(URL.createObjectURL(picked[0]));
     setPdfPreview("");
-    setFile(f);
-    setPreview(URL.createObjectURL(f));
     setReading(true);
-    setStatus("Preparing report reader…");
+    const parts = baseReport
+      ? [
+          {
+            fileName: "Existing confirmed report",
+            counts: baseReport.counts,
+            percentages: baseReport.percentages,
+          },
+        ]
+      : [];
     try {
       const { readReport } = await import("./report-reader");
-      const result = await readReport(f, setStatus);
-      setPdfPreview(result.preview);
-      setCounts(result.counts);
-      setPercents(result.percentages);
+      for (const [i, f] of picked.entries()) {
+        setStatus(`Reading ${i + 1}/${picked.length}: ${f.name}`);
+        try {
+          const result = await readReport(f, (m) =>
+            setStatus(`${f.name}: ${m}`),
+          );
+          parts.push({
+            fileName: f.name,
+            counts: result.counts,
+            percentages: result.percentages,
+          });
+          if (i === 0) setPdfPreview(result.preview);
+        } catch {
+          setError(
+            "Some figures could not be read automatically. Check all originals and enter the missing figures manually.",
+          );
+        }
+      }
+      const merged = mergeReportParts(parts);
+      setCounts(merged.counts);
+      setPercents(merged.percentages);
+      setConflicts(merged.conflicts);
       setStatus(
-        "Extraction ready. Check each figure against the original before saving.",
-      );
-    } catch (e) {
-      setError(
-        (e instanceof Error ? e.message : "Automatic reading failed") +
-          ". You can enter the report figures below manually.",
+        "Report files ready. Conflicting figures must be resolved below; overlapping pages are never added together.",
       );
     } finally {
       setReading(false);
     }
   }
   async function save() {
-    if (!file) return;
+    if (!file || saving) return;
+    setSaving(true);
     setError("");
     try {
-      const content = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(",")[1]);
-        reader.onerror = () => reject(Error("Could not read report"));
-        reader.readAsDataURL(file);
-      });
+      const fileIds = baseReport
+        ? reportFiles(baseReport).map((f) => f.id)
+        : [];
+      for (const f of files) {
+        const content = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",")[1]);
+          reader.onerror = () => reject(Error("Could not read report"));
+          reader.readAsDataURL(f);
+        });
+        const uploaded = (await act("report-file-upload", {
+          fileName: f.name,
+          mime: f.type,
+          content,
+        })) as { file?: { id: string } } | null;
+        if (!uploaded?.file)
+          throw Error(
+            "Original file upload failed; no report results were saved",
+          );
+        if (fileIds.includes(uploaded.file.id))
+          throw Error("This original file is already in the report pack");
+        fileIds.push(uploaded.file.id);
+      }
       const result = await act("report-upload", {
         campaignKey: key || undefined,
         campaignName: name,
         campaignDate: date,
-        snapshotAt: new Date(snapshot).toISOString(),
+        snapshotAt: baseReport?.snapshotAt || new Date(snapshot).toISOString(),
         provider,
         counts,
         percentages: percents,
         confirmed,
-        fileName: file.name,
-        mime: file.type,
-        content,
+        fileIds,
+        providerCampaignId: batch,
+        sendStatus,
       });
       if (result) {
         setOpen(false);
         setFile(null);
+        setFiles([]);
+        setBaseReport(null);
         setConfirmed(false);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save report");
+    } finally {
+      setSaving(false);
     }
   }
   function choose(value: string) {
     setKey(value);
     setConfirmed(false);
+    const saved = registered.find((r) => r.key === value);
+    if (saved) {
+      setName(saved.name);
+      setDate(
+        new Date(Date.parse(saved.sentAt) + 330 * 60000)
+          .toISOString()
+          .slice(0, 10),
+      );
+      setProvider(saved.provider);
+      setBatch(saved.providerCampaignId);
+      return;
+    }
     const row = external.find((r) => r.campaignKey === value),
       internal = campaigns.find((r) => "internal:" + r.id === value);
     if (row) {
       setName(row.campaignName);
       setDate(row.campaignDate);
       setProvider(row.provider);
+      setBatch(row.providerCampaignId || "");
     } else setName(internal?.name || "");
+  }
+  function startUpload(value = "", base: UploadedReport | null = null) {
+    setBaseReport(base);
+    setFile(null);
+    setFiles([]);
+    setPreview("");
+    setPdfPreview("");
+    setError("");
+    setStatus("");
+    setConflicts({});
+    setConfirmed(false);
+    setCounts(base?.counts || blankReportValues());
+    setPercents(base?.percentages || blankReportValues());
+    setKey(value);
+    setName("");
+    setDate("");
+    setProvider("");
+    setBatch("");
+    setSendStatus("Other");
+    choose(value);
+    if (base) {
+      setName(base.campaignName);
+      setDate(base.campaignDate);
+      setProvider(base.provider);
+      setBatch(base.providerCampaignId || "");
+      setSendStatus(base.sendStatus || "Other");
+    }
+    setSnapshot(
+      new Date(
+        Date.parse(base?.snapshotAt || new Date().toISOString()) -
+          new Date().getTimezoneOffset() * 60000,
+      )
+        .toISOString()
+        .slice(0, 16),
+    );
+    setOpen(true);
   }
   return (
     <>
+      <PastCampaigns
+        rows={registered}
+        reports={rows}
+        canManage={canManage}
+        busy={busy}
+        act={act}
+        upload={(value) => startUpload(value)}
+      />
       <div className={s.cardHead}>
         <div>
           <h2>Upload campaign report</h2>
@@ -251,14 +372,7 @@ export default function UploadedReports({
         <button
           className={s.primary}
           disabled={!canManage}
-          onClick={() => {
-            setOpen(true);
-            setSnapshot(
-              new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-                .toISOString()
-                .slice(0, 16),
-            );
-          }}
+          onClick={() => startUpload()}
         >
           <Upload size={15} /> Upload report
         </button>
@@ -306,7 +420,11 @@ export default function UploadedReports({
                       </button>
                     </td>
                     <td>
-                      {r.provider}
+                      {r.provider} · {r.sendStatus || "Status not supplied"}
+                      <br />
+                      <small>
+                        Batch {r.providerCampaignId || "not supplied"}
+                      </small>
                       <br />
                       {r.campaignDate}
                     </td>
@@ -336,7 +454,7 @@ export default function UploadedReports({
       <Dialog
         open={open}
         onOpenChange={(v) => {
-          if (!reading && !busy) setOpen(v);
+          if (!reading && !busy && !saving) setOpen(v);
         }}
       >
         <DialogContent
@@ -365,14 +483,37 @@ export default function UploadedReports({
           <div className={s.equal}>
             <div>
               <label className={s.field}>
-                Report image or PDF · max 2 MB
+                Report images or PDFs · up to 5 files · 2 MB each
                 <input
                   type="file"
+                  multiple
                   accept="image/png,image/jpeg,image/webp,application/pdf"
-                  disabled={reading || !!busy}
-                  onChange={(e) => void selectFile(e.target.files?.[0])}
+                  disabled={reading || !!busy || saving}
+                  onChange={(e) =>
+                    void selectFiles(e.target.files || undefined)
+                  }
                 />
               </label>
+              <ul>
+                {baseReport &&
+                  reportFiles(baseReport).map((f) => (
+                    <li key={f.id}>Saved original: {f.fileName}</li>
+                  ))}
+                {files.map((f, i) => (
+                  <li key={i}>
+                    <button
+                      className={s.secondary}
+                      onClick={() => {
+                        setFile(f);
+                        setPreview(URL.createObjectURL(f));
+                        setPdfPreview("");
+                      }}
+                    >
+                      {f.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
               {status && (
                 <p role="status" className={s.muted}>
                   {status}
@@ -424,9 +565,15 @@ export default function UploadedReports({
                 <select
                   className={s.input}
                   value={key}
+                  disabled={!!baseReport}
                   onChange={(e) => choose(e.target.value)}
                 >
                   <option value="">New external campaign</option>
+                  {registered.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.name} · previously sent
+                    </option>
+                  ))}
                   {campaigns.map((c) => (
                     <option key={c.id} value={"internal:" + c.id}>
                       {c.name} · CRM
@@ -478,10 +625,41 @@ export default function UploadedReports({
                 </label>
               </div>
               <label className={s.field}>
+                Provider campaign ID / send batch
+                <input
+                  className={s.input}
+                  value={batch}
+                  disabled={!!baseReport}
+                  onChange={(e) => {
+                    setBatch(e.target.value);
+                    setConfirmed(false);
+                  }}
+                  placeholder="Keep the same ID for later snapshots of this send"
+                />
+              </label>
+              <label className={s.field}>
+                Provider send status
+                <select
+                  className={s.input}
+                  value={sendStatus}
+                  onChange={(e) => {
+                    setSendStatus(
+                      e.target.value as "Finished" | "Aborted" | "Other",
+                    );
+                    setConfirmed(false);
+                  }}
+                >
+                  <option value="Other">Other / Not supplied</option>
+                  <option value="Finished">Finished</option>
+                  <option value="Aborted">Aborted · partial send</option>
+                </select>
+              </label>
+              <label className={s.field}>
                 Report snapshot time (your local time)
                 <input
                   className={s.input}
                   type="datetime-local"
+                  disabled={!!baseReport}
                   value={snapshot}
                   onChange={(e) => {
                     setSnapshot(e.target.value);
@@ -514,6 +692,11 @@ export default function UploadedReports({
                         value={counts[k] ?? ""}
                         disabled={reading}
                         onChange={(e) => {
+                          setConflicts((old) => {
+                            const next = { ...old };
+                            delete next[k];
+                            return next;
+                          });
                           setCounts({
                             ...counts,
                             [k]:
@@ -524,6 +707,16 @@ export default function UploadedReports({
                           setConfirmed(false);
                         }}
                       />
+                      {conflicts[k] && (
+                        <p role="alert" className={s.notice}>
+                          Conflicting source figures:{" "}
+                          {conflicts[k]!.map(
+                            (v) => `${v.fileName}: ${v.value}`,
+                          ).join(" · ")}
+                          . Check the originals and enter the correct figure
+                          above.
+                        </p>
+                      )}
                     </td>
                     <td>
                       <input
@@ -560,7 +753,9 @@ export default function UploadedReports({
           <p className={s.muted}>
             Source percentages may use different denominators. They are retained
             separately and never recalculated or added together. Multiple
-            snapshots of one campaign count once on the dashboard.
+            snapshots of the same provider campaign ID count once on the
+            dashboard. Distinct send batches are reported separately; recipients
+            may overlap.
           </p>
           <label className={s.field}>
             <span>
@@ -578,6 +773,8 @@ export default function UploadedReports({
             className={s.primary}
             disabled={
               !file ||
+              Object.keys(conflicts).length > 0 ||
+              saving ||
               !confirmed ||
               reading ||
               !!busy ||
@@ -609,8 +806,9 @@ export default function UploadedReports({
           <DialogHeader>
             <DialogTitle>{detail?.campaignName}</DialogTitle>
             <DialogDescription>
-              {detail?.provider} · {detail?.campaignDate} · Uploaded provider
-              report
+              {detail?.provider} · {detail?.campaignDate} ·{" "}
+              {detail?.sendStatus || "Status not supplied"} · Batch{" "}
+              {detail?.providerCampaignId || "not supplied"}
             </DialogDescription>
           </DialogHeader>
           {detail && (
@@ -669,12 +867,25 @@ export default function UploadedReports({
                 {new Date(detail.snapshotAt).toLocaleString("en-IN")}. Earlier
                 snapshots remain in the register.
               </p>
-              <a
-                className={s.secondary}
-                href={"/api/email/workbench/report-file?id=" + detail.id}
+              {reportFiles(detail).map((f) => (
+                <a
+                  key={f.id}
+                  className={s.secondary}
+                  href={"/api/email/workbench/report-file?id=" + f.id}
+                >
+                  <FileText size={15} /> Download original · {f.fileName}
+                </a>
+              ))}
+              <button
+                className={s.primary}
+                disabled={!canManage || reportFiles(detail).length >= 5}
+                onClick={() => {
+                  startUpload(detail.campaignKey, detail);
+                  setDetail(null);
+                }}
               >
-                <FileText size={15} /> Download original · {detail.fileName}
-              </a>
+                Add files to this report
+              </button>
             </>
           )}
         </DialogContent>

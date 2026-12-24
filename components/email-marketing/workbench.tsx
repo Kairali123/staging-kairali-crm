@@ -59,7 +59,14 @@ import type {
 import { parseCsv } from "@/lib/email-marketing/workbench/csv";
 import s from "./workbench.module.css";
 import UploadedReports, { UploadedSummary } from "./uploaded-reports";
-import type { UploadedReport } from "@/lib/email-marketing/workbench/uploaded-report-model";
+import {
+  reportFiles,
+  latestReports,
+} from "@/lib/email-marketing/workbench/uploaded-report-model";
+import type {
+  UploadedReport,
+  ReportingCampaign,
+} from "@/lib/email-marketing/workbench/uploaded-report-model";
 export type View =
   "overview" | "intake" | "review" | "automation" | "connections" | "reports";
 type Listing = Pick<
@@ -114,6 +121,7 @@ interface Data {
   testClicks: { url: string; unique: number; total: number }[];
   demo: Report[];
   uploadedReports: UploadedReport[];
+  reportingCampaigns: ReportingCampaign[];
   performance: { month: string; sent: number; delivered: number }[];
   limits: Record<string, boolean>;
 }
@@ -714,7 +722,16 @@ function Reports({
                 v,
               ]),
             ),
-            originalFile: r.fileName,
+            providerCampaignId: r.providerCampaignId || "",
+            sendStatus: r.sendStatus || "Not supplied",
+            snapshotStatus: latestReports(d.uploadedReports || []).some(
+              (x) => x.id === r.id,
+            )
+              ? "Latest"
+              : "Earlier",
+            originalFiles: reportFiles(r)
+              .map((f) => f.fileName)
+              .join("; "),
           }))
         : source === "demo"
           ? rows.map((r) => ({ ...r, warnings: r.warnings.join("; ") }))
@@ -784,6 +801,7 @@ function Reports({
         <UploadedReports
           actionError={actionError}
           rows={d.uploadedReports || []}
+          registered={d.reportingCampaigns || []}
           campaigns={d.campaigns}
           canManage={d.canManage}
           busy={busy}
@@ -1700,6 +1718,31 @@ function Review({ d, act, busy, choose }: Props) {
           </button>
         </div>
       </div>
+      <section className={s.card}>
+        <h3>Planned date · Hold</h3>
+        <p className={s.muted}>
+          Save a planning date without approving or sending this edition.
+        </p>
+        <label className={s.field}>
+          Hold plan date and time (IST)
+          <input
+            type="datetime-local"
+            value={at}
+            onChange={(e) => setAt(e.target.value)}
+          />
+        </label>
+        <button
+          className={s.secondary}
+          disabled={disabled || !at}
+          onClick={() =>
+            act("hold-plan", {
+              plannedAt: new Date(at + "+05:30").toISOString(),
+            })
+          }
+        >
+          Save date & keep on Hold
+        </button>
+      </section>
       <div className={s.grid}>
         <div>
           <section className={s.card}>
