@@ -340,7 +340,14 @@ export default function UploadedReports({
         }}
       >
         <DialogContent
-          style={{ maxWidth: 1100, maxHeight: "92vh", overflowY: "auto" }}
+          style={{
+            maxWidth: 1100,
+            maxHeight: "92vh",
+            background: "#f8faf9",
+            color: "#142f27",
+            borderRadius: 18,
+            overflowY: "auto",
+          }}
         >
           <DialogHeader>
             <DialogTitle>Upload & verify campaign report</DialogTitle>
@@ -590,7 +597,14 @@ export default function UploadedReports({
       </Dialog>
       <Dialog open={!!detail} onOpenChange={() => setDetail(null)}>
         <DialogContent
-          style={{ maxWidth: 950, maxHeight: "92vh", overflowY: "auto" }}
+          style={{
+            maxWidth: 950,
+            maxHeight: "92vh",
+            background: "#f8faf9",
+            color: "#142f27",
+            borderRadius: 18,
+            overflowY: "auto",
+          }}
         >
           <DialogHeader>
             <DialogTitle>{detail?.campaignName}</DialogTitle>
