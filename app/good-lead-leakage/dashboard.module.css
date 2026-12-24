@@ -153,27 +153,134 @@
   transform: translateY(-1px);
 }
 
-/* Dashboard Introduction Card */
-.introCard {
-  background: linear-gradient(135deg, #ffffff 0%, #f4faf7 100%);
-  border: 1px solid #d5e5dc;
-  border-left: 4px solid #245d49;
-  border-radius: 12px;
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.titleRow h1 {
+  margin: 0;
+}
+
+.titleInfoBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid #cce0d4;
+  background: #eaf4ee;
+  color: #20523d;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 160ms ease, transform 160ms ease, border-color 160ms ease;
+}
+
+.titleInfoBtn:hover {
+  background: #20523d;
+  border-color: #20523d;
+  color: #fff;
+  transform: scale(1.06);
+}
+
+/* Guide Modal Popup */
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 36, 29, 0.48);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.modalCard {
+  width: 100%;
+  max-width: 560px;
+  background: #fff;
+  border: 1px solid #d5e4dc;
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(15, 36, 29, 0.24);
+  overflow: hidden;
+}
+
+.modalHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   padding: 16px 20px;
-  margin-bottom: 18px;
+  background: linear-gradient(135deg, #edf6f1 0%, #f7faf8 100%);
+  border-bottom: 1px solid #e1ece6;
 }
 
-.introGrid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 18px;
+.modalTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 11px;
 }
 
-.introBlock p {
+.modalIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: #20523d;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.modalHeader h2 {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.modalCloseBtn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid #d5e3db;
+  background: #fff;
+  color: #4b655b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.modalCloseBtn:hover {
+  background: #f1f6f3;
+  color: var(--ink);
+}
+
+.modalBody {
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modalSection {
+  background: #f8fbf9;
+  border: 1px solid #e5eee9;
+  border-radius: 10px;
+  padding: 13px 15px;
+}
+
+.modalSection p {
   margin: 7px 0 0;
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.6;
-  color: #4b635b;
+  color: #415b52;
 }
 
 .introBadge {
@@ -190,10 +297,10 @@
 
 .introList {
   margin: 7px 0 0;
-  padding-left: 16px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #4b635b;
+  padding-left: 17px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #415b52;
 }
 
 /* Filter Toolbar */
@@ -506,6 +613,47 @@
 
 .metricPrimary .metricNote {
   color: #c5e3d4;
+}
+
+.reverifySplit {
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px dashed #d6e4f2;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.reverifySplitRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #3f5a51;
+}
+
+.reverifySplitRow span {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.reverifySplitRow strong {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.splitDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 3px;
+  flex-shrink: 0;
 }
 
 /* Review Status & Dual Reopen Rate Row */
